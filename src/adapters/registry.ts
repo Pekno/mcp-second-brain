@@ -1,0 +1,67 @@
+import type { ZodTypeAny } from 'zod';
+import {
+  type Adapter,
+  type Searchable,
+  type Readable,
+  type Writable,
+  type Taggable,
+  isSearchable,
+  isReadable,
+  isWritable,
+  isTaggable,
+  isRoutable,
+} from './types.js';
+
+/**
+ * The single place that knows which adapters exist. Routing, taxonomy and tools
+ * consult the registry by capability — adding a new source is `register(new X())`
+ * and nothing else changes.
+ */
+export class AdapterRegistry {
+  private readonly map = new Map<string, Adapter>();
+
+  register(adapter: Adapter): void {
+    if (this.map.has(adapter.id)) {
+      throw new Error(`Adapter id '${adapter.id}' is already registered`);
+    }
+    this.map.set(adapter.id, adapter);
+  }
+
+  get(id: string): Adapter | undefined {
+    return this.map.get(id);
+  }
+
+  has(id: string): boolean {
+    return this.map.has(id);
+  }
+
+  all(): Adapter[] {
+    return [...this.map.values()];
+  }
+
+  /** Every adapter that can answer `search_knowledge`. The routing engine iterates this. */
+  searchable(): Searchable[] {
+    return this.all().filter(isSearchable);
+  }
+
+  readable(id: string): Readable | undefined {
+    const a = this.map.get(id);
+    return a && isReadable(a) ? a : undefined;
+  }
+
+  writable(id: string): Writable | undefined {
+    const a = this.map.get(id);
+    return a && isWritable(a) ? a : undefined;
+  }
+
+  taggable(id: string): Taggable | undefined {
+    const a = this.map.get(id);
+    return a && isTaggable(a) ? a : undefined;
+  }
+
+  /** The zod schema validating a topic's `sources[id]` slice, if the adapter is routable. */
+  routeSchemaFor(id: string): ZodTypeAny | undefined {
+    const a = this.map.get(id);
+    return a && isRoutable(a) ? a.routeSchema : undefined;
+  }
+}

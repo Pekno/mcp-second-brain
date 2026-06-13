@@ -1,0 +1,136 @@
+import { z } from 'zod';
+import type { ServerContext } from '../context.js';
+import type { ToolDef, ToolFactory } from './types.js';
+import { ok, fail, guard } from './types.js';
+import { searchKnowledge } from '../routing/engine.js';
+import { normalizeVaultPath, scanForSecrets } from '../security.js';
+import { PaperlessAdapter } from '../adapters/paperless.js';
+
+export const searchKnowledgeTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
+  name: 'search_knowledge',
+  config: {
+    title: 'Search knowledge',
+    description:
+      'The headline tool. Resolves a topic (or infers it) to its sources, fans out to the vault, ' +
+      'Paperless and GitHub in parallel, and returns ranked, cited hits. A down source degrades ' +
+      'gracefully; `routed_to` shows what was queried.',
+    inputSchema: {
+      query: z.string(),
+      topic: z.string().optional().describe('Topic slug; omit to infer from the query'),
+      limit: z.number().int().positive().max(50).default(15),
+    },
+  },
+  handler: (args) =>
+    guard(async () => {
+      const result = await searchKnowledge(
+        ctx,
+        String(args.query),
+        args.topic as string | undefined,
+        (args.limit as number | undefined) ?? 15,
+      );
+      return ok(result);
+    }),
+});
+
+export const searchDocumentsTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
+  name: 'search_documents',
+  config: {
+    title: 'Search documents (Paperless)',
+    description: 'Full-text search over Paperless documents with optional tag/type/correspondent/year filters.',
+    inputSchema: {
+      query: z.string(),
+      tag: z.string().optional(),
+      doc_type: z.string().optional(),
+      correspondent: z.string().optional(),
+      year: z.number().int().optional(),
+      limit: z.number().int().positive().max(50).default(15),
+    },
+  },
+  handler: (args) =>
+    guard(async () => {
+      const adapter = ctx.registry.get('paperless');
+      if (!(adapter instanceof PaperlessAdapter)) {
+        return fail('adapter_unavailable', 'Paperless adapter is not configured');
+      }
+      const hits = await adapter.search(
+        String(args.query),
+        {
+          tags: args.tag ? [String(args.tag)] : undefined,
+          doc_types: args.doc_type ? [String(args.doc_type)] : undefined,
+          correspondents: args.correspondent ? [String(args.correspondent)] : undefined,
+        },
+        (args.limit as number | undefined) ?? 15,
+      );
+      const redacted = hits.map((h) => ({ ...h, excerpt: scanForSecrets(h.excerpt).clean }));
+      return ok({ hits: redacted });
+    }),
+});
+
+export const getDocumentTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
+  name: 'get_document',
+  config: {
+    title: 'Get document (Paperless)',
+    description: 'Fetch a Paperless document: metadata, OCR text, and a download URL.',
+    inputSchema: { id: z.number().int() },
+  },
+  handler: (args) =>
+    guard(async () => {
+      const adapter = ctx.registry.get('paperless');
+      if (!(adapter instanceof PaperlessAdapter)) {
+        return fail('adapter_unavailable', 'Paperless adapter is not configured');
+      }
+      const doc = await adapter.getDocument(Number(args.id));
+      return ok({ ...doc, content: scanForSecrets(doc.content).clean });
+    }),
+});
+
+const WIKILINK = /\[\[([^\]|#]+)(?:[#|][^\]]*)?\]\]/g;
+
+export const getRelatedTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
+  name: 'get_related',
+  config: {
+    title: 'Get related notes',
+    description: 'Find notes linked via [[wikilinks]] from a note, plus notes sharing its domain.',
+    inputSchema: { path: z.string() },
+  },
+  handler: (args) =>
+    guard(async () => {
+      const read = ctx.registry.readable('obsidian');
+      if (!read) return fail('adapter_unavailable', 'Obsidian adapter is not configured');
+      const path = normalizeVaultPath(String(args.path), ctx.config.VAULT_PRIVATE_PREFIX);
+      const note = await read.readNote(path);
+
+      // 1) Outbound wikilinks.
+      const linked = new Set<string>();
+      for (const m of note.body.matchAll(WIKILINK)) {
+        if (m[1]) linked.add(m[1].trim());
+      }
+
+      // 2) Same-domain notes (shared `domain` slug → topic folder listing).
+      const domains = Array.isArray(note.frontmatter.domain)
+        ? (note.frontmatter.domain as string[])
+        : [];
+      const sameDomain: { path: string; title: string }[] = [];
+      for (const slug of domains) {
+        const folder = ctx.store.folderForTopic(slug);
+        if (!folder) continue;
+        try {
+          const notes = await read.listFolder(folder);
+          for (const n of notes) {
+            if (n.path !== path) sameDomain.push(n);
+          }
+        } catch {
+          /* folder may not exist yet — ignore */
+        }
+      }
+
+      return ok({ links: [...linked], same_domain: sameDomain });
+    }),
+});
+
+export const searchTools: ToolFactory[] = [
+  searchKnowledgeTool,
+  searchDocumentsTool,
+  getDocumentTool,
+  getRelatedTool,
+];

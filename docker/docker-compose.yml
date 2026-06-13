@@ -1,0 +1,25 @@
+# M5 deploy sketch — Portainer stack on the NAS. `couchdb` already exists; reuse it.
+# Put brain-mcp behind Tailscale or an authenticated reverse proxy (e.g. brain.example.com);
+# never expose it unauthenticated. HTTP transport wiring lands with M5.
+services:
+  obsidian-node:
+    image: lscr.io/linuxserver/obsidian:latest # verify current tag (see obsidian-node.md)
+    volumes:
+      - ./obsidian-config:/config
+    ports:
+      - "27124:27124" # Local REST API (HTTPS, self-signed)
+    restart: unless-stopped
+
+  brain-mcp:
+    build: ..
+    env_file: ../.env
+    environment:
+      MCP_TRANSPORT: http
+      MCP_HTTP_PORT: "8765"
+    volumes:
+      - ./data:/data # DATA_DIR — holds topics.db; must persist across restarts
+    ports:
+      - "8765:8765"
+    depends_on:
+      - obsidian-node
+    restart: unless-stopped

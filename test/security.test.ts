@@ -1,0 +1,86 @@
+import { describe, it, expect } from 'vitest';
+import {
+  normalizeVaultPath,
+  isSafeVaultPath,
+  scanForSecrets,
+  assertExternalSendAllowed,
+  SecurityError,
+} from '../src/security.js';
+
+describe('normalizeVaultPath — path safety (the hard gate)', () => {
+  it('accepts a plain relative path', () => {
+    expect(normalizeVaultPath('House/_index.md')).toBe('House/_index.md');
+  });
+
+  it('normalizes backslashes and a leading slash', () => {
+    expect(normalizeVaultPath('\\House\\note.md')).toBe('House/note.md');
+    expect(normalizeVaultPath('/House/note.md')).toBe('House/note.md');
+  });
+
+  it('rejects traversal', () => {
+    expect(() => normalizeVaultPath('../etc/passwd')).toThrow(SecurityError);
+    expect(() => normalizeVaultPath('House/../../secret')).toThrow(/traversal/);
+  });
+
+  it('rejects absolute windows paths', () => {
+    expect(() => normalizeVaultPath('C:/Users/x')).toThrow(/Absolute/);
+  });
+
+  it('rejects null bytes', () => {
+    expect(() => normalizeVaultPath('House/\0note.md')).toThrow(/null byte/);
+  });
+
+  it('blocks _Private/ at the root', () => {
+    expect(() => normalizeVaultPath('_Private/secrets.md')).toThrow(/blocked/);
+    expect(() => normalizeVaultPath('_Private')).toThrow(/blocked/);
+  });
+
+  it('honors a custom private prefix', () => {
+    expect(() => normalizeVaultPath('Secret/x.md', 'Secret/')).toThrow(/blocked/);
+    expect(normalizeVaultPath('_Private/x.md', 'Secret/')).toBe('_Private/x.md');
+  });
+
+  it('isSafeVaultPath is the non-throwing predicate', () => {
+    expect(isSafeVaultPath('House/n.md')).toBe(true);
+    expect(isSafeVaultPath('_Private/n.md')).toBe(false);
+    expect(isSafeVaultPath('../x')).toBe(false);
+  });
+});
+
+describe('scanForSecrets — outbound redaction', () => {
+  it('redacts an AWS access key', () => {
+    const r = scanForSecrets('key is AKIAIOSFODNN7EXAMPLE here');
+    expect(r.redacted).toBe(true);
+    expect(r.clean).not.toContain('AKIAIOSFODNN7EXAMPLE');
+    expect(r.clean).toContain('[REDACTED:aws_access_key]');
+  });
+
+  it('redacts a github token and a password assignment', () => {
+    const r = scanForSecrets('ghp_abcdefghijklmnopqrstuvwxyz0123456789 and password=hunter2xyz');
+    expect(r.clean).toContain('[REDACTED:github_token]');
+    expect(r.clean).toContain('[REDACTED:password_assignment]');
+  });
+
+  it('redacts a PEM private key block', () => {
+    const pem = '-----BEGIN PRIVATE KEY-----\nMIIBVwIBADANBg\n-----END PRIVATE KEY-----';
+    const r = scanForSecrets(`before ${pem} after`);
+    expect(r.clean).toContain('[REDACTED:pem_block]');
+    expect(r.clean).not.toContain('MIIBVwIBADANBg');
+  });
+
+  it('leaves ordinary prose untouched', () => {
+    const text = 'The quick brown fox jumps over the lazy dog.';
+    const r = scanForSecrets(text);
+    expect(r.redacted).toBe(false);
+    expect(r.clean).toBe(text);
+  });
+});
+
+describe('assertExternalSendAllowed — sensitivity gate', () => {
+  it('allows normal topics', () => {
+    expect(() => assertExternalSendAllowed('normal', 'search')).not.toThrow();
+  });
+  it('blocks high topics from leaving the box', () => {
+    expect(() => assertExternalSendAllowed('high', 'github search')).toThrow(/high-sensitivity/);
+  });
+});

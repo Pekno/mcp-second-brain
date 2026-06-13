@@ -1,0 +1,85 @@
+import { join } from 'node:path';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { LoadedConfig } from './config.js';
+import { AdapterRegistry } from './adapters/registry.js';
+import { ObsidianAdapter } from './adapters/obsidian.js';
+import { PaperlessAdapter } from './adapters/paperless.js';
+import { GitHubAdapter } from './adapters/github.js';
+import { TopicStore } from './taxonomy/store.js';
+import { isoNow, type ServerContext } from './context.js';
+import { noteTools } from './tools/notes.js';
+import { topicTools } from './tools/topics.js';
+import { searchTools } from './tools/search.js';
+import type { ToolFactory } from './tools/types.js';
+import { log } from './logging.js';
+
+/** All tool factories the server exposes. Milestones append here. */
+const TOOL_FACTORIES: ToolFactory[] = [...noteTools, ...topicTools, ...searchTools];
+
+/** Build the registry from config, registering only adapters that are configured. */
+export function buildContext(loaded: LoadedConfig): ServerContext {
+  const { config, available } = loaded;
+  const registry = new AdapterRegistry();
+
+  if (available.obsidian) {
+    registry.register(
+      new ObsidianAdapter({ baseUrl: config.OBSIDIAN_API_URL!, apiKey: config.OBSIDIAN_API_KEY! }),
+    );
+  }
+  if (available.paperless) {
+    registry.register(
+      new PaperlessAdapter({
+        baseUrl: config.PAPERLESS_URL!,
+        token: config.PAPERLESS_TOKEN!,
+        publicUrl: config.PAPERLESS_PUBLIC_URL,
+      }),
+    );
+  }
+  if (available.github) {
+    registry.register(new GitHubAdapter({ token: config.GITHUB_PAT!, owner: config.GITHUB_OWNER }));
+  }
+
+  const store = new TopicStore(join(config.DATA_DIR, 'topics.db'), registry);
+  return { config, registry, store, now: isoNow };
+}
+
+/** Render the routing map into the server `instructions` so agents route without reading a vault file. */
+export function renderInstructions(ctx: ServerContext): string {
+  const topics = ctx.store.listTopics();
+  const lines = [
+    'You are connected to the Second Brain. Use `search_knowledge` for questions and the',
+    'note tools for writes; never read routing files directly. Topics and when to route to them:',
+    '',
+  ];
+  if (topics.length === 0) {
+    lines.push('(no topics defined yet — use create_topic to add one)');
+  } else {
+    for (const t of topics) {
+      const sources = Object.keys(t.sources).join(', ') || 'none';
+      lines.push(`- ${t.slug} — ${t.label}: ${t.routes_when ?? ''} [sources: ${sources}]`);
+    }
+  }
+  return lines.join('\n');
+}
+
+export function createServer(ctx: ServerContext): McpServer {
+  const server = new McpServer(
+    { name: 'second-brain-mcp', version: '0.1.0' },
+    { instructions: renderInstructions(ctx) },
+  );
+
+  for (const factory of TOOL_FACTORIES) {
+    const def = factory(ctx);
+    server.registerTool(def.name, def.config, async (args: Record<string, unknown>) => {
+      const result = await def.handler(args ?? {});
+      return result as never;
+    });
+    log.debug('registered tool', { tool: def.name });
+  }
+
+  log.info('server constructed', {
+    tools: TOOL_FACTORIES.length,
+    adapters: ctx.registry.all().map((a) => a.id),
+  });
+  return server;
+}

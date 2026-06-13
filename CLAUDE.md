@@ -1,0 +1,117 @@
+# CLAUDE.md
+
+Guidance for Claude Code working in this repository. Read this before making changes.
+
+## What this is
+
+The **Second Brain MCP** — one MCP server that fronts an Obsidian vault, Paperless-ngx, and GitHub,
+plus a SQLite topic taxonomy that routes queries and scaffolds the vault. The agent talks only to
+this server; the server owns all source access, note conventions, and security gates.
+
+Authoritative specs live in [`second-brain-mcp-spec.md`](second-brain-mcp-spec.md) (design intent)
+and [`second-brain-mcp-TDD.md`](second-brain-mcp-TDD.md) (build contract with milestones M0–M5 and
+acceptance criteria). When behavior is ambiguous, the TDD wins.
+
+## Commands
+
+```bash
+npm run typecheck   # tsc --noEmit, strict — run after any change
+npm test            # vitest run (47 tests)
+npm run test:watch
+npm run build       # emits to dist/src/** and dist/test/**
+npm run dev         # tsx src/index.ts (no build)
+npm start           # node dist/src/index.js
+npm run lint        # eslint
+npm run format      # prettier
+```
+
+Always run `npm run typecheck && npm test` before declaring a change done. `tsconfig` is strict with
+`noUncheckedIndexedAccess` — array/object index access is `T | undefined`; handle it.
+
+## The one architectural rule: keep adapters generic
+
+This is the project's headline design constraint. **Adding a new source must touch only one new
+adapter file plus one `register()` line.** Do not undo this.
+
+- Capabilities are interfaces in [`src/adapters/types.ts`](src/adapters/types.ts): `Searchable`,
+  `Readable`, `Writable`, `Taggable`. An adapter implements whichever it supports.
+- Code branches on **capability**, via the structural guards (`isSearchable`, `isWritable`, …) and
+  the registry's typed accessors (`registry.searchable()`, `registry.writable('obsidian')`, …).
+  **Never** `switch` on an adapter `id` or `instanceof` a concrete adapter in routing/taxonomy logic.
+  (The tools `search_documents`/`get_document` use `instanceof PaperlessAdapter` deliberately because
+  they are Paperless-specific endpoints — that is the exception, not the pattern to copy.)
+- A topic's per-source routing is a generic `sources` JSON map keyed by adapter id. Each routable
+  adapter exposes a `routeSchema`; [`TopicStore.validateSources`](src/taxonomy/store.ts) validates
+  `sources[id]` against it. The store must stay ignorant of any specific service.
+
+### To add an adapter
+
+Full guide with a complete worked example: [`docs/adding-an-adapter.md`](docs/adding-an-adapter.md).
+In short:
+
+1. Create `src/adapters/<name>.ts`. Implement `Searchable` (and/or other capabilities) and a
+   `routeSchema` (a strict zod object). Accept an injectable `fetchImpl?: FetchLike` so it is
+   testable without network (see existing adapters).
+2. Add env keys + an availability flag in [`src/config.ts`](src/config.ts), then register it in
+   [`src/server.ts`](src/server.ts) `buildContext`, gated on that flag.
+3. If it should be queried for `high`-sensitivity topics it must be local-only; otherwise add its id
+   to `EXTERNAL_SOURCES` in [`src/routing/engine.ts`](src/routing/engine.ts) so the sensitivity gate
+   covers it.
+4. Add a test mirroring [`test/adapters-rest.test.ts`](test/adapters-rest.test.ts) (assert request
+   shape + `KnowledgeHit` mapping via an injected fetch).
+
+## Conventions to follow
+
+- **ESM + NodeNext.** All relative imports include the `.js` extension (e.g. `./store.js`) even
+  though the source is `.ts`. This is required; don't drop it.
+- **Tools** are factories `(ctx: ServerContext) => ToolDef` in `src/tools/*`. Each returns
+  `{ name, config: { title, description, inputSchema }, handler }`. Validate inputs with zod in
+  `inputSchema`. Wrap handler bodies in `guard(async () => …)` and return via `ok(payload)` /
+  `fail(code, message)` from [`src/tools/types.ts`](src/tools/types.ts) — errors are structured
+  `{ code, message }`, never thrown across the MCP boundary. Register new tools by adding the factory
+  to the relevant array (`noteTools` / `topicTools` / `searchTools`), which feed `TOOL_FACTORIES`.
+- **Determinism for tests.** Time comes from `ctx.now()` (injected); the store and conventions take
+  an explicit `now` string. Don't call `new Date()` inside core logic — pass it in.
+- **Paths.** Every vault path crosses `normalizeVaultPath(path, ctx.config.VAULT_PRIVATE_PREFIX)`
+  before use. Never build a vault request from a raw tool argument.
+- **Logging** goes to **stderr** as JSON ([`src/logging.ts`](src/logging.ts)) — stdout belongs to the
+  stdio MCP transport. Never log credentials, tokens, or full note bodies.
+- **Outbound content** (excerpts, bodies, OCR text) passes through `scanForSecrets` before leaving a
+  tool. Keep that in place when adding read paths.
+
+## Non-obvious things that will bite you
+
+- **The SQLite schema is inlined** as `SCHEMA_SQL` in [`src/taxonomy/store.ts`](src/taxonomy/store.ts).
+  `schema.sql` is a reference copy only — `tsc` does not copy non-TS files into `dist`, so reading it
+  at runtime fails. If you change the schema, change the inlined constant (and keep `schema.sql` in
+  sync for readers).
+- **Build output path is `dist/src/index.js`**, not `dist/index.js` (rootDir is the repo root because
+  tests are included in the program). MCP client configs and `npm start` point at `dist/src/index.js`.
+- **Seeding prunes sources to available adapters** ([`migrate.ts`](src/taxonomy/migrate.ts)). With no
+  GitHub configured, the seeded `projects.github` slice is dropped — otherwise `validateSources`
+  would reject it. Re-add via `update_topic` once the adapter exists.
+- **Server `instructions` render once at startup** from the taxonomy. There is no live re-render on
+  `create_topic`/`update_topic` (the SDK has no public setter); agents pick up changes on reconnect.
+  If you wire HTTP transport (M5), reconsider this.
+- **`better-sqlite3` is a native module.** A Node major-version change requires `npm rebuild`.
+- **Adapters take an injectable `fetchImpl`.** The Obsidian adapter additionally uses an undici
+  `Agent` with `rejectUnauthorized: false` for the Local REST API's self-signed HTTPS cert — keep
+  that path when touching its constructor.
+
+## Security invariants (do not weaken)
+
+These are tested in [`test/security.test.ts`](test/security.test.ts) and
+[`test/routing.test.ts`](test/routing.test.ts); a change that breaks them is wrong, not the test:
+
+1. `_Private/`, `..`, absolute paths, and null bytes are rejected on every path.
+2. Secrets are redacted from any outbound content.
+3. `high`-sensitivity topics never reach an external source (Paperless/GitHub).
+4. `move_note` and deletes require `confirm: true`.
+5. Credentials come from env only — never logged, returned, or written to the vault.
+
+## Scope boundaries (v1)
+
+In scope: Obsidian read/write, Paperless + GitHub **read/gather**, taxonomy, routed search,
+conventions, security. Out of scope (use dedicated MCPs alongside, or a later milestone): GitHub /
+Paperless **write**, semantic/embedding search, multi-user, HTTP transport (M5). Don't add these
+without confirming — they're deliberate non-goals (TDD §14).

@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm install *)",
+      "Bash(npx tsc *)",
+      "Bash(echo \"exit=$?\")",
+      "Bash(npx vitest *)",
+      "Bash(npm run *)",
+      "Bash(echo \"build_exit=$?\")"
+    ]
+  }
+}

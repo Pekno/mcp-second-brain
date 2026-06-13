@@ -1,0 +1,192 @@
+import { Agent, fetch as undiciFetch } from 'undici';
+import { z } from 'zod';
+import {
+  type KnowledgeHit,
+  type HealthStatus,
+  type NoteContent,
+  type NoteRef,
+  type Readable,
+  type Writable,
+  type Searchable,
+} from './types.js';
+import { parseNote } from '../conventions.js';
+
+/** Per-source slice of a topic record for Obsidian routing. */
+export const obsidianRouteSchema = z
+  .object({
+    folder: z.string().optional(),
+    tag: z.string().optional(),
+  })
+  .strict();
+export type ObsidianRoute = z.infer<typeof obsidianRouteSchema>;
+
+/** Minimal fetch shape the adapter needs — lets tests inject a mock. */
+export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
+
+export interface ObsidianAdapterOptions {
+  baseUrl: string;
+  apiKey: string;
+  /** Local REST API serves a self-signed cert over HTTPS; allow it for this host only. */
+  allowSelfSigned?: boolean;
+  /** Override the HTTP client (tests inject a mock). Defaults to undici fetch. */
+  fetchImpl?: FetchLike;
+}
+
+interface SimpleSearchMatch {
+  filename: string;
+  score?: number;
+  matches?: { context?: string }[];
+}
+
+/**
+ * Obsidian vault access via the Local REST API plugin running inside the headless
+ * sync node. Implements read + write + search capabilities. Endpoints follow the
+ * plugin's OpenAPI spec (coddingtonbear/obsidian-local-rest-api).
+ */
+export class ObsidianAdapter implements Readable, Writable, Searchable {
+  readonly id = 'obsidian';
+  readonly routeSchema = obsidianRouteSchema;
+
+  private readonly baseUrl: string;
+  private readonly apiKey: string;
+  private readonly dispatcher?: Agent;
+  private readonly fetchImpl: FetchLike;
+
+  constructor(opts: ObsidianAdapterOptions) {
+    this.baseUrl = opts.baseUrl.replace(/\/+$/, '');
+    this.apiKey = opts.apiKey;
+    if (opts.allowSelfSigned ?? this.baseUrl.startsWith('https://')) {
+      this.dispatcher = new Agent({ connect: { rejectUnauthorized: false } });
+    }
+    this.fetchImpl =
+      opts.fetchImpl ??
+      ((url, init) =>
+        undiciFetch(url, {
+          ...(init as Record<string, unknown>),
+          dispatcher: this.dispatcher,
+        } as never) as unknown as Promise<Response>);
+  }
+
+  private async request(path: string, init: RequestInit = {}): Promise<Response> {
+    const headers = {
+      Authorization: `Bearer ${this.apiKey}`,
+      ...(init.headers as Record<string, string> | undefined),
+    };
+    return this.fetchImpl(`${this.baseUrl}${path}`, { ...init, headers });
+  }
+
+  private vaultPath(path: string): string {
+    // Encode each segment but keep the slashes that separate folders.
+    return path
+      .split('/')
+      .map((s) => encodeURIComponent(s))
+      .join('/');
+  }
+
+  async healthcheck(): Promise<HealthStatus> {
+    try {
+      const res = await this.request('/');
+      return res.ok ? { ok: true } : { ok: false, detail: `HTTP ${res.status}` };
+    } catch (e) {
+      return { ok: false, detail: (e as Error).message };
+    }
+  }
+
+  async readNote(path: string): Promise<NoteContent> {
+    const res = await this.request(`/vault/${this.vaultPath(path)}`);
+    if (res.status === 404) throw new Error(`Note not found: ${path}`);
+    if (!res.ok) throw new Error(`Obsidian read failed (${res.status}) for ${path}`);
+    const markdown = await res.text();
+    const { frontmatter, body } = parseNote(markdown);
+    return { path, frontmatter, body };
+  }
+
+  async listFolder(folder: string): Promise<NoteRef[]> {
+    const clean = folder.replace(/\/+$/, '');
+    const res = await this.request(`/vault/${this.vaultPath(clean)}/`);
+    if (!res.ok) throw new Error(`Obsidian list failed (${res.status}) for ${folder}`);
+    const data = (await res.json()) as { files?: string[] };
+    const files = data.files ?? [];
+    return files
+      .filter((f) => f.endsWith('.md'))
+      .map((f) => {
+        const path = clean ? `${clean}/${f}` : f;
+        return { path, title: f.replace(/\.md$/, '') };
+      });
+  }
+
+  async exists(path: string): Promise<boolean> {
+    const res = await this.request(`/vault/${this.vaultPath(path)}`, { method: 'GET' });
+    return res.ok;
+  }
+
+  async createNote(path: string, body: string): Promise<NoteContent> {
+    const res = await this.request(`/vault/${this.vaultPath(path)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'text/markdown' },
+      body,
+    });
+    if (!res.ok) throw new Error(`Obsidian create failed (${res.status}) for ${path}`);
+    return this.readNote(path);
+  }
+
+  async updateNote(path: string, body: string): Promise<NoteContent> {
+    // PUT replaces the file contents wholesale.
+    return this.createNote(path, body);
+  }
+
+  async appendNote(path: string, content: string): Promise<void> {
+    const res = await this.request(`/vault/${this.vaultPath(path)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/markdown' },
+      body: content,
+    });
+    if (!res.ok) throw new Error(`Obsidian append failed (${res.status}) for ${path}`);
+  }
+
+  async moveNote(from: string, to: string): Promise<void> {
+    // The plugin has no atomic move; read → write new → delete old.
+    const original = await this.readNote(from);
+    const raw = await this.request(`/vault/${this.vaultPath(from)}`).then((r) => r.text());
+    await this.createNote(to, raw);
+    void original;
+    await this.deleteNote(from);
+  }
+
+  async deleteNote(path: string): Promise<void> {
+    const res = await this.request(`/vault/${this.vaultPath(path)}`, { method: 'DELETE' });
+    if (!res.ok && res.status !== 404) {
+      throw new Error(`Obsidian delete failed (${res.status}) for ${path}`);
+    }
+  }
+
+  async search(query: string, route: unknown, limit: number): Promise<KnowledgeHit[]> {
+    const { folder } = obsidianRouteSchema.parse(route ?? {});
+    const res = await this.request('/search/simple/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query, contextLength: 200 }),
+    });
+    if (!res.ok) throw new Error(`Obsidian search failed (${res.status})`);
+    const results = (await res.json()) as SimpleSearchMatch[];
+
+    const hits = results
+      .filter((r) => (folder ? r.filename.startsWith(`${folder.replace(/\/+$/, '')}/`) : true))
+      .map((r) => {
+        const excerpt = (r.matches ?? [])
+          .map((m) => m.context?.trim())
+          .filter(Boolean)
+          .join(' … ');
+        return {
+          source: this.id,
+          title: r.filename.replace(/\.md$/, '').split('/').pop() ?? r.filename,
+          excerpt: excerpt || '(match)',
+          uri: r.filename,
+          score: r.score,
+          meta: { path: r.filename },
+        } satisfies KnowledgeHit;
+      });
+
+    return hits.slice(0, limit);
+  }
+}

@@ -1,0 +1,85 @@
+import { describe, it, expect } from 'vitest';
+import { ObsidianAdapter, type FetchLike } from '../src/adapters/obsidian.js';
+
+interface Recorded {
+  url: string;
+  method: string;
+  auth: string | undefined;
+  body: string | undefined;
+}
+
+/** Build an adapter wired to a scripted fetch, capturing the requests it makes. */
+function harness(routes: (rec: Recorded) => Response): {
+  adapter: ObsidianAdapter;
+  calls: Recorded[];
+} {
+  const calls: Recorded[] = [];
+  const fetchImpl: FetchLike = async (url, init) => {
+    const headers = (init?.headers ?? {}) as Record<string, string>;
+    const rec: Recorded = {
+      url,
+      method: (init?.method ?? 'GET').toUpperCase(),
+      auth: headers.Authorization,
+      body: init?.body as string | undefined,
+    };
+    calls.push(rec);
+    return routes(rec);
+  };
+  const adapter = new ObsidianAdapter({
+    baseUrl: 'http://obsidian-node:27123',
+    apiKey: 'test-key',
+    fetchImpl,
+  });
+  return { adapter, calls };
+}
+
+describe('ObsidianAdapter', () => {
+  it('sends bearer auth and parses frontmatter on read', async () => {
+    const note = '---\ndomain:\n  - house\ntype: note\n---\n\nHello body';
+    const { adapter, calls } = harness(() => new Response(note, { status: 200 }));
+
+    const result = await adapter.readNote('House/note.md');
+
+    expect(calls[0]?.auth).toBe('Bearer test-key');
+    expect(calls[0]?.url).toBe('http://obsidian-node:27123/vault/House/note.md');
+    expect(result.frontmatter.domain).toEqual(['house']);
+    expect(result.body.trim()).toBe('Hello body');
+  });
+
+  it('PUTs markdown on create', async () => {
+    let stored = '';
+    const { adapter, calls } = harness((rec) => {
+      if (rec.method === 'PUT') {
+        stored = rec.body ?? '';
+        return new Response('', { status: 200 });
+      }
+      return new Response(stored, { status: 200 });
+    });
+
+    await adapter.createNote('House/new.md', '---\ndomain:\n  - house\n---\n\nbody');
+
+    expect(calls[0]?.method).toBe('PUT');
+    expect(calls[0]?.url).toBe('http://obsidian-node:27123/vault/House/new.md');
+    expect(stored).toContain('body');
+  });
+
+  it('maps simple-search results to KnowledgeHit, filtered by folder', async () => {
+    const results = [
+      { filename: 'House/a.md', score: 0.9, matches: [{ context: 'about a' }] },
+      { filename: 'Car/b.md', score: 0.8, matches: [{ context: 'about b' }] },
+    ];
+    const { adapter } = harness(() => new Response(JSON.stringify(results), { status: 200 }));
+
+    const hits = await adapter.search('thing', { folder: 'House' }, 10);
+
+    expect(hits).toHaveLength(1);
+    expect(hits[0]?.source).toBe('obsidian');
+    expect(hits[0]?.uri).toBe('House/a.md');
+    expect(hits[0]?.excerpt).toContain('about a');
+  });
+
+  it('healthcheck reflects HTTP status', async () => {
+    const { adapter } = harness(() => new Response('ok', { status: 200 }));
+    expect(await adapter.healthcheck()).toEqual({ ok: true });
+  });
+});
