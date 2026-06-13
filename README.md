@@ -46,7 +46,8 @@ off external systems. The agent doesn't need prompting to do this correctly; the
 You're not locked to the seed topics. One `create_topic` call:
 
 1. Registers the topic in the store with its routing rules and source config
-2. Scaffolds the vault — creates the folder and `_index.md` with correct frontmatter
+2. Scaffolds the vault — creates the folder and `_index.md` with correct frontmatter (skipped with a
+   warning if the Obsidian adapter is unavailable, topic still registers)
 3. Makes the topic immediately queryable via `search_knowledge`
 
 ```jsonc
