@@ -69,11 +69,91 @@ sequenceDiagram
 
 ---
 
-## The adapter model
+## The adapter model — why it's capability-based
 
-Sources plug in behind a **capability-based adapter registry**, not a hardcoded list. Routing,
-taxonomy, and tools branch on capability via structural guards (`isSearchable`, …) — never on a
-concrete class or an `id` string.
+Sources plug in behind a **capability-based adapter registry**, not a hardcoded list. This is the
+project's core design choice: adding a fourth or fifth API must not ripple through routing, the
+taxonomy store, or the tools. The constraint that enforces it — **adding a source touches only one
+new adapter file plus one `register()` line** — only holds because nothing downstream knows a
+concrete adapter exists. Three mechanisms make that true.
+
+### 1. Capabilities are interfaces an adapter opts into
+
+An adapter is just an object with a stable `id` that implements whichever capability interfaces it
+supports — `Searchable`, `Readable`, `Writable`, `Taggable`
+([`src/adapters/types.ts`](src/adapters/types.ts)). Each capability is a narrow interface, and the
+only way the rest of the code inspects an adapter is through **structural guards**, never `instanceof`
+or an `id` check:
+
+```ts
+// src/adapters/types.ts
+export interface Searchable extends Routable {
+  search(query: string, route: unknown, limit: number): Promise<KnowledgeHit[]>;
+}
+export interface Writable extends Routable {
+  createNote(path: string, body: string): Promise<NoteContent>;
+  // … updateNote / appendNote / moveNote / deleteNote / exists
+}
+
+// Branch on capability, never on id:
+export const isSearchable = (a: Adapter): a is Searchable =>
+  typeof (a as Searchable).search === 'function';
+export const isWritable = (a: Adapter): a is Writable =>
+  typeof (a as Writable).createNote === 'function';
+```
+
+A `KnowledgeHit.source` is typed `string`, **not** a closed `'obsidian' | 'paperless' | …` union —
+deliberately, so a new adapter's hits need no type change.
+
+### 2. One registry, queried by capability
+
+[`src/adapters/registry.ts`](src/adapters/registry.ts) is the single place that knows which adapters
+exist. Everything else asks it *by capability* and gets back only the adapters that qualify — so the
+routing engine never enumerates a hardcoded source list:
+
+```ts
+// src/adapters/registry.ts
+/** Every adapter that can answer search_knowledge. The routing engine iterates this. */
+searchable(): Searchable[] {
+  return this.all().filter(isSearchable);
+}
+writable(id: string): Writable | undefined {
+  const a = this.map.get(id);
+  return a && isWritable(a) ? a : undefined;
+}
+```
+
+Registration is the whole integration surface:
+
+```ts
+// src/server.ts — buildContext, gated on availability
+if (available.readwise) registry.register(new ReadwiseAdapter({ token: config.READWISE_TOKEN! }));
+```
+
+### 3. Topics store routing generically
+
+A topic's per-source config lives in a single `sources` JSON map keyed by adapter id. A routable
+adapter declares the zod `routeSchema` for *its* slice; the store validates `sources[id]` against
+whatever the registry hands back, knowing nothing about any specific service:
+
+```ts
+// src/taxonomy/store.ts
+private validateSources(sources: Record<string, unknown>): void {
+  for (const [id, route] of Object.entries(sources)) {
+    const schema = this.registry.routeSchemaFor(id);
+    if (!schema) throw new Error(`Unknown or non-routable adapter '${id}' in topic sources`);
+    const result = schema.safeParse(route);
+    if (!result.success) {
+      throw new Error(`Invalid route for adapter '${id}': ${result.error.issues[0]?.message}`);
+    }
+  }
+}
+```
+
+So a topic can carry `"readwise": { "collections": ["books"] }` the moment the adapter is
+registered — no DB migration, no enum, no store edit.
+
+### The capability map
 
 ```mermaid
 classDiagram

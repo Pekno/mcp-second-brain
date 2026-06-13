@@ -20,25 +20,17 @@ server code rather than relying on agent compliance.
 
 ---
 
-## Why a generic adapter pattern
+## Pluggable by design
 
-Sources plug in behind a **capability-based adapter registry**, not a hardcoded list. This is the
-core design choice — adding a fourth or fifth API must not ripple through the codebase.
+Sources plug in behind a **capability-based adapter registry**, not a hardcoded list — so adding a
+fourth or fifth API touches **one new adapter file plus one `register()` line**, with no DB
+migration, routing edit, or taxonomy-tool change. Routing, taxonomy, and tools branch on capability
+(`Searchable`, `Readable`, `Writable`, `Taggable`) via structural guards, never on a concrete class
+or `id`.
 
-- **Capabilities are interfaces an adapter opts into** — `Searchable`, `Readable`, `Writable`,
-  `Taggable` ([`src/adapters/types.ts`](src/adapters/types.ts)). Routing, taxonomy, and tools branch
-  on capability via structural guards (`isSearchable`, …) — never on a concrete class or an `id`
-  string.
-- **One registry** ([`src/adapters/registry.ts`](src/adapters/registry.ts)) is the only place that
-  knows which adapters exist. `registry.searchable()` is what the routing engine iterates.
-- **Topics store routing generically.** A topic's per-source config lives in a single `sources`
-  JSON map keyed by adapter id. Each adapter exposes a `routeSchema`; the store validates
-  `sources[id]` against it without knowing anything about the service.
-
-Adding a fourth or fifth source touches **one new adapter file plus one `register()` line** — no DB
-migration, no routing edits, no taxonomy-tool changes. The capability class diagram and a worked
-example live in [`DEVELOPER.md`](DEVELOPER.md#the-adapter-model); the full step-by-step walkthrough
-is in [`docs/adding-an-adapter.md`](docs/adding-an-adapter.md).
+Why this holds, with the source that enforces it, is in
+[`DEVELOPER.md`](DEVELOPER.md#the-adapter-model--why-its-capability-based); the step-by-step guide to
+adding one is in [`docs/adding-an-adapter.md`](docs/adding-an-adapter.md).
 
 ---
 
