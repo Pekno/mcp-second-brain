@@ -20,6 +20,58 @@ server code rather than relying on agent compliance.
 
 ---
 
+## How it works
+
+Every query and every write is anchored to a **topic** — a named slice of your knowledge base with
+its own routing rules, source configuration, and sensitivity level. The taxonomy seeds seven domains
+(`house`, `health`, `finance`, `family`, `projects`, `hobbies`, `inbox`) and grows dynamically from
+there.
+
+### Per-topic routing and agent persona
+
+At startup the server renders the complete topic map into the MCP `instructions` field — the
+protocol's mechanism for briefing a connecting agent before any tool call. The agent arrives knowing:
+
+- **which topics exist and what each covers** (`routes_when` description per topic)
+- **which sources back each topic** — vault folder, Paperless tags, GitHub repos
+- **which topics are sensitive** — `health` and `family` flag `sensitivity: high`; queries stay
+  local and are blocked from any external source
+
+This acts as a **per-topic persona**: a finance query fans out to the vault's `Finance/` folder,
+Paperless invoices and contracts, and relevant GitHub repos — while a health query stays entirely
+off external systems. The agent doesn't need prompting to do this correctly; the brain enforces it.
+
+### Growing the taxonomy with `create_topic`
+
+You're not locked to the seed topics. One `create_topic` call:
+
+1. Registers the topic in the store with its routing rules and source config
+2. Scaffolds the vault — creates the folder and `_index.md` with correct frontmatter (skipped with a
+   warning if the Obsidian adapter is unavailable, topic still registers)
+3. Makes the topic immediately queryable via `search_knowledge`
+
+```jsonc
+// create_topic({ slug: "car", label: "Car & Maintenance",
+//                routes_when: "car service, insurance, fuel, …",
+//                sensitivity: "normal" })
+// → vault "Car/" + "Car/_index.md" created; topic live on next search
+```
+
+Topics can be refined later with `update_topic` — adjust `routes_when`, add Paperless tags, link
+GitHub repos — without touching vault files or restarting the server.
+
+### Self-learning feedback loop
+
+Notes the agent writes via `create_note` and `update_note` land in the vault immediately and are
+indexed for future searches. The next `search_knowledge` call surfaces them alongside Paperless
+documents and GitHub content. Your own Obsidian edits propagate back the same way via LiveSync.
+`get_related` follows `[[wikilinks]]` and shared domain tags to traverse the growing graph.
+
+Every answer the agent writes becomes source material for future answers — the vault compounds over
+time without any manual curation step.
+
+---
+
 ## Pluggable by design
 
 Sources plug in behind a **capability-based adapter registry**, not a hardcoded list — so adding a
