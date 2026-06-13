@@ -14,7 +14,8 @@ conventions on every write, and applies hard security gates — so consistency a
 server code rather than relying on agent compliance.
 
 > Design rationale: [`second-brain-mcp-spec.md`](second-brain-mcp-spec.md) ·
-> Build contract: [`second-brain-mcp-TDD.md`](second-brain-mcp-TDD.md)
+> Build contract: [`second-brain-mcp-TDD.md`](second-brain-mcp-TDD.md) ·
+> Deploy guide: [`DEPLOY.md`](DEPLOY.md)
 
 ---
 
@@ -307,7 +308,10 @@ Milestones **M1–M4** of the TDD (§12) are implemented and tested:
 Infra milestones are documented but out of the code scope:
 
 - **M0** — stand up the headless Obsidian node (LiveSync + Local REST API): [`docker/obsidian-node.md`](docker/obsidian-node.md).
-- **M5** — HTTP transport behind Tailscale / authenticated proxy; NAS compose stack: [`docker/docker-compose.yml`](docker/docker-compose.yml).
+- **M5** — HTTP transport behind Tailscale / authenticated proxy; multi-arch image to GHCR; NAS
+  Portainer stack. Full walkthrough: [`DEPLOY.md`](DEPLOY.md)
+  ([`docker/docker-compose.yml`](docker/docker-compose.yml) · [`Dockerfile`](Dockerfile) ·
+  [`.github/workflows/docker-publish.yml`](.github/workflows/docker-publish.yml)).
 
 **Inputs still needed** (TDD §15): `GITHUB_OWNER` + `LOCAL_REPOS_ROOT`; LiveSync E2EE passphrase +
 CouchDB credentials (into env/Vaultwarden, not the repo); go/no-go on deleting the `_meta/` cards

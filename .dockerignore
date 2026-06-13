@@ -1,0 +1,12 @@
+node_modules
+dist
+.git
+.github
+test
+docker
+.env
+.env.*
+*.md
+.vscode
+.claude
+npm-debug.log
