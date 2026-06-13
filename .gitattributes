@@ -1,0 +1,3 @@
+# Container init scripts must use LF — CRLF breaks the shebang inside Linux.
+*.sh text eol=lf
+docker/obsidian-init/* text eol=lf

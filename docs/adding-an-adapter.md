@@ -246,9 +246,12 @@ For completeness, the existing integrations are configured purely through env (s
 [`.env.example`](../.env.example)); the adapter is constructed only when its keys are present.
 
 ### Obsidian ([`obsidian.ts`](../src/adapters/obsidian.ts)) — read/write/search
-- `OBSIDIAN_API_URL` — the Local REST API plugin base, e.g. `https://obsidian-node:27124` (HTTPS,
-  self-signed — the adapter trusts it) or `http://obsidian-node:27123`.
-- `OBSIDIAN_API_KEY` — generated in the plugin settings.
+- `OBSIDIAN_API_KEY` — set **once** in `.env`. In the Docker stack an init script injects it into the
+  Local REST API plugin config and the MCP reads the same value, so there's nothing to copy from the
+  plugin GUI (see [`docker/obsidian-node.md`](../docker/obsidian-node.md)).
+- `OBSIDIAN_API_URL` — optional; defaults to `http://obsidian-node:27123` (the compose service, on
+  the plugin's HTTP port). Override only for a non-compose / local Obsidian. The adapter also supports
+  the plugin's self-signed HTTPS port (`27124`) and trusts the cert when you point it there.
 - Requires the headless node to be up first — see [`docker/obsidian-node.md`](../docker/obsidian-node.md).
 
 ### Paperless-ngx ([`paperless.ts`](../src/adapters/paperless.ts)) — search + tag creation

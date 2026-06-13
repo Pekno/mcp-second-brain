@@ -229,13 +229,15 @@ into `DATA_DIR/topics.db`; each topic's source slices are pruned to the adapters
 | Group | Keys |
 |---|---|
 | Transport | `MCP_TRANSPORT` (`stdio`\|`http`), `MCP_HTTP_PORT`, `MCP_HTTP_TOKEN` |
-| Obsidian | `OBSIDIAN_API_URL`, `OBSIDIAN_API_KEY` |
+| Obsidian | `OBSIDIAN_API_KEY` (`OBSIDIAN_API_URL` defaults to the compose service) |
 | Paperless | `PAPERLESS_URL`, `PAPERLESS_TOKEN`, `PAPERLESS_PUBLIC_URL` |
 | GitHub | `GITHUB_PAT`, `GITHUB_OWNER`, `LOCAL_REPOS_ROOT` |
 | Storage | `DATA_DIR` (holds `topics.db`), `VAULT_PRIVATE_PREFIX` |
 
 An adapter is constructed only when its required keys are present
-([`loadConfig` availability](src/config.ts)).
+([`loadConfig` availability](src/config.ts)). For Obsidian you set **`OBSIDIAN_API_KEY` once** — in
+the Docker stack it's injected into the Local REST API plugin *and* read by the MCP, so there's no
+GUI-generated key to copy (see [`docker/obsidian-node.md`](docker/obsidian-node.md)).
 
 ### Connect from Claude Code / Cowork (stdio)
 
@@ -275,7 +277,7 @@ src/
   routing/engine.ts   resolveTopics + searchKnowledge fan-out
   tools/              notes.ts · topics.ts · search.ts · types.ts (ToolDef + ok/fail/guard)
 test/                 8 specs, 47 tests
-docker/               docker-compose.yml (M5) · obsidian-node.md (M0)
+docker/               docker-compose.yml (M5) · obsidian-node.md (M0) · obsidian-init/ (key provisioning)
 ```
 
 ---
