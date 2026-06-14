@@ -55,12 +55,21 @@ raw to the internet.
 
 ## 1 · Publish the image to GHCR
 
-Push to `main` (or tag `v*`, or run the workflow manually). GitHub Actions builds a **multi-arch**
-image (`linux/amd64` + `linux/arm64`) and pushes it to:
+A src change on `main` (or a `v*` tag, or a manual run) makes GitHub Actions build a **multi-arch**
+image (`linux/amd64` + `linux/arm64`). Three channels, newest-wins like Docker's own `:latest`:
 
 ```
-ghcr.io/<owner>/second-brain-mcp:latest      # + :sha-<short>, :main, and :<version> on a v* tag
+# main builds (src/** changed)        → bleeding edge
+ghcr.io/<owner>/mcp-second-brain:edge          # + :sha-<short>
+# pre-release tag (e.g. v1.2.3-beta.1) → floating :beta
+ghcr.io/<owner>/mcp-second-brain:beta          # + :1.2.3-beta.1, :sha-<short>
+# release tag (e.g. v1.2.3)            → floating :latest
+ghcr.io/<owner>/mcp-second-brain:latest        # + :1.2.3, :1.2, :sha-<short>
 ```
+
+`:edge` moves on every src commit to `main`; `:beta` floats to the newest `v*-beta*` tag; `:latest`
+floats to the newest stable `v*` tag (pre-releases are excluded automatically). Pick a channel via
+`BRAIN_MCP_IMAGE`. Docs-only commits don't rebuild at all.
 
 The package inherits the repository's visibility (private repo → **private** package). Confirm it
 appears under your account's **Packages** after the first successful run.
@@ -117,8 +126,10 @@ the repo.
 **Persistence:** `topics.db` lives in the `./data:/data` volume (the compose sets `DATA_DIR=/data` to
 match the mount). Back it up with the rest of the stack's volumes.
 
-**Updating:** re-run the workflow (push to `main`), then *pull and redeploy* the stack in Portainer —
-or pin a `:v*` tag in `BRAIN_MCP_IMAGE` for controlled rollouts.
+**Updating:** the stack default is `:latest` (newest stable release). To ship one, push a `v*` tag,
+then *pull and redeploy* in Portainer. For a release candidate, push a `v*-beta*` tag and run the
+`:beta` channel; to track every `main` commit, run `:edge`. Pin a specific `:1.2.3` for controlled
+rollouts. Set the channel via `BRAIN_MCP_IMAGE=ghcr.io/<owner>/mcp-second-brain:<channel>`.
 
 ---
 
