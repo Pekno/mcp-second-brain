@@ -5,6 +5,9 @@ data/
 *.db-journal
 .env
 .env.local
+
+# Personal, machine-specific Claude memory (setup notes, hosts/ports) — not shared
+CLAUDE.local.md
 coverage/
 *.log
 .DS_Store
