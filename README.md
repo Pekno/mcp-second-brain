@@ -144,15 +144,15 @@ into `DATA_DIR/topics.db`; each topic's source slices are pruned to the adapters
 | Group | Keys |
 |---|---|
 | Transport | `MCP_TRANSPORT` (`stdio`\|`http`), `MCP_HTTP_PORT`, `MCP_HTTP_TOKEN` |
-| Obsidian | `OBSIDIAN_API_KEY` (`OBSIDIAN_API_URL` defaults to the compose service) |
+| Obsidian | `OBSIDIAN_API_KEY`, `OBSIDIAN_API_URL` (your Obsidian's Local REST API) |
 | Paperless | `PAPERLESS_URL`, `PAPERLESS_TOKEN`, `PAPERLESS_PUBLIC_URL` |
 | GitHub | `GITHUB_PAT`, `GITHUB_OWNER`, `LOCAL_REPOS_ROOT` |
 | Storage | `DATA_DIR` (holds `topics.db`), `VAULT_PRIVATE_PREFIX` |
 
 An adapter is constructed only when its required keys are present
-([`loadConfig` availability](src/config.ts)). For Obsidian you set **`OBSIDIAN_API_KEY` once** — in
-the Docker stack it's injected into the Local REST API plugin *and* read by the MCP, so there's no
-GUI-generated key to copy (see [`docker/obsidian-node.md`](docker/obsidian-node.md)).
+([`loadConfig` availability](src/config.ts)). For Obsidian, point `OBSIDIAN_API_URL` at an instance
+you already run that has the **Local REST API** plugin enabled, and set `OBSIDIAN_API_KEY` to the
+key shown in that plugin's settings.
 
 ### Connect from Claude Code / Cowork (stdio)
 
@@ -190,7 +190,8 @@ Milestones **M1–M4** of the TDD (§12) are implemented and tested:
 
 Infra milestones are documented but out of the code scope:
 
-- **M0** — stand up the headless Obsidian node (LiveSync + Local REST API): [`docker/obsidian-node.md`](docker/obsidian-node.md).
+- **M0** — have an Obsidian reachable with the **Local REST API** plugin enabled (your own desktop
+  or a headless node + LiveSync); point `OBSIDIAN_API_URL`/`OBSIDIAN_API_KEY` at it.
 - **M5** — HTTP transport behind Tailscale / authenticated proxy; multi-arch image to GHCR; NAS
   Portainer stack. Full walkthrough: [`DEPLOY.md`](DEPLOY.md)
   ([`docker/docker-compose.yml`](docker/docker-compose.yml) · [`Dockerfile`](Dockerfile) ·

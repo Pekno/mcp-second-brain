@@ -1,45 +1,24 @@
-# M5 deploy sketch — Portainer stack on the NAS. `couchdb` already exists; reuse it.
+# M5 deploy sketch — Portainer stack on the NAS.
 # Put brain-mcp behind Tailscale or an authenticated reverse proxy (e.g. brain.example.com);
 # never expose it unauthenticated. HTTP transport wiring lands with M5.
 #
-# OBSIDIAN_API_KEY is defined ONCE in ../.env and shared by both services:
-#   - obsidian-node: an init script writes it into the Local REST API plugin config
-#     (docker/obsidian-init/30-obsidian-local-rest-api.sh).
-#   - brain-mcp: reads it via env_file to authenticate to that same plugin.
-# So you never copy a GUI-generated key by hand. See obsidian-node.md.
+# This stack runs ONLY brain-mcp. Point it at an Obsidian you already run (desktop or a headless
+# node) that has the Local REST API plugin enabled:
+#   - OBSIDIAN_API_URL — where that plugin listens (e.g. http://192.168.1.50:27123).
+#   - OBSIDIAN_API_KEY — the key configured in the plugin; brain-mcp sends it as a bearer token.
+# Both come from ../.env. See DEPLOY.md.
 services:
-  obsidian-node:
-    image: lscr.io/linuxserver/obsidian:latest # verify current tag (see obsidian-node.md)
-    environment:
-      PUID: "1000"
-      PGID: "1000"
-      TZ: "Europe/Paris"
-      OBSIDIAN_API_KEY: ${OBSIDIAN_API_KEY:?set OBSIDIAN_API_KEY in .env}
-      OBSIDIAN_VAULT_PATH: /config/vault
-      OBSIDIAN_AUTO_INSTALL_PLUGIN: "true" # download the plugin on first boot
-    volumes:
-      - ./obsidian-config:/config
-      # custom-init scripts run as root at startup (linuxserver hook). Must be root-owned.
-      - ./obsidian-init:/custom-cont-init.d:ro
-    ports:
-      - "27123:27123" # Local REST API (HTTP, internal/trusted network)
-    restart: unless-stopped
-
   brain-mcp:
     # Image is built+pushed to GHCR by .github/workflows/docker-publish.yml.
     # Override the tag/owner via BRAIN_MCP_IMAGE in .env if your namespace differs.
     image: ${BRAIN_MCP_IMAGE:-ghcr.io/pekno/second-brain-mcp:latest}
-    env_file: ../.env # provides OBSIDIAN_API_KEY + MCP_HTTP_TOKEN (+ Paperless/GitHub creds)
+    env_file: ../.env # provides OBSIDIAN_API_URL/KEY + MCP_HTTP_TOKEN (+ Paperless/GitHub creds)
     environment:
       MCP_TRANSPORT: http
       MCP_HTTP_PORT: "8765"
       DATA_DIR: /data # must match the mount below, not the ./data default
-      # URL defaults to this in config.ts, set explicitly here for clarity:
-      OBSIDIAN_API_URL: http://obsidian-node:27123
     volumes:
       - ./data:/data # DATA_DIR — holds topics.db; must persist across restarts
     ports:
       - "8765:8765"
-    depends_on:
-      - obsidian-node
     restart: unless-stopped

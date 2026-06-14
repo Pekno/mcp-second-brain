@@ -257,7 +257,7 @@ src/
   routing/engine.ts   resolveTopics + searchKnowledge fan-out
   tools/              notes.ts · topics.ts · search.ts · types.ts (ToolDef + ok/fail/guard)
 test/                 8 specs, 47 tests
-docker/               docker-compose.yml (M5) · obsidian-node.md (M0) · obsidian-init/ (key provisioning)
+docker/               docker-compose.yml (M5 — brain-mcp only; bring your own Obsidian)
 ```
 
 ---

@@ -26,7 +26,7 @@ function harness(routes: (rec: Recorded) => Response): {
     return routes(rec);
   };
   const adapter = new ObsidianAdapter({
-    baseUrl: 'http://obsidian-node:27123',
+    baseUrl: 'http://127.0.0.1:27123',
     apiKey: 'test-key',
     fetchImpl,
   });
@@ -41,7 +41,7 @@ describe('ObsidianAdapter', () => {
     const result = await adapter.readNote('House/note.md');
 
     expect(calls[0]?.auth).toBe('Bearer test-key');
-    expect(calls[0]?.url).toBe('http://obsidian-node:27123/vault/House/note.md');
+    expect(calls[0]?.url).toBe('http://127.0.0.1:27123/vault/House/note.md');
     expect(result.frontmatter.domain).toEqual(['house']);
     expect(result.body.trim()).toBe('Hello body');
   });
@@ -59,7 +59,7 @@ describe('ObsidianAdapter', () => {
     await adapter.createNote('House/new.md', '---\ndomain:\n  - house\n---\n\nbody');
 
     expect(calls[0]?.method).toBe('PUT');
-    expect(calls[0]?.url).toBe('http://obsidian-node:27123/vault/House/new.md');
+    expect(calls[0]?.url).toBe('http://127.0.0.1:27123/vault/House/new.md');
     expect(stored).toContain('body');
   });
 

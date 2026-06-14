@@ -125,7 +125,7 @@ Each adapter implements a tiny common interface and exposes only the few operati
 
 ## 6. Deployment
 
-- Containers on the NAS via Portainer: `couchdb` (exists), `obsidian-node` (headless + LiveSync + REST API), `brain-mcp`.
+- Containers on the NAS via Portainer: `couchdb` (exists) and `brain-mcp`. Obsidian (with the Local REST API plugin) is brought your own — your desktop or a separate headless node — not part of this stack.
 - Transport: HTTP + SSE so remote agents can reach it; put it behind Tailscale or the authenticated reverse proxy (e.g. `brain.example.com`, local-with-auth) rather than opening a port. Local agents (Cowork/Claude Code on this PC) can use stdio or the same endpoint.
 - Reference implementations to lean on: `cyanheads/obsidian-mcp-server` (REST-API MCP, good base for the Obsidian tools) and `edleeman17/Obsidian-Live-Sync-Backup` (proves the CouchDB decrypt path if you ever want read-direct as a fallback).
 

@@ -11,9 +11,9 @@ const schema = z.object({
   MCP_HTTP_PORT: z.coerce.number().int().positive().default(8765),
   MCP_HTTP_TOKEN: z.string().optional(),
 
-  // obsidian — URL defaults to the compose service (insecure HTTP port on the
-  // internal network); only OBSIDIAN_API_KEY needs setting in .env.
-  OBSIDIAN_API_URL: z.string().url().default('http://obsidian-node:27123'),
+  // obsidian — point at the Local REST API plugin of an Obsidian you already run.
+  // Defaults to a local desktop instance; override for a remote/headless node.
+  OBSIDIAN_API_URL: z.string().url().default('http://127.0.0.1:27123'),
   OBSIDIAN_API_KEY: z.string().optional(),
 
   // paperless

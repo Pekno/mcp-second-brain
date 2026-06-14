@@ -2,8 +2,8 @@
 
 This is the **M5** path: run the brain as a long-lived **HTTP** service in a container, built by
 GitHub Actions, published to the GitHub Container Registry (GHCR), and deployed as a Portainer stack
-on the NAS — alongside the headless Obsidian node from
-[M0](docker/obsidian-node.md).
+on the NAS. The brain writes *through* an Obsidian you already run (desktop or a headless node) that
+has the **Local REST API** plugin enabled — point `OBSIDIAN_API_URL`/`OBSIDIAN_API_KEY` at it.
 
 > stdio (the default) is a process an MCP client spawns on demand — there is nothing to "deploy".
 > HTTP turns the brain into a networked service. See [Transport](#transport-stateless--json) below.
@@ -18,12 +18,12 @@ flowchart LR
     Proxy["Tailscale /<br/>authenticated proxy"]
     subgraph NAS["NAS — Portainer stack"]
         Brain["brain-mcp<br/>:8765 /mcp (bearer)"]
-        Obs["obsidian-node<br/>:27123 Local REST API"]
         Data[("/data<br/>topics.db")]
     end
+    Obs["Obsidian (your own)<br/>:27123 Local REST API"]
     Couch[("CouchDB<br/>(existing)")]
     Agent -- "MCP over HTTP<br/>Bearer MCP_HTTP_TOKEN" --> Proxy --> Brain
-    Brain -- "OBSIDIAN_API_URL<br/>(internal network)" --> Obs
+    Brain -- "OBSIDIAN_API_URL<br/>Bearer OBSIDIAN_API_KEY" --> Obs
     Brain --- Data
     Obs -- "LiveSync (E2EE)" --> Couch
 ```
@@ -78,14 +78,16 @@ Copy [`.env.example`](.env.example) and set, at minimum:
 ```bash
 MCP_TRANSPORT=http
 MCP_HTTP_TOKEN=<long-random-string>        # bearer token; pick any 32+ char secret
-OBSIDIAN_API_KEY=<long-random-string>      # shared with the obsidian-node container
+OBSIDIAN_API_URL=http://<host>:27123       # your Obsidian's Local REST API
+OBSIDIAN_API_KEY=<key from the plugin>     # the key shown in the plugin's settings
 # BRAIN_MCP_IMAGE=ghcr.io/<owner>/second-brain-mcp:latest   # override if your namespace differs
 # + PAPERLESS_* / GITHUB_* for the adapters you use
 ```
 
-`OBSIDIAN_API_URL`, `MCP_HTTP_PORT`, and `DATA_DIR=/data` are already set by the compose file —
-don't duplicate them. Credentials live in `.env` / Portainer secrets / Vaultwarden, **never** in the
-vault or the repo.
+`MCP_HTTP_PORT` and `DATA_DIR=/data` are already set by the compose file — don't duplicate them.
+`OBSIDIAN_API_URL` must reach your Obsidian from inside the container (use the host's LAN IP, not
+`127.0.0.1`). Credentials live in `.env` / Portainer secrets / Vaultwarden, **never** in the vault or
+the repo.
 
 > The compose default image is `ghcr.io/pekno/second-brain-mcp:latest`. If your GitHub owner differs,
 > set `BRAIN_MCP_IMAGE` in `.env` (or edit the default in
@@ -95,8 +97,8 @@ vault or the repo.
 
 ## 3 · Deploy in Portainer
 
-1. **Stand up the Obsidian node first** — follow [`docker/obsidian-node.md`](docker/obsidian-node.md)
-   (M0): the headless Obsidian + LiveSync + Local REST API. The brain writes *through* it.
+1. **Have Obsidian reachable first** — your own desktop or headless Obsidian with the **Local REST
+   API** plugin enabled, reachable from the NAS at `OBSIDIAN_API_URL`. The brain writes *through* it.
 2. **Add the GHCR registry credential** — *Registries → Add registry → Custom*:
    - URL `ghcr.io`, username = your GitHub user, password = a PAT with **`read:packages`**.
    - Required because the package is private; without it Portainer can't pull the image.

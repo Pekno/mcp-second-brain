@@ -67,8 +67,7 @@ second-brain-mcp/
 │   └── logging.ts
 ├── test/
 ├── docker/
-│   ├── docker-compose.yml
-│   └── obsidian-node.md      # setup notes for the headless node
+│   └── docker-compose.yml    # brain-mcp only; point at an Obsidian you already run
 ├── .env.example
 ├── package.json
 └── README.md
@@ -242,8 +241,8 @@ Validate frontmatter on `update_note`; reject writes whose `domain` slug isn't a
 MCP_TRANSPORT=stdio|http
 MCP_HTTP_PORT=8765
 MCP_HTTP_TOKEN=<bearer for http mode>
-# obsidian node
-OBSIDIAN_API_URL=https://obsidian-node:27124
+# obsidian (bring your own — Local REST API plugin)
+OBSIDIAN_API_URL=http://127.0.0.1:27123
 OBSIDIAN_API_KEY=<rest api plugin key>
 # paperless
 PAPERLESS_URL=http://192.168.1.200:30070
@@ -264,24 +263,23 @@ Secrets sourced from Vaultwarden / Portainer secrets, not committed. `.env.examp
 
 Containers on the NAS (Portainer). `couchdb` already exists for LiveSync — reuse it.
 
-**Headless Obsidian node** (`docker/obsidian-node.md`): run an Obsidian-in-container image (e.g. a KasmVNC-based `linuxserver/obsidian` — verify current image/tag), then inside it install and configure two community plugins: **Self-hosted LiveSync** (point it at the existing CouchDB; enter the E2EE passphrase so it holds a decrypted copy) and **Local REST API** (generate the API key → `OBSIDIAN_API_KEY`). Confirm a test note created in desktop Obsidian appears on the node and vice-versa.
+**Obsidian (bring your own):** the brain writes *through* an Obsidian you already run — your desktop
+instance or a headless container — with the **Local REST API** plugin enabled. Point
+`OBSIDIAN_API_URL`/`OBSIDIAN_API_KEY` at it. If you don't have one, a KasmVNC-based
+`linuxserver/obsidian` image with **Self-hosted LiveSync** (pointed at the existing CouchDB, E2EE
+passphrase entered so it holds a decrypted copy) and **Local REST API** is one way to host it — but
+that node is out of scope for this stack now.
 
 **Brain MCP** container: build from repo Dockerfile, mount `DATA_DIR`, inject env. Expose stdio for local agents or HTTP for remote (behind Tailscale or `brain.example.com` local-with-auth in NPM).
 
 ```yaml
 # docker/docker-compose.yml (sketch)
 services:
-  obsidian-node:
-    image: lscr.io/linuxserver/obsidian:latest   # verify
-    volumes: ["./obsidian-config:/config"]
-    ports: ["27124:27124"]                        # local REST API
-    restart: unless-stopped
   brain-mcp:
     build: ..
-    env_file: ../.env
+    env_file: ../.env       # OBSIDIAN_API_URL/KEY point at your own Obsidian
     volumes: ["./data:/data"]
-    ports: ["8765:8765"]                          # http mode
-    depends_on: ["obsidian-node"]
+    ports: ["8765:8765"]    # http mode
     restart: unless-stopped
 ```
 
@@ -313,7 +311,7 @@ services:
 
 - **Unit:** conventions builder, security guard (path traversal/`_Private`/secret patterns — port the backup tool's path-safety test ideas), routing resolver, taxonomy store CRUD + rollback.
 - **Adapter tests:** mock each REST API (`msw`/`nock`); assert request shape (auth header, query params) and `KnowledgeHit` mapping.
-- **Integration:** docker-compose spins obsidian-node + couchdb; run M1/M3 flows against the live REST API.
+- **Integration:** run M1/M3 flows against a live Obsidian Local REST API (your own instance).
 - **Safety suite (must pass before any write tool ships):** reject `..`, absolute paths, null bytes, `_Private/`; secret redaction; delete/move require `confirm`.
 
 ---
