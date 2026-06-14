@@ -26,10 +26,17 @@ RUN npm prune --omit=dev
 FROM node:22-bookworm-slim AS runtime
 ENV NODE_ENV=production
 WORKDIR /app
+# gosu lets the entrypoint fix volume ownership as root, then drop to `node`.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends gosu \
+    && rm -rf /var/lib/apt/lists/*
 COPY package.json ./
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 # DATA_DIR (topics.db) is provided at runtime and must be a writable mounted volume.
-USER node
+# The entrypoint runs as root only to chown that mount, then execs the app as `node`.
 EXPOSE 8765
+ENTRYPOINT ["docker-entrypoint.sh"]
 CMD ["node", "dist/src/index.js"]

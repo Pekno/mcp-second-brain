@@ -124,7 +124,9 @@ the repo.
    authenticated proxy. Configure your MCP client with that URL and the `MCP_HTTP_TOKEN` bearer.
 
 **Persistence:** `topics.db` lives in the `./data:/data` volume (the compose sets `DATA_DIR=/data` to
-match the mount). Back it up with the rest of the stack's volumes.
+match the mount). Back it up with the rest of the stack's volumes. The container's entrypoint chowns
+that mount to the unprivileged `node` user (UID 1000) on start, then drops privileges — so a
+root-owned bind mount won't trip SQLite's "unable to open database file". No host chown needed.
 
 **Updating:** the stack default is `:latest` (newest stable release). To ship one, push a `v*` tag,
 then *pull and redeploy* in Portainer. For a release candidate, push a `v*-beta*` tag and run the

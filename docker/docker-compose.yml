@@ -12,11 +12,23 @@ services:
     # Image is built+pushed to GHCR by .github/workflows/docker-publish.yml.
     # Override the tag/owner via BRAIN_MCP_IMAGE in .env if your namespace differs.
     image: ${BRAIN_MCP_IMAGE:-ghcr.io/pekno/mcp-second-brain:latest}
-    env_file: ../.env # provides OBSIDIAN_API_URL/KEY + MCP_HTTP_TOKEN (+ Paperless/GitHub creds)
+    # Secrets come from ${VAR} interpolation, NOT env_file: in Portainer the env box
+    # feeds interpolation, and ../.env is not on the Portainer host. For local
+    # `docker compose up`, keep a .env in the dir you run from (compose reads it for
+    # interpolation) or `export` these first. See DEPLOY.md.
     environment:
       MCP_TRANSPORT: http
       MCP_HTTP_PORT: "8765"
       DATA_DIR: /data # must match the mount below, not the ./data default
+      MCP_HTTP_TOKEN: ${MCP_HTTP_TOKEN:?set MCP_HTTP_TOKEN in the Portainer env box}
+      OBSIDIAN_API_URL: ${OBSIDIAN_API_URL}
+      OBSIDIAN_API_KEY: ${OBSIDIAN_API_KEY}
+      PAPERLESS_URL: ${PAPERLESS_URL:-}
+      PAPERLESS_TOKEN: ${PAPERLESS_TOKEN:-}
+      PAPERLESS_PUBLIC_URL: ${PAPERLESS_PUBLIC_URL:-}
+      GITHUB_PAT: ${GITHUB_PAT:-}
+      GITHUB_OWNER: ${GITHUB_OWNER:-}
+      LOCAL_REPOS_ROOT: ${LOCAL_REPOS_ROOT:-}
     volumes:
       - ./data:/data # DATA_DIR — holds topics.db; must persist across restarts
     ports:
