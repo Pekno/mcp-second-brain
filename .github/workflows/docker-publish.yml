@@ -7,6 +7,17 @@ name: Publish image
 on:
   push:
     branches: [main]
+    # Only rebuild when something that affects the image changes — not on docs-only
+    # commits. NOTE: this filter also applies to the v* tag pushes below, so tag a
+    # commit that touches one of these paths (or use the manual workflow_dispatch).
+    paths:
+      - 'src/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig.json'
+      - 'Dockerfile'
+      - '.dockerignore'
+      - '.github/workflows/docker-publish.yml'
     tags: ['v*']
   workflow_dispatch:
 
