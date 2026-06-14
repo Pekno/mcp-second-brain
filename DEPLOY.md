@@ -89,7 +89,7 @@ OBSIDIAN_API_KEY=<key from the plugin>     # the key shown in the plugin's setti
 `127.0.0.1`). Credentials live in `.env` / Portainer secrets / Vaultwarden, **never** in the vault or
 the repo.
 
-> The compose default image is `ghcr.io/pekno/second-brain-mcp:latest`. If your GitHub owner differs,
+> The compose default image is `ghcr.io/pekno/mcp-second-brain:latest`. If your GitHub owner differs,
 > set `BRAIN_MCP_IMAGE` in `.env` (or edit the default in
 > [`docker/docker-compose.yml`](docker/docker-compose.yml)).
 

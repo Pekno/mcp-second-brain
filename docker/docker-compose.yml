@@ -11,7 +11,7 @@ services:
   brain-mcp:
     # Image is built+pushed to GHCR by .github/workflows/docker-publish.yml.
     # Override the tag/owner via BRAIN_MCP_IMAGE in .env if your namespace differs.
-    image: ${BRAIN_MCP_IMAGE:-ghcr.io/pekno/second-brain-mcp:latest}
+    image: ${BRAIN_MCP_IMAGE:-ghcr.io/pekno/mcp-second-brain:latest}
     env_file: ../.env # provides OBSIDIAN_API_URL/KEY + MCP_HTTP_TOKEN (+ Paperless/GitHub creds)
     environment:
       MCP_TRANSPORT: http
