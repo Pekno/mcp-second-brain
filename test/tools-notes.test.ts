@@ -100,4 +100,14 @@ describe('move_note — confirmation gate', () => {
     expect(obs.notes.has('Home/note.md')).toBe(false);
     expect(parseNote(obs.notes.get('Car/note.md')!).frontmatter.domain).toEqual(['car']);
   });
+
+  it('refuses to clobber an existing note at the destination, leaving both untouched', async () => {
+    await obs.createNote('Home/note.md', '---\ndomain:\n  - house\n---\n\nsource');
+    await obs.createNote('Car/note.md', '---\ndomain:\n  - car\n---\n\nvictim'); // collision
+    const res = await moveNote(ctx).handler({ path: 'Home/note.md', topic: 'car', confirm: true });
+    expect(res.isError).toBe(true);
+    expect((res.structuredContent as { code: string }).code).toBe('target_exists');
+    expect(obs.notes.get('Car/note.md')).toContain('victim'); // destination not overwritten
+    expect(obs.notes.has('Home/note.md')).toBe(true); // source not deleted
+  });
 });

@@ -180,11 +180,17 @@ export const moveNote: ToolFactory = (ctx: ServerContext): ToolDef => ({
       const filename = from.split('/').pop()!;
       const to = guardPath(ctx, `${folder}/${filename}`);
 
+      // Refuse to overwrite a different note already at the destination (pre-mutation, so a
+      // collision leaves both notes untouched).
+      if (to !== from && (await write.exists(to))) {
+        return fail('target_exists', `A note already exists at '${to}'`);
+      }
+
       // Update `domain` to the destination topic before moving.
       const current = await read.readNote(from);
       const fm = { ...current.frontmatter, domain: [slug] };
       await write.updateNote(from, serializeNote(fm, current.body));
-      await write.moveNote(from, to);
+      if (to !== from) await write.moveNote(from, to);
       return ok({ from, to, domain: [slug] });
     }),
 });

@@ -114,6 +114,29 @@ describe('searchKnowledge — fan-out and degradation', () => {
     expect(res.warnings.join(' ')).toMatch(/high-sensitivity/);
   });
 
+  it('no topic match → warns and falls back to local sources only (never off-box)', async () => {
+    const obs = new StubSource('obsidian', 'ok');
+    const gh = new StubSource('github', 'ok');
+    const { ctx, store } = ctxWith([obs, gh]);
+    store.createTopic(
+      {
+        slug: 'house',
+        label: 'House',
+        routes_when: 'nas homelab',
+        sources: { obsidian: {}, github: { repos: ['x/y'] } } as never,
+      },
+      'now',
+    );
+
+    // query shares no tokens with any label/routes_when → resolveTopics returns []
+    const res = await searchKnowledge(ctx, 'zzz nonsense quux', undefined, 15);
+
+    expect(obs.calls).toBe(1); // local vault searched as fallback
+    expect(gh.calls).toBe(0); // external source NOT queried on an unrouted fallback
+    expect(res.warnings.join(' ')).toMatch(/no topic matched/i);
+    expect(res.routed_to[0]?.sources).toEqual(['obsidian']);
+  });
+
   it('redacts secrets in returned excerpts', async () => {
     const leaky = new StubSource('obsidian', 'ok', {
       excerpt: 'token AKIAIOSFODNN7EXAMPLE leaked',

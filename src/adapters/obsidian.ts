@@ -146,11 +146,16 @@ export class ObsidianAdapter implements Readable, Writable, Searchable {
   }
 
   async moveNote(from: string, to: string): Promise<void> {
-    // The plugin has no atomic move; read → write new → delete old.
-    const original = await this.readNote(from);
-    const raw = await this.request(`/vault/${this.vaultPath(from)}`).then((r) => r.text());
+    if (from === to) return; // already in place — createNote+delete would erase it
+    // The plugin has no atomic move; read → write new → delete old. Refuse to clobber a different note.
+    if (await this.exists(to)) {
+      throw new Error(`Move target already exists: ${to}`);
+    }
+    const res = await this.request(`/vault/${this.vaultPath(from)}`);
+    if (res.status === 404) throw new Error(`Note not found: ${from}`);
+    if (!res.ok) throw new Error(`Obsidian read failed (${res.status}) for ${from}`);
+    const raw = await res.text();
     await this.createNote(to, raw);
-    void original;
     await this.deleteNote(from);
   }
 

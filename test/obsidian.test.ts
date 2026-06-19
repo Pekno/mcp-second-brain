@@ -82,4 +82,11 @@ describe('ObsidianAdapter', () => {
     const { adapter } = harness(() => new Response('ok', { status: 200 }));
     expect(await adapter.healthcheck()).toEqual({ ok: true });
   });
+
+  it('moveNote refuses to clobber an existing destination (no write attempted)', async () => {
+    // Every request 200s, so the exists(to) probe reports the destination present.
+    const { adapter, calls } = harness(() => new Response('exists', { status: 200 }));
+    await expect(adapter.moveNote('Home/a.md', 'Car/a.md')).rejects.toThrow(/already exists/);
+    expect(calls.every((c) => c.method === 'GET')).toBe(true); // no PUT/DELETE before the guard fired
+  });
 });

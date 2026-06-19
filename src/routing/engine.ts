@@ -75,6 +75,22 @@ export async function searchKnowledge(
     routed_to.push({ topic: t.slug, sources });
   }
 
+  // No topic resolved: don't silently return nothing. Fall back to a broad search of LOCAL
+  // (non-external) sources only — never send an unrouted query off-box — and say so.
+  if (topics.length === 0) {
+    for (const adapter of ctx.registry.searchable()) {
+      if (isExternalAdapter(adapter)) continue;
+      jobs.push({ topicSlug: '(no match)', adapterId: adapter.id, route: {}, sensitivity: 'normal' });
+    }
+    const sources = jobs.map((j) => j.adapterId);
+    warnings.push(
+      topic
+        ? `Topic '${topic}' not found; searched local sources (${sources.join(', ') || 'none'}). Call list_topics for valid slugs.`
+        : `No topic matched the query; searched local sources (${sources.join(', ') || 'none'}). Pass topic= to target a source set.`,
+    );
+    routed_to.push({ topic: '(no match)', sources });
+  }
+
   const settled = await Promise.allSettled(
     jobs.map((job) => {
       const adapter = ctx.registry.searchable().find((s) => s.id === job.adapterId)!;
