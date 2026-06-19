@@ -4,7 +4,7 @@ import { dirname } from 'node:path';
 import { z } from 'zod';
 import type { AdapterRegistry } from '../adapters/registry.js';
 
-/** Schema kept in sync with taxonomy/schema.sql (inlined so it ships without a file copy step). */
+/** Topics table schema, inlined as a string so it ships in dist (tsc won't copy a .sql file). */
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS topics (
   slug        TEXT PRIMARY KEY,

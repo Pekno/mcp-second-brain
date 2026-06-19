@@ -74,6 +74,12 @@ describe('scanForSecrets — outbound redaction', () => {
     expect(r.redacted).toBe(false);
     expect(r.clean).toBe(text);
   });
+
+  it('does not redact an alpha key:value that merely looks like a credential line', () => {
+    const r = scanForSecrets('token: my-public-design-token-name');
+    expect(r.redacted).toBe(false);
+    expect(r.clean).toContain('my-public-design-token-name');
+  });
 });
 
 describe('assertExternalSendAllowed — sensitivity gate', () => {

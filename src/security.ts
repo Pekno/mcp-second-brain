@@ -79,7 +79,9 @@ const SECRET_RULES: SecretRule[] = [
   { name: 'slack_token', pattern: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g },
   { name: 'openai_key', pattern: /\bsk-[A-Za-z0-9]{20,}\b/g },
   { name: 'bearer_token', pattern: /\b[Bb]earer\s+[A-Za-z0-9._-]{20,}\b/g },
-  { name: 'password_assignment', pattern: /\b(?:password|passwd|pwd|secret|token|api[_-]?key)\s*[:=]\s*\S{6,}/gi },
+  // Value must contain a digit — drops false positives on alpha key:value prose/frontmatter
+  // (e.g. `token: my-public-design-token-name`) while still catching real `pwd=hunter2xyz` secrets.
+  { name: 'password_assignment', pattern: /\b(?:password|passwd|pwd|secret|token|api[_-]?key)\s*[:=]\s*(?=\S*\d)\S{6,}/gi },
   { name: 'pem_block', pattern: /-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----[\s\S]*?-----END (?:[A-Z ]+ )?PRIVATE KEY-----/g },
 ];
 

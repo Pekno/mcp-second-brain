@@ -250,13 +250,12 @@ src/
     paperless.ts      Searchable + Taggable
     github.ts         Searchable
   taxonomy/
-    store.ts          SQLite CRUD; validates sources per adapter
-    schema.sql        reference copy (the runtime schema is inlined in store.ts)
+    store.ts          SQLite CRUD; validates sources per adapter (schema inlined as SCHEMA_SQL)
     scaffold.ts       create_topic side effects (transactional, rollback)
     migrate.ts        seed the known domains (rows only; never deletes vault files)
   routing/engine.ts   resolveTopics + searchKnowledge fan-out
   tools/              notes.ts · topics.ts · search.ts · types.ts (ToolDef + ok/fail/guard)
-test/                 8 specs, 47 tests
+test/                 9 specs, 56 tests
 docker/               docker-compose.yml (M5 — brain-mcp only; bring your own Obsidian)
 ```
 

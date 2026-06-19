@@ -16,7 +16,7 @@ acceptance criteria). When behavior is ambiguous, the TDD wins.
 
 ```bash
 npm run typecheck   # tsc --noEmit, strict — run after any change
-npm test            # vitest run (47 tests)
+npm test            # vitest run (56 tests)
 npm run test:watch
 npm run build       # emits to dist/src/** and dist/test/**
 npm run dev         # tsx src/index.ts (no build)
@@ -82,10 +82,9 @@ In short:
 
 ## Non-obvious things that will bite you
 
-- **The SQLite schema is inlined** as `SCHEMA_SQL` in [`src/taxonomy/store.ts`](src/taxonomy/store.ts).
-  `schema.sql` is a reference copy only — `tsc` does not copy non-TS files into `dist`, so reading it
-  at runtime fails. If you change the schema, change the inlined constant (and keep `schema.sql` in
-  sync for readers).
+- **The SQLite schema is inlined** as `SCHEMA_SQL` in [`src/taxonomy/store.ts`](src/taxonomy/store.ts)
+  — a string, not a `.sql` file, because `tsc` does not copy non-TS files into `dist` (a separate
+  schema file would not be readable at runtime). Change the inlined constant when you change the schema.
 - **Build output path is `dist/src/index.js`**, not `dist/index.js` (rootDir is the repo root because
   tests are included in the program). MCP client configs and `npm start` point at `dist/src/index.js`.
 - **Seeding prunes sources to available adapters** ([`migrate.ts`](src/taxonomy/migrate.ts)). With no

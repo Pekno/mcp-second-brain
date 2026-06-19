@@ -56,11 +56,13 @@ export async function searchKnowledge(
     sensitivity: Sensitivity;
   }
   const jobs: Job[] = [];
+  // Resolve the searchable adapters once and index by id (reused by the gate, fallback, and dispatch).
+  const searchableById = new Map(ctx.registry.searchable().map((s) => [s.id, s]));
   for (const t of topics) {
     const sources: string[] = [];
     for (const [adapterId, route] of Object.entries(t.sources)) {
       const adapter = ctx.registry.get(adapterId);
-      if (!adapter || !ctx.registry.searchable().some((s) => s.id === adapterId)) continue;
+      if (!adapter || !searchableById.has(adapterId)) continue;
 
       // Sensitivity gate: a `high` topic must not reach an external source.
       if (t.sensitivity === 'high' && isExternalAdapter(adapter)) {
@@ -78,7 +80,7 @@ export async function searchKnowledge(
   // No topic resolved: don't silently return nothing. Fall back to a broad search of LOCAL
   // (non-external) sources only — never send an unrouted query off-box — and say so.
   if (topics.length === 0) {
-    for (const adapter of ctx.registry.searchable()) {
+    for (const adapter of searchableById.values()) {
       if (isExternalAdapter(adapter)) continue;
       jobs.push({ topicSlug: '(no match)', adapterId: adapter.id, route: {}, sensitivity: 'normal' });
     }
@@ -93,7 +95,7 @@ export async function searchKnowledge(
 
   const settled = await Promise.allSettled(
     jobs.map((job) => {
-      const adapter = ctx.registry.searchable().find((s) => s.id === job.adapterId)!;
+      const adapter = searchableById.get(job.adapterId)!;
       // Defense in depth — never let high-sensitivity content reach an external adapter.
       if (isExternalAdapter(adapter)) {
         assertExternalSendAllowed(job.sensitivity, `${job.adapterId} search`);
