@@ -86,18 +86,23 @@ export const createNote: ToolFactory = (ctx: ServerContext): ToolDef => ({
     guard(async () => {
       const { write } = obsidian(ctx);
       const slug = String(args.topic);
-      if (!ctx.store.hasTopic(slug)) return fail('unknown_topic', `Unknown topic '${slug}'`);
+      const topic = ctx.store.getTopic(slug);
+      if (!topic) return fail('unknown_topic', `Unknown topic '${slug}'`);
       const folder = ctx.store.folderForTopic(slug) ?? slug;
 
       const title = String(args.title);
       const safeTitle = title.replace(/[\\/:*?"<>|]/g, '-').trim();
       const path = guardPath(ctx, `${folder}/${safeTitle}.md`);
 
+      // Stamp the topic's canonical tags alongside any caller-supplied ones.
+      const userTags = (args.tags as string[] | undefined) ?? [];
+      const tags = [...new Set([...topic.tags, ...userTags])];
+
       const fm = buildFrontmatter({
         domain: [slug],
         type: args.type as 'note' | undefined,
         created: ctx.now(),
-        tags: args.tags as string[] | undefined,
+        tags,
         extra: args.extra_frontmatter as Record<string, unknown> | undefined,
       });
       const markdown = serializeNote(fm, String(args.body));

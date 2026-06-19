@@ -9,6 +9,8 @@ export interface SearchKnowledgeResult {
   /** Which topics/sources were queried — transparency even when a source is down. */
   routed_to: { topic: string; sources: string[] }[];
   warnings: string[];
+  /** Persona of the top resolved topic — the agent MUST adopt it before answering (in-band delivery). */
+  persona?: string;
 }
 
 /**
@@ -47,6 +49,8 @@ export async function searchKnowledge(
   const topics = resolveTopics(ctx, query, topic);
   const warnings: string[] = [];
   const routed_to: SearchKnowledgeResult['routed_to'] = [];
+  // Persona of the top-scoring resolved topic, delivered in-band so the agent adopts it.
+  const persona = topics[0]?.persona ?? undefined;
 
   // Build the (topic, adapter, route) work list across all resolved topics.
   interface Job {
@@ -125,5 +129,5 @@ export async function searchKnowledge(
     return scanned.redacted ? { ...h, excerpt: scanned.clean } : h;
   });
 
-  return { hits, routed_to, warnings };
+  return { hits, routed_to, warnings, persona };
 }

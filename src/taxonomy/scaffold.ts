@@ -1,5 +1,6 @@
 import type { ServerContext } from '../context.js';
 import { buildFrontmatter, serializeNote } from '../conventions.js';
+import { isTaggable } from '../adapters/types.js';
 import { log } from '../logging.js';
 import type { CreateTopicInput, Topic } from './store.js';
 
@@ -8,9 +9,16 @@ export interface ScaffoldResult {
   created: {
     row: boolean;
     indexNote?: string;
-    paperlessTag?: string;
+    /** Canonical tags successfully ensured across the tag-write adapters. */
+    tags?: string[];
   };
   warnings: string[];
+}
+
+/** Persona synthesized when the agent doesn't supply one at create_topic (always non-empty). */
+function defaultPersona(input: CreateTopicInput): string {
+  const covers = input.routes_when?.trim() || 'this domain';
+  return `You are assisting with ${input.label}. This domain covers: ${covers}. Be accurate, cite sources, and follow the vault's conventions.`;
 }
 
 /**
@@ -26,9 +34,13 @@ export async function scaffoldTopic(
 ): Promise<ScaffoldResult> {
   const warnings: string[] = [];
 
-  // Step 1 — insert row (validates sources against each adapter's route schema).
-  const topic = ctx.store.createTopic(input, ctx.now());
+  // Step 1 — insert row (validates sources; synthesize a persona when none is supplied).
+  const persona = input.persona?.trim() || defaultPersona(input);
+  const topic = ctx.store.createTopic({ ...input, persona }, ctx.now());
   const created: ScaffoldResult['created'] = { row: true };
+
+  // Canonical tags drive both the _index frontmatter and the cross-platform fan-out.
+  const canonicalTags = topic.tags.length ? topic.tags : [topic.slug];
 
   // Step 2 — vault scaffold (required; rollback on failure).
   const write = ctx.registry.writable('obsidian');
@@ -41,7 +53,7 @@ export async function scaffoldTopic(
         domain: [topic.slug],
         type: 'meta',
         created: ctx.now(),
-        tags: obs?.tag ? [obs.tag] : [],
+        tags: [...new Set([...canonicalTags, ...(obs?.tag ? [obs.tag] : [])])],
       });
       const body = `# ${topic.label}\n\n${topic.routes_when ?? ''}`.trimEnd();
       await write.createNote(indexPath, serializeNote(fm, body));
@@ -56,20 +68,22 @@ export async function scaffoldTopic(
     warnings.push('Obsidian adapter unavailable — skipped _index.md scaffold');
   }
 
-  // Step 3 — Paperless tag (best-effort; never fails the call).
-  const paperlessRoute = topic.sources['paperless'] as { tags?: string[] } | undefined;
-  const tagger = ctx.registry.taggable('paperless');
-  const tagName = paperlessRoute?.tags?.[0] ?? topic.slug;
-  if (tagger) {
-    try {
-      await tagger.ensureTag(tagName);
-      created.paperlessTag = tagName;
-    } catch (e) {
-      const msg = `Paperless tag '${tagName}' not created: ${(e as Error).message}`;
-      warnings.push(msg);
-      log.warn('scaffold paperless tag failed', { slug: topic.slug, detail: msg });
+  // Step 3 — ensure canonical tags across every tag-write adapter (best-effort; never fails the call).
+  const ensured: string[] = [];
+  for (const adapter of ctx.registry.all()) {
+    if (!isTaggable(adapter)) continue;
+    for (const tag of canonicalTags) {
+      try {
+        await adapter.ensureTag(tag);
+        ensured.push(tag);
+      } catch (e) {
+        const msg = `Tag '${tag}' on ${adapter.id} not created: ${(e as Error).message}`;
+        warnings.push(msg);
+        log.warn('scaffold tag failed', { slug: topic.slug, adapter: adapter.id, detail: msg });
+      }
     }
   }
+  if (ensured.length) created.tags = [...new Set(ensured)];
 
   return { topic, created, warnings };
 }

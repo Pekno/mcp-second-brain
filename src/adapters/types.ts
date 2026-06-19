@@ -82,10 +82,21 @@ export interface Writable extends Routable {
   exists(path: string): Promise<boolean>;
 }
 
-/** Capability: can ensure a tag/label exists (used by topic scaffolding). */
+/**
+ * Capability: the **tag-write** tier — the bounded middle ground between gather
+ * (`Searchable`/`Readable`) and full write (`Writable`, vault only). A tag-write source may ONLY
+ * create tags and additively attach existing tags to a resource; it cannot edit content, change
+ * other metadata, or delete. The limit is structural: an adapter that should stay read-mostly
+ * implements `Taggable` and nothing more, so there is no code path to do anything else.
+ */
 export interface Taggable extends Adapter {
   /** Create the tag if missing; resolve quietly if it already exists. */
   ensureTag(name: string): Promise<void>;
+  /**
+   * Additively attach `tags` to an existing resource (a vault note path, a Paperless document id, …).
+   * Must never remove a tag — worst case is a spurious tag, never data loss.
+   */
+  tagResource(ref: string, tags: string[]): Promise<void>;
 }
 
 // ── Structural capability guards — branch on capability, never on id ──────────

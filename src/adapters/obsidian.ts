@@ -8,8 +8,9 @@ import {
   type Readable,
   type Writable,
   type Searchable,
+  type Taggable,
 } from './types.js';
-import { parseNote } from '../conventions.js';
+import { parseNote, serializeNote } from '../conventions.js';
 
 /** Per-source slice of a topic record for Obsidian routing. */
 export const obsidianRouteSchema = z
@@ -43,7 +44,7 @@ interface SimpleSearchMatch {
  * sync node. Implements read + write + search capabilities. Endpoints follow the
  * plugin's OpenAPI spec (coddingtonbear/obsidian-local-rest-api).
  */
-export class ObsidianAdapter implements Readable, Writable, Searchable {
+export class ObsidianAdapter implements Readable, Writable, Searchable, Taggable {
   readonly id = 'obsidian';
   readonly external = false; // local vault — never gated for high-sensitivity topics
   readonly routeSchema = obsidianRouteSchema;
@@ -194,5 +195,22 @@ export class ObsidianAdapter implements Readable, Writable, Searchable {
       });
 
     return hits.slice(0, limit);
+  }
+
+  // ── Tag-write tier ──────────────────────────────────────────────────────────
+  async ensureTag(name: string): Promise<void> {
+    void name; // vault tags are implicit (created by first use) — nothing to pre-create
+  }
+
+  /** Additively union `tags` into a note's frontmatter `tags` list (never removes). */
+  async tagResource(notePath: string, tags: string[]): Promise<void> {
+    const note = await this.readNote(notePath);
+    const existing = Array.isArray(note.frontmatter.tags)
+      ? (note.frontmatter.tags as unknown[]).map(String)
+      : [];
+    const normalized = tags.map((t) => t.trim().replace(/\s+/g, '-')).filter(Boolean);
+    const merged = [...new Set([...existing, ...normalized])];
+    const fm = { ...note.frontmatter, tags: merged };
+    await this.createNote(notePath, serializeNote(fm, note.body));
   }
 }

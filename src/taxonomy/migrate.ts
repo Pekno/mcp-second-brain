@@ -14,6 +14,9 @@ export const SEED_TOPICS: CreateTopicInput[] = [
     slug: 'house',
     label: 'House & Homelab',
     routes_when: 'home network, NAS, Home Assistant, appliances, utilities, warranties',
+    tags: ['house'],
+    persona:
+      'You manage the home & homelab. Be practical, track warranty and expiry dates, and cite the source note or document for any spec, model number, or date.',
     sources: { obsidian: { folder: 'Home Network', tag: 'domain/house' }, paperless: { tags: ['house'] } },
   },
   {
@@ -21,12 +24,18 @@ export const SEED_TOPICS: CreateTopicInput[] = [
     label: 'Health',
     routes_when: 'medical, appointments, prescriptions, lab results, wellbeing',
     sensitivity: 'high',
+    tags: ['health'],
+    persona:
+      'You handle health information with care and privacy. Be precise with dates and dosages, never give medical advice or speculate clinically, and keep everything local.',
     sources: { obsidian: { folder: 'Health', tag: 'domain/health' }, paperless: { tags: ['health'] } },
   },
   {
     slug: 'finance',
     label: 'Finance',
     routes_when: 'banking, invoices, taxes, budget, insurance, subscriptions',
+    tags: ['finance'],
+    persona:
+      'You manage finances. Be exact with figures and dates, double-check arithmetic, cite the source invoice or statement, and stay conservative in any guidance.',
     sources: { obsidian: { folder: 'Finance', tag: 'domain/finance' }, paperless: { tags: ['finance'] } },
   },
   {
@@ -34,12 +43,18 @@ export const SEED_TOPICS: CreateTopicInput[] = [
     label: 'Family',
     routes_when: 'relatives, kids, school, events, personal documents',
     sensitivity: 'high',
+    tags: ['family'],
+    persona:
+      'You handle family matters with discretion and privacy. Be warm but careful with personal details, and keep everything local.',
     sources: { obsidian: { folder: 'Family', tag: 'domain/family' }, paperless: { tags: ['family'] } },
   },
   {
     slug: 'projects',
     label: 'Projects',
     routes_when: 'software projects, code, repos, SideApp, side projects',
+    tags: ['projects'],
+    persona:
+      'You support software projects. Reference the linked repos, prefer idiomatic solutions, cite commits and files, and never invent APIs.',
     sources: {
       obsidian: { folder: 'Projects', tag: 'domain/projects' },
       github: { repos: [] },
@@ -49,12 +64,18 @@ export const SEED_TOPICS: CreateTopicInput[] = [
     slug: 'hobbies',
     label: 'Hobbies',
     routes_when: 'reading, gaming, music, photography, leisure',
+    tags: ['hobbies'],
+    persona:
+      'You help with hobbies and leisure. Be enthusiastic and exploratory; surface related notes and ideas from the vault.',
     sources: { obsidian: { folder: 'Hobbies', tag: 'domain/hobbies' } },
   },
   {
     slug: 'inbox',
     label: 'Inbox',
     routes_when: 'unsorted captures, bookmarks, things to triage',
+    tags: ['inbox'],
+    persona:
+      'You triage unsorted captures. Be concise, suggest the right topic to file each item under, and flag anything time-sensitive.',
     sources: { obsidian: { folder: 'Inbox', tag: 'domain/inbox' } },
   },
 ];

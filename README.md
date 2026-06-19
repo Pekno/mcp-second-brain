@@ -27,19 +27,26 @@ its own routing rules, source configuration, and sensitivity level. The taxonomy
 (`house`, `health`, `finance`, `family`, `projects`, `hobbies`, `inbox`) and grows dynamically from
 there.
 
-### Per-topic routing and agent persona
+### Per-topic routing and persona
 
-At startup the server renders the complete topic map into the MCP `instructions` field — the
-protocol's mechanism for briefing a connecting agent before any tool call. The agent arrives knowing:
+Each topic carries a **persona** — a short domain prompt (voice, priorities, what to double-check,
+how to cite) that the agent adopts when working in that domain. A finance query gets "be exact with
+figures, cite the source invoice, stay conservative"; a health query gets "be careful, never
+speculate clinically, keep it local." The persona is delivered **in-band**: it rides along in every
+`search_knowledge` result (and `describe_topic`), and the server `instructions` mandate that the
+agent adopt it before answering. (Personas are advisory by MCP nature — the hard guarantees below
+live in code.)
 
-- **which topics exist and what each covers** (`routes_when` description per topic)
-- **which sources back each topic** — vault folder, Paperless tags, GitHub repos
-- **which topics are sensitive** — `health` and `family` flag `sensitivity: high`; queries stay
-  local and are blocked from any external source
+Alongside the persona, each topic also defines:
 
-This acts as a **per-topic persona**: a finance query fans out to the vault's `Finance/` folder,
-Paperless invoices and contracts, and relevant GitHub repos — while a health query stays entirely
-off external systems. The agent doesn't need prompting to do this correctly; the brain enforces it.
+- **`routes_when`** — when to route a query to this topic (keyword hint)
+- **canonical `tags`** — projected into every connected platform (Obsidian frontmatter, Paperless
+  tags) and stamped onto notes created under the topic
+- **`sources`** — which vault folder, Paperless tags, and GitHub repos back it
+- **`sensitivity`** — `health` and `family` are `high`; their content stays local and is blocked
+  from any external source, enforced in code
+
+The agent drafts a persona when it calls `create_topic`; you refine it any time with `update_topic`.
 
 ### Growing the taxonomy with `create_topic`
 
@@ -86,24 +93,32 @@ adding one is in [`docs/adding-an-adapter.md`](docs/adding-an-adapter.md).
 
 ---
 
-## Tool surface (14 tools)
+## Tool surface (15 tools)
 
 **Knowledge (read)**
 - `search_knowledge({ query, topic?, limit? })` — the headline tool. Resolves topic → sources, fans
-  out in parallel, returns ranked **cited** hits + a `routed_to` map. A down source degrades.
+  out in parallel, returns ranked **cited** hits + a `routed_to` map **and the topic `persona`**. A
+  down source degrades.
 - `get_note({ path })` · `list_notes({ topic })` · `get_related({ path })` (wikilinks + shared domain)
-- `search_documents({ query, tag?, doc_type?, correspondent?, year? })` · `get_document({ id })`
+- `search_documents({ query, tag?, doc_type?, correspondent? })` · `get_document({ id })`
 
 **Write (full r/w, conventions auto-applied)**
 - `create_note({ topic, title, body, type?, tags?, extra_frontmatter? })` — server injects
-  `domain`, `type`, `status`, `created`, `agent-generated: true`; places the file in the topic folder.
+  `domain`, `type`, `status`, `created`, `agent-generated: true`, **plus the topic's canonical tags**;
+  places the file in the topic folder.
 - `update_note` · `append_to_note` · `move_note` (requires `confirm: true`)
 
-**Taxonomy**
-- `list_topics` · `describe_topic({ slug })` · `create_topic(…)` (scaffolds the vault) · `update_topic`
+**Tag-write (associate resources)**
+- `tag_resource({ topic, source, ref, tags? })` — additively attach a topic's tags to a vault note
+  (`source: obsidian`) or a Paperless document (`source: paperless`). High-sensitivity topics can't
+  tag external sources.
 
-The routing map (topics + when to route to them) is rendered into the MCP server `instructions` at
-startup, so a connecting agent gets routing guidance without reading any vault file.
+**Taxonomy**
+- `list_topics` · `describe_topic({ slug })` (returns the persona) · `create_topic(…)` (scaffolds the
+  vault, drafts a persona, ensures the topic tags) · `update_topic`
+
+The routing map and the persona mandate are rendered into the MCP server `instructions` at startup,
+so a connecting agent gets routing guidance and is told to adopt each topic's persona before answering.
 
 ---
 
@@ -117,8 +132,11 @@ be forgotten. Security gates ([`src/security.ts`](src/security.ts)) are hard:
 - **Outbound secret scanner** — AWS/GitHub/Slack/OpenAI keys, `password=` assignments, and PEM
   blocks are redacted before any content leaves a tool.
 - **Sensitivity gate** — topics flagged `sensitivity: high` (health, family) answer locally but are
-  blocked from any external source (Paperless, GitHub), and the skip is logged.
-- **Write confirmation** — `move_note` (and deletes) require an explicit `confirm: true`.
+  blocked from any external source (Paperless, GitHub) on both reads and tag-writes; the skip is logged.
+- **Bounded write tiers** — sources are gather, **tag-write** (create + additively attach tags only),
+  or full write (vault only); an adapter can do exactly what its capabilities allow, nothing more.
+- **Write confirmation** — `move_note` (and deletes) require an explicit `confirm: true`;
+  `tag_resource` is additive-only (never removes a tag).
 - **Credential isolation** — all tokens come from env; never logged, returned, or written to the vault.
 
 ---
@@ -130,7 +148,7 @@ Requirements: Node.js ≥ 20 (developed on 24). Native module `better-sqlite3` b
 ```bash
 cp .env.example .env      # fill in the adapters you have credentials for
 npm install
-npm test                  # 56 tests
+npm test                  # 66 tests
 npm run build
 npm start                 # stdio transport (default)
 ```

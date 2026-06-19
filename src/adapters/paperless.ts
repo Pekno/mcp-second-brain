@@ -121,20 +121,54 @@ export class PaperlessAdapter implements Searchable, Taggable {
     };
   }
 
-  async ensureTag(name: string): Promise<void> {
-    // Check existing first to keep it idempotent.
+  /** Resolve a tag name to its Paperless id, creating the tag if it doesn't exist (idempotent). */
+  private async resolveTagId(name: string): Promise<number> {
     const existing = await this.request(`/tags/?name__iexact=${encodeURIComponent(name)}`);
     if (existing.ok) {
-      const data = (await existing.json()) as { count?: number };
-      if ((data.count ?? 0) > 0) return;
+      const data = (await existing.json()) as { results?: { id: number }[] };
+      const hit = data.results?.[0];
+      if (hit) return hit.id;
     }
     const res = await this.request('/tags/', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name }),
     });
-    if (!res.ok && res.status !== 400) {
-      throw new Error(`Paperless create tag failed (${res.status})`);
+    if (res.ok) {
+      const created = (await res.json()) as { id: number };
+      return created.id;
     }
+    // Lost a create race (400 = already exists) — re-query for the id.
+    const retry = await this.request(`/tags/?name__iexact=${encodeURIComponent(name)}`);
+    const hit = retry.ok ? ((await retry.json()) as { results?: { id: number }[] }).results?.[0] : undefined;
+    if (hit) return hit.id;
+    throw new Error(`Paperless create tag failed (${res.status})`);
+  }
+
+  async ensureTag(name: string): Promise<void> {
+    await this.resolveTagId(name);
+  }
+
+  /**
+   * Additively attach tags to an existing document (tag-write tier). Uses bulk_edit `modify_tags`,
+   * which adds without clobbering the document's other tags — verify the payload against
+   * docs.paperless-ngx.com/api when wiring a live instance.
+   */
+  async tagResource(ref: string, tags: string[]): Promise<void> {
+    const docId = Number(ref);
+    if (!Number.isInteger(docId)) {
+      throw new Error(`Paperless tagResource needs a numeric document id, got '${ref}'`);
+    }
+    const ids = await Promise.all(tags.map((t) => this.resolveTagId(t)));
+    const res = await this.request('/documents/bulk_edit/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        documents: [docId],
+        method: 'modify_tags',
+        parameters: { add_tags: ids, remove_tags: [] },
+      }),
+    });
+    if (!res.ok) throw new Error(`Paperless tag document failed (${res.status})`);
   }
 }

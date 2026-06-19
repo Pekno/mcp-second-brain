@@ -12,6 +12,8 @@ CREATE TABLE IF NOT EXISTS topics (
   routes_when TEXT,
   sensitivity TEXT NOT NULL DEFAULT 'normal',
   sources     TEXT NOT NULL DEFAULT '{}',
+  persona     TEXT,
+  tags        TEXT NOT NULL DEFAULT '[]',
   created_at  TEXT NOT NULL,
   updated_at  TEXT NOT NULL
 );
@@ -27,6 +29,10 @@ export interface Topic {
   routes_when: string | null;
   sensitivity: Sensitivity;
   sources: Record<string, unknown>;
+  /** Domain persona the agent adopts when working in this topic (free text; may be null). */
+  persona: string | null;
+  /** Canonical, platform-neutral tags; each adapter projects them into its own namespace. */
+  tags: string[];
   created_at: string;
   updated_at: string;
 }
@@ -37,6 +43,8 @@ export interface CreateTopicInput {
   routes_when?: string;
   sensitivity?: Sensitivity;
   sources?: Record<string, unknown>;
+  persona?: string;
+  tags?: string[];
 }
 
 export interface UpdateTopicPatch {
@@ -44,6 +52,8 @@ export interface UpdateTopicPatch {
   routes_when?: string;
   sensitivity?: Sensitivity;
   sources?: Record<string, unknown>;
+  persona?: string;
+  tags?: string[];
 }
 
 interface TopicRow {
@@ -52,6 +62,8 @@ interface TopicRow {
   routes_when: string | null;
   sensitivity: string;
   sources: string;
+  persona: string | null;
+  tags: string;
   created_at: string;
   updated_at: string;
 }
@@ -72,6 +84,20 @@ export class TopicStore {
     this.db = new Database(dbPath);
     this.db.pragma('journal_mode = WAL');
     this.db.exec(SCHEMA_SQL);
+    this.ensureColumns();
+  }
+
+  /**
+   * Bring a pre-existing topics.db up to the current schema. `CREATE TABLE IF NOT EXISTS` never
+   * adds columns to a live table, so a DB seeded before persona/tags existed would be missing them.
+   * Adding columns is idempotent (guarded by PRAGMA) and lossless — existing rows get the defaults.
+   */
+  private ensureColumns(): void {
+    const have = new Set(
+      (this.db.prepare('PRAGMA table_info(topics)').all() as { name: string }[]).map((c) => c.name),
+    );
+    if (!have.has('persona')) this.db.exec('ALTER TABLE topics ADD COLUMN persona TEXT');
+    if (!have.has('tags')) this.db.exec("ALTER TABLE topics ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'");
   }
 
   /** Validate a `sources` map: every key must be a known routable adapter, and its slice must pass that adapter's schema. */
@@ -95,6 +121,8 @@ export class TopicStore {
       routes_when: row.routes_when,
       sensitivity: sensitivitySchema.parse(row.sensitivity),
       sources: JSON.parse(row.sources) as Record<string, unknown>,
+      persona: row.persona,
+      tags: JSON.parse(row.tags ?? '[]') as string[],
       created_at: row.created_at,
       updated_at: row.updated_at,
     };
@@ -125,8 +153,8 @@ export class TopicStore {
     }
     this.db
       .prepare(
-        `INSERT INTO topics (slug, label, routes_when, sensitivity, sources, created_at, updated_at)
-         VALUES (@slug, @label, @routes_when, @sensitivity, @sources, @created_at, @updated_at)`,
+        `INSERT INTO topics (slug, label, routes_when, sensitivity, sources, persona, tags, created_at, updated_at)
+         VALUES (@slug, @label, @routes_when, @sensitivity, @sources, @persona, @tags, @created_at, @updated_at)`,
       )
       .run({
         slug: input.slug,
@@ -134,6 +162,8 @@ export class TopicStore {
         routes_when: input.routes_when ?? null,
         sensitivity: input.sensitivity ?? 'normal',
         sources: JSON.stringify(sources),
+        persona: input.persona ?? null,
+        tags: JSON.stringify(input.tags ?? []),
         created_at: now,
         updated_at: now,
       });
@@ -148,7 +178,7 @@ export class TopicStore {
     this.db
       .prepare(
         `UPDATE topics SET label=@label, routes_when=@routes_when, sensitivity=@sensitivity,
-         sources=@sources, updated_at=@updated_at WHERE slug=@slug`,
+         sources=@sources, persona=@persona, tags=@tags, updated_at=@updated_at WHERE slug=@slug`,
       )
       .run({
         slug,
@@ -156,6 +186,8 @@ export class TopicStore {
         routes_when: patch.routes_when ?? existing.routes_when,
         sensitivity: patch.sensitivity ?? existing.sensitivity,
         sources: JSON.stringify(sources),
+        persona: patch.persona ?? existing.persona,
+        tags: JSON.stringify(patch.tags ?? existing.tags),
         updated_at: now,
       });
     return this.getTopic(slug)!;

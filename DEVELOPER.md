@@ -81,9 +81,11 @@ concrete adapter exists. Three mechanisms make that true.
 
 An adapter is just an object with a stable `id` that implements whichever capability interfaces it
 supports — `Searchable`, `Readable`, `Writable`, `Taggable`
-([`src/adapters/types.ts`](src/adapters/types.ts)). Each capability is a narrow interface, and the
-only way the rest of the code inspects an adapter is through **structural guards**, never `instanceof`
-or an `id` check:
+([`src/adapters/types.ts`](src/adapters/types.ts)). These form three write tiers: **gather**
+(`Searchable`/`Readable`), **tag-write** (`Taggable` = `ensureTag` + additive `tagResource`), and
+**full write** (`Writable`, vault only) — an adapter's allowed mutations are exactly the capabilities
+it implements. Each capability is a narrow interface, and the only way the rest of the code inspects
+an adapter is through **structural guards**, never `instanceof` or an `id` check:
 
 ```ts
 // src/adapters/types.ts
@@ -179,7 +181,7 @@ classDiagram
     }
     class Taggable {
         <<interface>>
-        +ensureTag(name)
+        +ensureTag(name) tagResource(ref, tags)
     }
 
     Adapter <|-- Searchable
@@ -190,6 +192,7 @@ classDiagram
     ObsidianAdapter ..|> Readable
     ObsidianAdapter ..|> Writable
     ObsidianAdapter ..|> Searchable
+    ObsidianAdapter ..|> Taggable
     PaperlessAdapter ..|> Searchable
     PaperlessAdapter ..|> Taggable
     GitHubAdapter ..|> Searchable
@@ -246,16 +249,16 @@ src/
   adapters/
     types.ts          capability interfaces + structural guards   ← the generic contract
     registry.ts       AdapterRegistry
-    obsidian.ts       Readable + Writable + Searchable
-    paperless.ts      Searchable + Taggable
+    obsidian.ts       Readable + Writable + Searchable + Taggable
+    paperless.ts      Searchable + Taggable (gather + tag-write)
     github.ts         Searchable
   taxonomy/
-    store.ts          SQLite CRUD; validates sources per adapter (schema inlined as SCHEMA_SQL)
-    scaffold.ts       create_topic side effects (transactional, rollback)
+    store.ts          SQLite CRUD + column migration; validates sources per adapter (schema inlined)
+    scaffold.ts       create_topic side effects: persona fallback, tag fan-out (transactional, rollback)
     migrate.ts        seed the known domains (rows only; never deletes vault files)
-  routing/engine.ts   resolveTopics + searchKnowledge fan-out
-  tools/              notes.ts · topics.ts · search.ts · types.ts (ToolDef + ok/fail/guard)
-test/                 9 specs, 56 tests
+  routing/engine.ts   resolveTopics + searchKnowledge fan-out (+ in-band persona)
+  tools/              notes.ts · topics.ts · search.ts · resources.ts · types.ts (ToolDef + ok/fail/guard)
+test/                 11 specs, 66 tests
 docker/               docker-compose.yml (M5 — brain-mcp only; bring your own Obsidian)
 ```
 

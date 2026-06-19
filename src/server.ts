@@ -10,11 +10,17 @@ import { isoNow, type ServerContext } from './context.js';
 import { noteTools } from './tools/notes.js';
 import { topicTools } from './tools/topics.js';
 import { searchTools } from './tools/search.js';
+import { resourceTools } from './tools/resources.js';
 import type { ToolFactory } from './tools/types.js';
 import { log } from './logging.js';
 
 /** All tool factories the server exposes. Milestones append here. */
-const TOOL_FACTORIES: ToolFactory[] = [...noteTools, ...topicTools, ...searchTools];
+const TOOL_FACTORIES: ToolFactory[] = [
+  ...noteTools,
+  ...topicTools,
+  ...searchTools,
+  ...resourceTools,
+];
 
 /** Build the registry from config, registering only adapters that are configured. */
 export function buildContext(loaded: LoadedConfig): ServerContext {
@@ -48,7 +54,13 @@ export function renderInstructions(ctx: ServerContext): string {
   const topics = ctx.store.listTopics();
   const lines = [
     'You are connected to the Second Brain. Use `search_knowledge` for questions and the',
-    'note tools for writes; never read routing files directly. Topics and when to route to them:',
+    'note tools for writes; never read routing files directly.',
+    '',
+    'This server is PERSONA-DRIVEN: before answering any topic-scoped request you MUST adopt the',
+    '`persona` returned by `search_knowledge` (or `describe_topic`) for the routed topic — it sets the',
+    'voice, priorities, and what to double-check for that domain.',
+    '',
+    'Topics and when to route to them:',
     '',
   ];
   if (topics.length === 0) {

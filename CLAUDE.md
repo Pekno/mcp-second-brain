@@ -16,7 +16,7 @@ acceptance criteria). When behavior is ambiguous, the TDD wins.
 
 ```bash
 npm run typecheck   # tsc --noEmit, strict — run after any change
-npm test            # vitest run (56 tests)
+npm test            # vitest run (66 tests)
 npm run test:watch
 npm run build       # emits to dist/src/** and dist/test/**
 npm run dev         # tsx src/index.ts (no build)
@@ -34,7 +34,11 @@ This is the project's headline design constraint. **Adding a new source must tou
 adapter file plus one `register()` line.** Do not undo this.
 
 - Capabilities are interfaces in [`src/adapters/types.ts`](src/adapters/types.ts): `Searchable`,
-  `Readable`, `Writable`, `Taggable`. An adapter implements whichever it supports.
+  `Readable`, `Writable`, `Taggable`. An adapter implements whichever it supports. They form three
+  write tiers: **gather** (`Searchable`/`Readable`) · **tag-write** (`Taggable` = `ensureTag` +
+  additive `tagResource`) · **full write** (`Writable`, vault only). An adapter's allowed mutations
+  are exactly the capabilities it implements — e.g. Paperless is gather + tag-write, so there is no
+  code path for it to edit or delete a document.
 - Code branches on **capability**, via the structural guards (`isSearchable`, `isWritable`, …) and
   the registry's typed accessors (`registry.searchable()`, `registry.writable('obsidian')`, …).
   **Never** `switch` on an adapter `id` or `instanceof` a concrete adapter in routing/taxonomy logic.
@@ -105,13 +109,17 @@ These are tested in [`test/security.test.ts`](test/security.test.ts) and
 
 1. `_Private/`, `..`, absolute paths, and null bytes are rejected on every path.
 2. Secrets are redacted from any outbound content.
-3. `high`-sensitivity topics never reach an external source (Paperless/GitHub).
-4. `move_note` and deletes require `confirm: true`.
+3. `high`-sensitivity topics never reach an external source (Paperless/GitHub) — for reads
+   (`search_knowledge`) and tag-writes (`tag_resource`); the gate keys off each adapter's `external`
+   flag (`isExternalAdapter`, fail-safe: unset ⇒ external).
+4. `move_note` and deletes require `confirm: true`; `tag_resource` is additive-only (never removes a tag).
 5. Credentials come from env only — never logged, returned, or written to the vault.
 
 ## Scope boundaries (v1)
 
-In scope: Obsidian read/write, Paperless + GitHub **read/gather**, taxonomy, routed search,
-conventions, security. Out of scope (use dedicated MCPs alongside, or a later milestone): GitHub /
-Paperless **write**, semantic/embedding search, multi-user, HTTP transport (M5). Don't add these
-without confirming — they're deliberate non-goals (TDD §14).
+In scope: Obsidian read/write, Paperless + GitHub **read/gather**, the **tag-write tier** (Paperless:
+create + additively attach tags via `tag_resource`; Obsidian note tags), taxonomy, routed search,
+per-topic personas, conventions, security. Out of scope (use dedicated MCPs alongside, or a later
+milestone): broader GitHub / Paperless **write** (content edit, delete, metadata beyond tags),
+semantic/embedding search, multi-user, HTTP transport (M5). Don't add these without confirming —
+they're deliberate non-goals (TDD §14).

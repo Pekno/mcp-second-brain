@@ -74,6 +74,17 @@ describe('create_note', () => {
     expect(res.isError).toBe(true);
     expect((res.structuredContent as { code: string }).code).toBe('unknown_topic');
   });
+
+  it("stamps the topic's canonical tags alongside caller tags", async () => {
+    ctx.store.createTopic(
+      { slug: 'garden', label: 'Garden', tags: ['garden', 'outdoor'], sources: { obsidian: { folder: 'Garden' } } },
+      'now',
+    );
+    const res = await createNote(ctx).handler({ topic: 'garden', title: 'Beds', body: 'plant', tags: ['spring'] });
+    expect(res.isError).toBeFalsy();
+    const fm = (res.structuredContent as { frontmatter: { tags: string[] } }).frontmatter;
+    expect(fm.tags).toEqual(expect.arrayContaining(['garden', 'outdoor', 'spring']));
+  });
 });
 
 describe('get_note — _Private guard', () => {

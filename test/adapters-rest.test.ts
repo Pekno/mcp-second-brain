@@ -7,13 +7,19 @@ interface Rec {
   url: string;
   method: string;
   auth?: string;
+  body?: string;
 }
 
 function spy(routes: (rec: Rec) => Response): { fetchImpl: FetchLike; calls: Rec[] } {
   const calls: Rec[] = [];
   const fetchImpl: FetchLike = async (url, init) => {
     const headers = (init?.headers ?? {}) as Record<string, string>;
-    const rec: Rec = { url, method: (init?.method ?? 'GET').toUpperCase(), auth: headers.Authorization };
+    const rec: Rec = {
+      url,
+      method: (init?.method ?? 'GET').toUpperCase(),
+      auth: headers.Authorization,
+      body: init?.body as string | undefined,
+    };
     calls.push(rec);
     return routes(rec);
   };
@@ -47,16 +53,33 @@ describe('PaperlessAdapter', () => {
     expect(hits[0]?.excerpt).toContain('invoice');
   });
 
-  it('ensureTag is idempotent (skips when the tag already exists)', async () => {
+  it('ensureTag is idempotent (skips create when the tag already exists)', async () => {
     const { fetchImpl, calls } = spy((rec) => {
       if (rec.url.includes('/tags/?name__iexact=')) {
-        return new Response(JSON.stringify({ count: 1 }), { status: 200 });
+        return new Response(JSON.stringify({ results: [{ id: 3 }] }), { status: 200 });
       }
       return new Response('{}', { status: 201 });
     });
     const adapter = new PaperlessAdapter({ baseUrl: 'http://p:30070', token: 't', fetchImpl });
     await adapter.ensureTag('finance');
     expect(calls.some((c) => c.method === 'POST')).toBe(false); // no create needed
+  });
+
+  it('tagResource resolves tag ids and adds them via bulk_edit modify_tags (additive)', async () => {
+    const { fetchImpl, calls } = spy((rec) => {
+      if (rec.url.includes('/tags/?name__iexact=')) {
+        return new Response(JSON.stringify({ results: [{ id: 5 }] }), { status: 200 });
+      }
+      return new Response('{}', { status: 200 }); // bulk_edit ok
+    });
+    const adapter = new PaperlessAdapter({ baseUrl: 'http://p:30070', token: 't', fetchImpl });
+    await adapter.tagResource('42', ['finance']);
+
+    const bulk = calls.find((c) => c.url.includes('/documents/bulk_edit/'));
+    expect(bulk?.method).toBe('POST');
+    expect(bulk?.body).toContain('"documents":[42]');
+    expect(bulk?.body).toContain('"method":"modify_tags"');
+    expect(bulk?.body).toContain('"add_tags":[5]');
   });
 });
 

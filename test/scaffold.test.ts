@@ -52,6 +52,10 @@ class FakePaperless implements Taggable {
     if (this.fail) throw new Error('paperless unreachable');
     if (!this.tags.includes(name)) this.tags.push(name);
   }
+  async tagResource(ref: string, tags: string[]) {
+    void ref;
+    for (const t of tags) if (!this.tags.includes(t)) this.tags.push(t);
+  }
 }
 
 function makeCtx(obsidian: FakeObsidian, paperless?: FakePaperless): ServerContext {
@@ -79,9 +83,10 @@ describe('scaffoldTopic', () => {
     expect(res.created.row).toBe(true);
     expect(res.created.indexNote).toBe('Car/_index.md');
     expect(obs.notes.get('Car/_index.md')).toContain('type: meta');
-    expect(res.created.paperlessTag).toBe('car');
+    expect(res.created.tags).toContain('car');
     expect(paper.tags).toContain('car');
     expect(ctx.store.hasTopic('car')).toBe(true);
+    expect(ctx.store.getTopic('car')?.persona).toMatch(/assisting with Car/);
   });
 
   it('rolls back the row when the vault scaffold fails', async () => {
@@ -100,8 +105,8 @@ describe('scaffoldTopic', () => {
       sources: { obsidian: { folder: 'Car' }, paperless: { tags: ['car'] } },
     });
     expect(res.created.row).toBe(true);
-    expect(res.created.paperlessTag).toBeUndefined();
-    expect(res.warnings.join(' ')).toMatch(/Paperless tag/);
+    expect(res.created.tags).toBeUndefined();
+    expect(res.warnings.join(' ')).toMatch(/Tag .* on paperless/);
   });
 });
 

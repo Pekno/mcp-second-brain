@@ -34,8 +34,9 @@ export const createTopic: ToolFactory = (ctx: ServerContext): ToolDef => ({
     title: 'Create topic',
     description:
       'Register a topic and scaffold the vault: inserts the row, creates <folder>/_index.md ' +
-      'with conventions frontmatter, and (if Paperless is reachable) ensures the tag. ' +
-      'Rolls back the row if the vault scaffold fails.',
+      'with conventions frontmatter, and ensures the topic tags across every tag-write adapter. ' +
+      'Rolls back the row if the vault scaffold fails. Draft a 2-4 sentence `persona` for this ' +
+      'domain (voice, priorities, what to double-check, how to cite) — if omitted, a template is used.',
     inputSchema: {
       slug: z
         .string()
@@ -44,6 +45,14 @@ export const createTopic: ToolFactory = (ctx: ServerContext): ToolDef => ({
       routes_when: z.string().optional(),
       sensitivity: z.enum(['normal', 'high']).optional(),
       sources: z.record(z.unknown()).optional(),
+      persona: z
+        .string()
+        .optional()
+        .describe('Domain persona the agent adopts here; draft one if you can, else a template is used'),
+      tags: z
+        .array(z.string())
+        .optional()
+        .describe('Canonical tags for this topic, projected to every platform (Obsidian, Paperless, …)'),
     },
   },
   handler: (args) =>
@@ -54,6 +63,8 @@ export const createTopic: ToolFactory = (ctx: ServerContext): ToolDef => ({
         routes_when: args.routes_when as string | undefined,
         sensitivity: args.sensitivity as 'normal' | 'high' | undefined,
         sources: args.sources as Record<string, unknown> | undefined,
+        persona: args.persona as string | undefined,
+        tags: args.tags as string[] | undefined,
       });
       return ok(result);
     }),
@@ -63,13 +74,17 @@ export const updateTopic: ToolFactory = (ctx: ServerContext): ToolDef => ({
   name: 'update_topic',
   config: {
     title: 'Update topic',
-    description: 'Patch an existing topic. `sources` slices are validated per adapter.',
+    description:
+      'Patch an existing topic (label, routes_when, sensitivity, sources, persona, tags). ' +
+      '`sources` slices are validated per adapter.',
     inputSchema: {
       slug: z.string(),
       label: z.string().optional(),
       routes_when: z.string().optional(),
       sensitivity: z.enum(['normal', 'high']).optional(),
       sources: z.record(z.unknown()).optional(),
+      persona: z.string().optional().describe('Replace the topic persona'),
+      tags: z.array(z.string()).optional().describe('Replace the topic canonical tags'),
     },
   },
   handler: (args) =>
@@ -83,6 +98,8 @@ export const updateTopic: ToolFactory = (ctx: ServerContext): ToolDef => ({
           routes_when: args.routes_when as string | undefined,
           sensitivity: args.sensitivity as 'normal' | 'high' | undefined,
           sources: args.sources as Record<string, unknown> | undefined,
+          persona: args.persona as string | undefined,
+          tags: args.tags as string[] | undefined,
         },
         ctx.now(),
       );

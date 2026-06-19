@@ -137,6 +137,17 @@ describe('searchKnowledge — fan-out and degradation', () => {
     expect(res.routed_to[0]?.sources).toEqual(['obsidian']);
   });
 
+  it('returns the resolved topic persona in-band', async () => {
+    const obs = new StubSource('obsidian', 'ok');
+    const { ctx, store } = ctxWith([obs]);
+    store.createTopic(
+      { slug: 'finance', label: 'Finance', persona: 'Be exact with figures.', sources: { obsidian: {} } } as never,
+      'now',
+    );
+    const res = await searchKnowledge(ctx, 'q', 'finance', 15);
+    expect(res.persona).toBe('Be exact with figures.');
+  });
+
   it('redacts secrets in returned excerpts', async () => {
     const leaky = new StubSource('obsidian', 'ok', {
       excerpt: 'token AKIAIOSFODNN7EXAMPLE leaked',

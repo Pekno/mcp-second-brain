@@ -89,4 +89,22 @@ describe('ObsidianAdapter', () => {
     await expect(adapter.moveNote('Home/a.md', 'Car/a.md')).rejects.toThrow(/already exists/);
     expect(calls.every((c) => c.method === 'GET')).toBe(true); // no PUT/DELETE before the guard fired
   });
+
+  it('tagResource unions tags into note frontmatter (additive, no duplicates)', async () => {
+    const note = '---\ntags:\n  - old\n---\n\nbody';
+    let put = '';
+    const { adapter } = harness((rec) => {
+      if (rec.method === 'PUT') {
+        put = rec.body ?? '';
+        return new Response('', { status: 200 });
+      }
+      return new Response(note, { status: 200 });
+    });
+
+    await adapter.tagResource('House/n.md', ['new', 'old']);
+
+    expect(put).toContain('old'); // existing tag preserved
+    expect(put).toContain('new'); // new tag added
+    expect((put.match(/- old/g) ?? []).length).toBe(1); // not duplicated
+  });
 });
