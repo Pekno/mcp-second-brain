@@ -117,6 +117,24 @@ export class ObsidianAdapter implements Readable, Writable, Searchable, Taggable
       });
   }
 
+  // ponytail: naive recursive walk, one request per folder; for a personal vault that's fine.
+  //           If a huge vault makes this slow, switch to the plugin's Dataview/JsonLogic
+  //           /search/ endpoint, which can return all files (with frontmatter) in one request.
+  async walk(root = ''): Promise<NoteRef[]> {
+    const clean = root.replace(/\/+$/, '');
+    const res = await this.request(`/vault/${clean ? `${this.vaultPath(clean)}/` : ''}`);
+    if (!res.ok) throw new Error(`Obsidian walk failed (${res.status}) for '${root}'`);
+    const entries = ((await res.json()) as { files?: string[] }).files ?? [];
+    const out: NoteRef[] = [];
+    for (const e of entries) {
+      const name = e.replace(/\/$/, '');
+      const path = clean ? `${clean}/${name}` : name;
+      if (e.endsWith('/')) out.push(...(await this.walk(path)));
+      else if (e.endsWith('.md')) out.push({ path, title: name.replace(/\.md$/, '') });
+    }
+    return out;
+  }
+
   async exists(path: string): Promise<boolean> {
     const res = await this.request(`/vault/${this.vaultPath(path)}`, { method: 'GET' });
     return res.ok;

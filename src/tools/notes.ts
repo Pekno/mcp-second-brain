@@ -200,10 +200,75 @@ export const moveNote: ToolFactory = (ctx: ServerContext): ToolDef => ({
     }),
 });
 
+export const scanVault: ToolFactory = (ctx: ServerContext): ToolDef => ({
+  name: 'scan_vault',
+  config: {
+    title: 'Scan vault',
+    description:
+      'Enumerate vault notes for reorganization. Omit `folder` to scan the unsorted inbox; pass a ' +
+      'folder (or "" for the whole vault) to widen. Read-only. The reorg loop: scan_vault (or ' +
+      'search_knowledge) to find candidates, then tag_resource (add a topic\'s tags) or move_note ' +
+      '(re-file into its folder) on each. Set `include_frontmatter` to spot orphans (empty/stale `domain`).',
+    inputSchema: {
+      folder: z
+        .string()
+        .optional()
+        .describe('Subtree to scan; default = the inbox folder, "" = whole vault'),
+      include_frontmatter: z
+        .boolean()
+        .default(false)
+        .describe("Also return each note's domain + tags (one read per note)"),
+      limit: z.number().int().positive().optional().describe('Cap the result count'),
+    },
+  },
+  handler: (args) =>
+    guard(async () => {
+      const { read } = obsidian(ctx);
+      // ponytail: 'inbox' is the conventional staging topic; fall back to a full-vault walk if absent.
+      const scope =
+        args.folder !== undefined
+          ? String(args.folder)
+          : (ctx.store.folderForTopic('inbox') ?? '');
+
+      const all = await read.walk(scope);
+      // Drop _Private/, traversal, etc. BEFORE any frontmatter read — same guard as list_notes.
+      const safe = all.filter((n) => {
+        try {
+          guardPath(ctx, n.path);
+          return true;
+        } catch {
+          return false;
+        }
+      });
+
+      const limit = args.limit as number | undefined;
+      const truncated = limit !== undefined && safe.length > limit;
+      const picked = truncated ? safe.slice(0, limit) : safe;
+
+      let notes: Array<{ path: string; title: string; domain?: unknown; tags?: unknown }> = picked;
+      if (args.include_frontmatter === true) {
+        // ponytail: N reads; only when explicitly requested.
+        notes = [];
+        for (const n of picked) {
+          const note = await read.readNote(n.path);
+          notes.push({
+            path: n.path,
+            title: n.title,
+            domain: note.frontmatter.domain ?? [],
+            tags: note.frontmatter.tags ?? [],
+          });
+        }
+      }
+
+      return ok({ notes, count: notes.length, truncated });
+    }),
+});
+
 /** All note-related tool factories. */
 export const noteTools: ToolFactory[] = [
   getNote,
   listNotes,
+  scanVault,
   createNote,
   updateNote,
   appendToNote,

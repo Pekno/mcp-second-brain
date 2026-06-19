@@ -36,7 +36,9 @@ export const createTopic: ToolFactory = (ctx: ServerContext): ToolDef => ({
       'Register a topic and scaffold the vault: inserts the row, creates <folder>/_index.md ' +
       'with conventions frontmatter, and ensures the topic tags across every tag-write adapter. ' +
       'Rolls back the row if the vault scaffold fails. Draft a 2-4 sentence `persona` for this ' +
-      'domain (voice, priorities, what to double-check, how to cite) — if omitted, a template is used.',
+      'domain (voice, priorities, what to double-check, how to cite) — if omitted, a template is used. ' +
+      'After creating, use `scan_vault` and `search_knowledge` to find existing notes that belong here, ' +
+      'then `tag_resource` (add the topic tags) or `move_note` (re-file into the folder) to reclassify them.',
     inputSchema: {
       slug: z
         .string()

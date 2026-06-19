@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { z } from 'zod';
 import { AdapterRegistry } from '../src/adapters/registry.js';
 import { TopicStore } from '../src/taxonomy/store.js';
-import { createNote, moveNote, getNote } from '../src/tools/notes.js';
+import { createNote, moveNote, getNote, scanVault } from '../src/tools/notes.js';
 import type { ServerContext } from '../src/context.js';
 import type { NoteContent, NoteRef, Writable } from '../src/adapters/types.js';
 import { loadConfig } from '../src/config.js';
@@ -36,6 +36,12 @@ class FakeObsidian implements Writable {
   }
   async listFolder(): Promise<NoteRef[]> {
     return [];
+  }
+  async walk(root = ''): Promise<NoteRef[]> {
+    const prefix = root ? `${root.replace(/\/+$/, '')}/` : '';
+    return [...this.notes.keys()]
+      .filter((p) => p.startsWith(prefix))
+      .map((p) => ({ path: p, title: p.split('/').pop()!.replace(/\.md$/, '') }));
   }
   async readNote(p: string): Promise<NoteContent> {
     const raw = this.notes.get(p) ?? '';
@@ -120,5 +126,53 @@ describe('move_note — confirmation gate', () => {
     expect((res.structuredContent as { code: string }).code).toBe('target_exists');
     expect(obs.notes.get('Car/note.md')).toContain('victim'); // destination not overwritten
     expect(obs.notes.has('Home/note.md')).toBe(true); // source not deleted
+  });
+});
+
+describe('scan_vault', () => {
+  const paths = (res: { structuredContent?: unknown }) =>
+    (res.structuredContent as { notes: { path: string }[] }).notes.map((n) => n.path);
+
+  it('defaults to the inbox folder when folder is omitted', async () => {
+    ctx.store.createTopic({ slug: 'inbox', label: 'Inbox', sources: { obsidian: { folder: 'Inbox' } } }, 'now');
+    await obs.createNote('Inbox/a.md', '---\ndomain: []\n---\n\nbody');
+    await obs.createNote('Home/b.md', '---\ndomain:\n  - house\n---\n\nbody');
+    const res = await scanVault(ctx).handler({});
+    expect(res.isError).toBeFalsy();
+    expect(paths(res)).toEqual(['Inbox/a.md']);
+  });
+
+  it('scans the whole vault when folder is ""', async () => {
+    await obs.createNote('Home/b.md', 'x');
+    await obs.createNote('Car/c.md', 'y');
+    const res = await scanVault(ctx).handler({ folder: '' });
+    expect(paths(res).sort()).toEqual(['Car/c.md', 'Home/b.md']);
+  });
+
+  it('drops _Private/ notes before reading them', async () => {
+    await obs.createNote('_Private/secret.md', 'x');
+    await obs.createNote('Home/ok.md', 'y');
+    const res = await scanVault(ctx).handler({ folder: '' });
+    expect(paths(res)).toEqual(['Home/ok.md']);
+  });
+
+  it('returns domain + tags only with include_frontmatter', async () => {
+    await obs.createNote('Home/n.md', '---\ndomain:\n  - house\ntags:\n  - t1\n---\n\nbody');
+    const plain = await scanVault(ctx).handler({ folder: '' });
+    expect((plain.structuredContent as { notes: Record<string, unknown>[] }).notes[0]).not.toHaveProperty('domain');
+    const rich = await scanVault(ctx).handler({ folder: '', include_frontmatter: true });
+    const note0 = (rich.structuredContent as { notes: { domain: string[]; tags: string[] }[] }).notes[0];
+    expect(note0?.domain).toEqual(['house']);
+    expect(note0?.tags).toEqual(['t1']);
+  });
+
+  it('honors limit and flags truncated', async () => {
+    await obs.createNote('Home/a.md', 'x');
+    await obs.createNote('Home/b.md', 'y');
+    await obs.createNote('Home/c.md', 'z');
+    const res = await scanVault(ctx).handler({ folder: '', limit: 2 });
+    const sc = res.structuredContent as { count: number; truncated: boolean };
+    expect(sc.count).toBe(2);
+    expect(sc.truncated).toBe(true);
   });
 });

@@ -20,7 +20,7 @@ then **opts into capabilities** by implementing their interfaces:
 | Capability | Interface | Methods | Used by |
 |---|---|---|---|
 | Search/gather | `Searchable` | `search(query, route, limit)` + `routeSchema` | routing engine (`search_knowledge`) |
-| Read notes | `Readable` | `readNote`, `listFolder` | note tools, `get_related` |
+| Read notes | `Readable` | `readNote`, `listFolder`, `walk` | note tools, `get_related`, `scan_vault` |
 | Write notes | `Writable` | `createNote`, `updateNote`, `appendNote`, `moveNote`, `deleteNote`, `exists` + `routeSchema` | write tools, scaffolding |
 | Create tags | `Taggable` | `ensureTag` | topic scaffolding |
 

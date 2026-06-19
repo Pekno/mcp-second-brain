@@ -93,13 +93,16 @@ adding one is in [`docs/adding-an-adapter.md`](docs/adding-an-adapter.md).
 
 ---
 
-## Tool surface (15 tools)
+## Tool surface (16 tools)
 
 **Knowledge (read)**
 - `search_knowledge({ query, topic?, limit? })` — the headline tool. Resolves topic → sources, fans
   out in parallel, returns ranked **cited** hits + a `routed_to` map **and the topic `persona`**. A
   down source degrades.
 - `get_note({ path })` · `list_notes({ topic })` · `get_related({ path })` (wikilinks + shared domain)
+- `scan_vault({ folder?, include_frontmatter?, limit? })` — recursively enumerate notes (default: the
+  inbox; `""` = whole vault) to drive reorganization: pair with `search_knowledge` to find candidates,
+  then `tag_resource` / `move_note` to reclassify. `_Private/` is filtered out.
 - `search_documents({ query, tag?, doc_type?, correspondent? })` · `get_document({ id })`
 
 **Write (full r/w, conventions auto-applied)**
@@ -148,7 +151,7 @@ Requirements: Node.js ≥ 20 (developed on 24). Native module `better-sqlite3` b
 ```bash
 cp .env.example .env      # fill in the adapters you have credentials for
 npm install
-npm test                  # 66 tests
+npm test                  # 72 tests
 npm run build
 npm start                 # stdio transport (default)
 ```

@@ -258,7 +258,7 @@ src/
     migrate.ts        seed the known domains (rows only; never deletes vault files)
   routing/engine.ts   resolveTopics + searchKnowledge fan-out (+ in-band persona)
   tools/              notes.ts · topics.ts · search.ts · resources.ts · types.ts (ToolDef + ok/fail/guard)
-test/                 11 specs, 66 tests
+test/                 11 specs, 72 tests
 docker/               docker-compose.yml (M5 — brain-mcp only; bring your own Obsidian)
 ```
 

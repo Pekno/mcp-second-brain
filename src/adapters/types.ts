@@ -70,6 +70,8 @@ export interface Searchable extends Routable {
 export interface Readable extends Adapter {
   readNote(path: string): Promise<NoteContent>;
   listFolder(folder: string): Promise<NoteRef[]>;
+  /** Recursively enumerate every note under `root` (default: the whole source). */
+  walk(root?: string): Promise<NoteRef[]>;
 }
 
 /** Capability: can mutate notes. Destructive ops are guarded by `confirm` at the tool layer. */

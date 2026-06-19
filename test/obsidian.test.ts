@@ -78,6 +78,21 @@ describe('ObsidianAdapter', () => {
     expect(hits[0]?.excerpt).toContain('about a');
   });
 
+  it('walk recurses into subfolders and collects .md notes', async () => {
+    const { adapter } = harness((rec) => {
+      if (rec.url.endsWith('/vault/Sub/')) {
+        return new Response(JSON.stringify({ files: ['Deep.md'] }), { status: 200 });
+      }
+      // root listing: a note plus a subdirectory (trailing slash) and a non-md file
+      return new Response(JSON.stringify({ files: ['Note.md', 'Sub/', 'image.png'] }), { status: 200 });
+    });
+
+    const notes = await adapter.walk('');
+
+    expect(notes.map((n) => n.path)).toEqual(['Note.md', 'Sub/Deep.md']);
+    expect(notes.find((n) => n.path === 'Sub/Deep.md')?.title).toBe('Deep');
+  });
+
   it('healthcheck reflects HTTP status', async () => {
     const { adapter } = harness(() => new Response('ok', { status: 200 }));
     expect(await adapter.healthcheck()).toEqual({ ok: true });
