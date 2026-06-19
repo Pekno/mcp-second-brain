@@ -42,6 +42,11 @@ export interface NoteRef {
 export interface Adapter {
   /** unique, stable id; also used as the key in a topic's `sources` map */
   readonly id: string;
+  /**
+   * True if this adapter reaches off-box. `high`-sensitivity topics are gated from every external
+   * adapter. Unset is treated as external (fail-safe) — set `false` only for local sources.
+   */
+  readonly external?: boolean;
   healthcheck(): Promise<HealthStatus>;
 }
 
@@ -84,6 +89,8 @@ export interface Taggable extends Adapter {
 }
 
 // ── Structural capability guards — branch on capability, never on id ──────────
+/** Fail-safe external check: an adapter is external unless it explicitly declares `external: false`. */
+export const isExternalAdapter = (a: Adapter): boolean => a.external ?? true;
 export const isRoutable = (a: Adapter): a is Routable =>
   'routeSchema' in a && (a as Routable).routeSchema != null;
 export const isSearchable = (a: Adapter): a is Searchable =>

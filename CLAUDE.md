@@ -54,9 +54,10 @@ In short:
    testable without network (see existing adapters).
 2. Add env keys + an availability flag in [`src/config.ts`](src/config.ts), then register it in
    [`src/server.ts`](src/server.ts) `buildContext`, gated on that flag.
-3. If it should be queried for `high`-sensitivity topics it must be local-only; otherwise add its id
-   to `EXTERNAL_SOURCES` in [`src/routing/engine.ts`](src/routing/engine.ts) so the sensitivity gate
-   covers it.
+3. Set `readonly external` on the adapter: `true` (or leave it unset — it defaults to external, so
+   the sensitivity gate is fail-safe) for any source that reaches off-box; set `external = false`
+   only for a local source like the vault. The routing gate ([`src/routing/engine.ts`](src/routing/engine.ts))
+   reads this flag via `isExternalAdapter`, so a new off-box source is gated by default.
 4. Add a test mirroring [`test/adapters-rest.test.ts`](test/adapters-rest.test.ts) (assert request
    shape + `KnowledgeHit` mapping via an injected fetch).
 

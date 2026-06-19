@@ -38,6 +38,7 @@ interface PaperlessDoc {
  */
 export class PaperlessAdapter implements Searchable, Taggable {
   readonly id = 'paperless';
+  readonly external = true;
   readonly routeSchema = paperlessRouteSchema;
 
   private readonly baseUrl: string;

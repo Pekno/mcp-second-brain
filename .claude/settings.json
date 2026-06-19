@@ -8,6 +8,9 @@
       "Bash(npm run *)",
       "Bash(echo \"build_exit=$?\")",
       "mcp__plugin_context7_context7__query-docs"
+    ],
+    "additionalDirectories": [
+      "c:\\Users\\Pekno\\.claude\\projects\\c--Users-Pekno-Documents-second-brain-mcp\\memory"
     ]
   }
 }

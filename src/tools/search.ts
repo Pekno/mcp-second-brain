@@ -36,13 +36,12 @@ export const searchDocumentsTool: ToolFactory = (ctx: ServerContext): ToolDef =>
   name: 'search_documents',
   config: {
     title: 'Search documents (Paperless)',
-    description: 'Full-text search over Paperless documents with optional tag/type/correspondent/year filters.',
+    description: 'Full-text search over Paperless documents with optional tag/type/correspondent filters.',
     inputSchema: {
       query: z.string(),
       tag: z.string().optional(),
       doc_type: z.string().optional(),
       correspondent: z.string().optional(),
-      year: z.number().int().optional(),
       limit: z.number().int().positive().max(50).default(15),
     },
   },

@@ -83,9 +83,6 @@ const SECRET_RULES: SecretRule[] = [
   { name: 'pem_block', pattern: /-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----[\s\S]*?-----END (?:[A-Z ]+ )?PRIVATE KEY-----/g },
 ];
 
-// High-entropy standalone token (base64/hex) — matched conservatively to limit false positives.
-const HIGH_ENTROPY = /\b[A-Za-z0-9+/_-]{32,}\b/g;
-
 export interface SecretFinding {
   rule: string;
   count: number;
@@ -97,20 +94,13 @@ export interface ScanResult {
   redacted: boolean;
 }
 
-function shannonEntropy(s: string): number {
-  const freq = new Map<string, number>();
-  for (const ch of s) freq.set(ch, (freq.get(ch) ?? 0) + 1);
-  let h = 0;
-  for (const n of freq.values()) {
-    const p = n / s.length;
-    h -= p * Math.log2(p);
-  }
-  return h;
-}
-
 /**
  * Scan outbound text for secrets. Matched secrets are replaced with
  * `[REDACTED:<rule>]`. Returns the cleaned text plus a summary of what was hit.
+ *
+ * Only precise, credential-shaped patterns redact (SECRET_RULES). A generic high-entropy pass was
+ * removed: it corrupted legitimate note content — git SHAs, hashes, base64 images, kebab slugs —
+ * which is the opposite of this tool's job. The named rules are the load-bearing coverage.
  */
 export function scanForSecrets(text: string): ScanResult {
   if (!text) return { clean: text, findings: [], redacted: false };
@@ -123,15 +113,6 @@ export function scanForSecrets(text: string): ScanResult {
       return `[REDACTED:${name}]`;
     });
   }
-
-  // Entropy pass: only redact long tokens that actually look random.
-  clean = clean.replace(HIGH_ENTROPY, (m) => {
-    if (shannonEntropy(m) >= 3.5) {
-      counts.set('high_entropy', (counts.get('high_entropy') ?? 0) + 1);
-      return `[REDACTED:high_entropy]`;
-    }
-    return m;
-  });
 
   const findings = [...counts.entries()].map(([rule, count]) => ({ rule, count }));
   return { clean, findings, redacted: findings.length > 0 };

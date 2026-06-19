@@ -114,8 +114,8 @@ be forgotten. Security gates ([`src/security.ts`](src/security.ts)) are hard:
 
 - **`_Private/` + path safety** — traversal (`..`), absolute paths, and null bytes are rejected on
   every read/list/search/write; `_Private/` is excluded everywhere.
-- **Outbound secret scanner** — AWS/GitHub/Slack/OpenAI keys, `password=` assignments, PEM blocks,
-  and high-entropy tokens are redacted before any content leaves a tool.
+- **Outbound secret scanner** — AWS/GitHub/Slack/OpenAI keys, `password=` assignments, and PEM
+  blocks are redacted before any content leaves a tool.
 - **Sensitivity gate** — topics flagged `sensitivity: high` (health, family) answer locally but are
   blocked from any external source (Paperless, GitHub), and the skip is logged.
 - **Write confirmation** — `move_note` (and deletes) require an explicit `confirm: true`.

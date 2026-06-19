@@ -1,5 +1,5 @@
 import type { ServerContext } from '../context.js';
-import type { KnowledgeHit } from '../adapters/types.js';
+import { isExternalAdapter, type KnowledgeHit } from '../adapters/types.js';
 import type { Topic } from '../taxonomy/store.js';
 import { scanForSecrets, assertExternalSendAllowed, type Sensitivity } from '../security.js';
 import { log } from '../logging.js';
@@ -10,9 +10,6 @@ export interface SearchKnowledgeResult {
   routed_to: { topic: string; sources: string[] }[];
   warnings: string[];
 }
-
-/** Adapters that reach off-box; gated for `high`-sensitivity topics. */
-const EXTERNAL_SOURCES = new Set(['paperless', 'github']);
 
 /**
  * Resolve the input to one or more topics. Explicit slug wins; otherwise score
@@ -66,7 +63,7 @@ export async function searchKnowledge(
       if (!adapter || !ctx.registry.searchable().some((s) => s.id === adapterId)) continue;
 
       // Sensitivity gate: a `high` topic must not reach an external source.
-      if (t.sensitivity === 'high' && EXTERNAL_SOURCES.has(adapterId)) {
+      if (t.sensitivity === 'high' && isExternalAdapter(adapter)) {
         warnings.push(
           `Skipped external source '${adapterId}' for high-sensitivity topic '${t.slug}'`,
         );
@@ -82,7 +79,7 @@ export async function searchKnowledge(
     jobs.map((job) => {
       const adapter = ctx.registry.searchable().find((s) => s.id === job.adapterId)!;
       // Defense in depth — never let high-sensitivity content reach an external adapter.
-      if (EXTERNAL_SOURCES.has(job.adapterId)) {
+      if (isExternalAdapter(adapter)) {
         assertExternalSendAllowed(job.sensitivity, `${job.adapterId} search`);
       }
       return adapter.search(query, job.route, limit);

@@ -45,6 +45,7 @@ interface SimpleSearchMatch {
  */
 export class ObsidianAdapter implements Readable, Writable, Searchable {
   readonly id = 'obsidian';
+  readonly external = false; // local vault — never gated for high-sensitivity topics
   readonly routeSchema = obsidianRouteSchema;
 
   private readonly baseUrl: string;

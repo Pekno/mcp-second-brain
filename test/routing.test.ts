@@ -13,6 +13,7 @@ class StubSource implements Searchable {
     readonly id: string,
     private readonly behavior: 'ok' | 'throw',
     private readonly hit: Partial<KnowledgeHit> = {},
+    readonly external = id !== 'obsidian', // mirror production: obsidian is the only local source
   ) {}
   readonly routeSchema = z.record(z.unknown());
   async healthcheck() {

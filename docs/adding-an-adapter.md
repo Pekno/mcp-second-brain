@@ -181,15 +181,20 @@ if (available.linkding) {
 ## 4. Decide: is it an external source?
 
 If the adapter reaches **off-box**, it must be covered by the sensitivity gate so `high` topics
-(health, family) never send data to it. Add its id to `EXTERNAL_SOURCES` in
-[`src/routing/engine.ts`](../src/routing/engine.ts):
+(health, family) never send data to it. Declare it on the adapter class:
 
 ```ts
-const EXTERNAL_SOURCES = new Set(['paperless', 'github', 'linkding']);
+export class LinkdingAdapter implements Searchable {
+  readonly id = 'linkding';
+  readonly external = true; // off-box → gated for high-sensitivity topics
+  // ...
+}
 ```
 
-A purely local adapter (e.g. one reading files on the NAS) is left out, so it stays usable for `high`
-topics. When in doubt, treat it as external.
+`external` is **fail-safe**: the routing gate treats an adapter as external unless it explicitly
+declares `external = false`, so an off-box source you forget to flag is gated by default. A purely
+local adapter (e.g. one reading files on the NAS) sets `external = false` to stay usable for `high`
+topics. When in doubt, leave it unset.
 
 ---
 
@@ -274,7 +279,7 @@ A topic opts into each via its `sources` map: `{ "github": { "repos": ["owner/na
 - [ ] `src/adapters/<name>.ts` implementing the right capabilities + a strict `routeSchema`, with an
       injectable `fetchImpl`
 - [ ] `registry.register(...)` in `server.ts`, gated on availability
-- [ ] added to `EXTERNAL_SOURCES` if it reaches off-box
+- [ ] `external = false` set if it's local (off-box sources are gated by default)
 - [ ] topics updated to reference it (and optionally the seed in `migrate.ts`)
 - [ ] an adapter test asserting request shape + hit mapping
 - [ ] `npm run typecheck && npm test` green

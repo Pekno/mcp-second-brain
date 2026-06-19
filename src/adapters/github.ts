@@ -30,6 +30,7 @@ interface CodeSearchItem {
  */
 export class GitHubAdapter implements Searchable {
   readonly id = 'github';
+  readonly external = true;
   readonly routeSchema = githubRouteSchema;
 
   private readonly token: string;
