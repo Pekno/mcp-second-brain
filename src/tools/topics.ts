@@ -92,7 +92,12 @@ export const updateTopic: ToolFactory = (ctx: ServerContext): ToolDef => ({
     title: 'Update topic',
     description:
       'Patch an existing topic (label, routes_when, sensitivity, sources, persona, tags). ' +
-      '`sources` slices are validated per adapter.',
+      'To LINK a source to this topic, set its `sources` slice — do NOT create a note for it. ' +
+      'GitHub repos: `sources: { github: { repos: ["owner/repo", ...] } }`. ' +
+      'Paperless: `sources: { paperless: { tags: [...], doc_types: [...], correspondents: [...] } }`. ' +
+      'Obsidian folder: `sources: { obsidian: { folder: "Path/To/Folder" } }`. ' +
+      '`sources` replaces the whole map, so include slices you want to keep. Each slice is validated ' +
+      'against the adapter (an unconfigured adapter is rejected).',
     inputSchema: {
       slug: z.string(),
       label: z.string().optional(),

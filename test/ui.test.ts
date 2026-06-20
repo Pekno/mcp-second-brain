@@ -61,6 +61,24 @@ describe('buildGraph', () => {
     expect(nodes.find((n) => n.id === 'adapter:paperless')?.external).toBe(true);
   });
 
+  it('emits a parent → sub-topic edge for the slug-path hierarchy', () => {
+    const { ctx, store } = ctxWith([new StubSource('obsidian')]);
+    store.createTopic({ slug: 'projects', label: 'Projects', sources: { obsidian: {} } as never } as never, 'now');
+    store.createTopic(
+      { slug: 'projects/side-app', label: 'Side App', sources: { obsidian: {} } as never } as never,
+      'now',
+    );
+
+    const { edges } = buildGraph(ctx);
+    expect(edges).toContainEqual(
+      expect.objectContaining({
+        from: 'topic:projects',
+        to: 'topic:projects/side-app',
+        kind: 'parent',
+      }),
+    );
+  });
+
   it('flags a high-sensitivity topic→external edge as gated (invariant #3, made visible)', () => {
     const { ctx, store } = ctxWith([new StubSource('obsidian'), new StubSource('paperless')]);
     store.createTopic(

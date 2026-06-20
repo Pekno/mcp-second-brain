@@ -1,5 +1,6 @@
 import type { ServerContext } from './context.js';
 import { isExternalAdapter, isSearchable, type KnowledgeHit } from './adapters/types.js';
+import { parentSlug } from './taxonomy/store.js';
 import { scanForSecrets } from './security.js';
 
 /**
@@ -25,7 +26,7 @@ export interface GraphNode {
 export interface GraphEdge {
   from: string;
   to: string;
-  kind: 'source' | 'tag';
+  kind: 'source' | 'tag' | 'parent';
   /** source edge blocked by the high-sensitivity gate (mirrors routing/engine.ts) */
   gated?: boolean;
   /** the referenced adapter is actually registered */
@@ -63,6 +64,15 @@ export function buildGraph(ctx: ServerContext): { nodes: GraphNode[]; edges: Gra
     for (const tag of t.tags) {
       edges.push({ from: `topic:${t.slug}`, to: `tag:${tag}`, kind: 'tag' });
       tagCount.set(tag, (tagCount.get(tag) ?? 0) + 1);
+    }
+  }
+
+  // Parent → sub-topic edges so the slug-path hierarchy is visible, not just inferable from labels.
+  const slugSet = new Set(topics.map((t) => t.slug));
+  for (const t of topics) {
+    const parent = parentSlug(t.slug);
+    if (parent && slugSet.has(parent)) {
+      edges.push({ from: `topic:${parent}`, to: `topic:${t.slug}`, kind: 'parent' });
     }
   }
 
@@ -252,6 +262,7 @@ export const UI_HTML = `<!doctype html>
       <div class="row"><span class="sw dia" style="background:#2f6b3f"></span> Local source (vault)</div>
       <div class="row"><span class="sw dia" style="background:#7a5c1e"></span> External source</div>
       <div class="row"><span class="sw dot" style="background:#555"></span> Tag</div>
+      <div class="row"><span class="ln" style="border-top-style:solid;border-color:#9a7ad9"></span> parent → sub-topic</div>
       <div class="row"><span class="ln"></span> gated — blocked for 🔒 topics</div>
       <div class="row" style="color:#8a93a0">(n) = number of topics linked</div>
     </div>
@@ -296,6 +307,7 @@ export const UI_HTML = `<!doctype html>
   function visEdge(e, i) {
     var b = { id: 'e' + i, from: e.from, to: e.to, kind: e.kind };
     if (e.kind === 'tag') { b.color = { color: '#3a4150' }; b.width = 1; return b; }
+    if (e.kind === 'parent') { b.color = { color: '#9a7ad9' }; b.width = 2; b.arrows = 'to'; return b; }
     if (e.gated) { b.label = '\\uD83D\\uDD12 gated'; b.dashes = true; b.color = { color: '#e05260' }; b.font = { color: '#e05260', size: 10 }; return b; }
     if (e.present === false) { b.dashes = true; b.color = { color: '#555' }; return b; }
     b.color = { color: '#5a7a9a' }; b.width = 2; return b;
