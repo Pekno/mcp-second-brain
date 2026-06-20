@@ -101,3 +101,61 @@ export async function scaffoldTopic(
 
   return { topic, created, warnings };
 }
+
+export interface UnscaffoldResult {
+  topic: Topic;
+  deleted: {
+    row: boolean;
+    indexNote?: string;
+    /** `<old path> -> <root path>` for each note relocated to the vault root. */
+    movedToRoot: string[];
+  };
+  warnings: string[];
+}
+
+/**
+ * `delete_topic` side effects — the inverse of `scaffoldTopic`:
+ *   1. Obsidian: move every note under `<folder>` (except `_index.md`) to the vault root, clearing
+ *      its `domain` so it becomes a re-fileable orphan. Skip+warn on a name collision at the root —
+ *      never overwrite (PUT clobbers, so the exists check is the data-loss guard).
+ *   2. Delete `<folder>/_index.md`.
+ *   3. Delete the topic row LAST, so a vault failure leaves the topic recoverable / re-runnable.
+ * Tags are intentionally left in place: the tag-write tier is additive-only — there is no untag.
+ * Callers (the tool) must already have refused a topic with descendants (see store.deleteTopic).
+ */
+export async function unscaffoldTopic(ctx: ServerContext, topic: Topic): Promise<UnscaffoldResult> {
+  const warnings: string[] = [];
+  const movedToRoot: string[] = [];
+  let indexNote: string | undefined;
+
+  const read = ctx.registry.readable('obsidian');
+  const write = ctx.registry.writable('obsidian');
+  const obs = topic.sources['obsidian'] as { folder?: string } | undefined;
+  const folder = (obs?.folder ?? topic.label).replace(/\/+$/, '');
+
+  if (read && write) {
+    const indexPath = `${folder}/_index.md`;
+    // ponytail: recursive flatten to root via walk(); fine at personal-vault scale.
+    for (const note of await read.walk(folder)) {
+      const filename = note.path.split('/').pop()!;
+      if (note.path === indexPath || filename === '_index.md') continue; // own index handled below
+      if (await write.exists(filename)) {
+        warnings.push(`Left '${note.path}' — a note named '${filename}' already exists at the vault root`);
+        continue;
+      }
+      const current = await read.readNote(note.path);
+      const fm = { ...current.frontmatter };
+      delete fm['domain']; // moving out of the topic — drop the now-dangling domain reference
+      await write.createNote(filename, serializeNote(fm, current.body));
+      await write.deleteNote(note.path);
+      movedToRoot.push(`${note.path} -> ${filename}`);
+    }
+    await write.deleteNote(indexPath); // tolerates 404
+    indexNote = indexPath;
+  } else {
+    warnings.push('Obsidian adapter unavailable — deleted the topic row only, vault untouched');
+  }
+
+  ctx.store.deleteTopic(topic.slug);
+  return { topic, deleted: { row: true, indexNote, movedToRoot }, warnings };
+}

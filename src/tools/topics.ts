@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { ServerContext } from '../context.js';
 import type { ToolDef, ToolFactory } from './types.js';
 import { ok, fail, guard } from './types.js';
-import { scaffoldTopic } from '../taxonomy/scaffold.js';
+import { scaffoldTopic, unscaffoldTopic } from '../taxonomy/scaffold.js';
 
 export const listTopics: ToolFactory = (ctx: ServerContext): ToolDef => ({
   name: 'list_topics',
@@ -123,4 +123,42 @@ export const updateTopic: ToolFactory = (ctx: ServerContext): ToolDef => ({
     }),
 });
 
-export const topicTools: ToolFactory[] = [listTopics, describeTopic, createTopic, updateTopic];
+export const deleteTopic: ToolFactory = (ctx: ServerContext): ToolDef => ({
+  name: 'delete_topic',
+  config: {
+    title: 'Delete topic',
+    description:
+      'Delete a topic: remove its taxonomy row, delete <folder>/_index.md, and move every other ' +
+      'note in the folder back to the vault root (clearing each `domain` so they become re-fileable ' +
+      'orphans; a name collision at the root is skipped, never overwritten). Requires `confirm: true`. ' +
+      'Refuses if the topic has sub-topics — delete those first (orphaning a sub-topic from a ' +
+      '`high`-sensitivity parent would silently drop its protection). Tags are left in place.',
+    inputSchema: {
+      slug: z.string(),
+      confirm: z.boolean().default(false).describe('Must be true to delete'),
+    },
+  },
+  handler: (args) =>
+    guard(async () => {
+      const slug = String(args.slug);
+      const topic = ctx.store.getTopic(slug);
+      if (!topic) return fail('unknown_topic', `Topic '${slug}' not found`);
+      if (args.confirm !== true) return fail('confirmation_required', 'delete_topic requires confirm: true');
+      const kids = ctx.store.descendantsOf(slug);
+      if (kids.length > 0) {
+        return fail(
+          'has_descendants',
+          `Topic '${slug}' has ${kids.length} sub-topic(s); delete them first: ${kids.map((k) => k.slug).join(', ')}`,
+        );
+      }
+      return ok(await unscaffoldTopic(ctx, topic));
+    }),
+});
+
+export const topicTools: ToolFactory[] = [
+  listTopics,
+  describeTopic,
+  createTopic,
+  updateTopic,
+  deleteTopic,
+];

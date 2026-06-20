@@ -2,11 +2,12 @@ import { describe, it, expect } from 'vitest';
 import { z } from 'zod';
 import { AdapterRegistry } from '../src/adapters/registry.js';
 import { TopicStore } from '../src/taxonomy/store.js';
-import { scaffoldTopic } from '../src/taxonomy/scaffold.js';
+import { scaffoldTopic, unscaffoldTopic } from '../src/taxonomy/scaffold.js';
 import { seedTopics, SEED_TOPICS } from '../src/taxonomy/migrate.js';
 import type { ServerContext } from '../src/context.js';
 import type { NoteContent, NoteRef, Writable, Taggable } from '../src/adapters/types.js';
 import { loadConfig } from '../src/config.js';
+import { parseNote, serializeNote } from '../src/conventions.js';
 
 class FakeObsidian implements Writable {
   readonly id = 'obsidian';
@@ -35,8 +36,15 @@ class FakeObsidian implements Writable {
   listFolder(): Promise<NoteRef[]> {
     return Promise.resolve([]);
   }
+  async walk(root = ''): Promise<NoteRef[]> {
+    const prefix = root.replace(/\/+$/, '') ? `${root.replace(/\/+$/, '')}/` : '';
+    return [...this.notes.keys()]
+      .filter((p) => p.startsWith(prefix))
+      .map((p) => ({ path: p, title: p.split('/').pop()!.replace(/\.md$/, '') }));
+  }
   readNote(p: string): Promise<NoteContent> {
-    return Promise.resolve({ path: p, frontmatter: {}, body: this.notes.get(p) ?? '' });
+    const { frontmatter, body } = parseNote(this.notes.get(p) ?? '');
+    return Promise.resolve({ path: p, frontmatter, body });
   }
 }
 
@@ -107,6 +115,38 @@ describe('scaffoldTopic', () => {
     expect(res.created.row).toBe(true);
     expect(res.created.tags).toBeUndefined();
     expect(res.warnings.join(' ')).toMatch(/Tag .* on paperless/);
+  });
+});
+
+describe('unscaffoldTopic', () => {
+  it('deletes the row + _index.md and moves other notes to root with domain cleared', async () => {
+    const obs = new FakeObsidian();
+    const ctx = makeCtx(obs);
+    await scaffoldTopic(ctx, { slug: 'car', label: 'Car', sources: { obsidian: { folder: 'Car' } } });
+    obs.notes.set('Car/Insurance.md', serializeNote({ domain: ['car'] }, 'policy #123'));
+
+    const res = await unscaffoldTopic(ctx, ctx.store.getTopic('car')!);
+
+    expect(ctx.store.hasTopic('car')).toBe(false);
+    expect(obs.notes.has('Car/_index.md')).toBe(false);
+    expect(obs.notes.has('Car/Insurance.md')).toBe(false);
+    expect(obs.notes.has('Insurance.md')).toBe(true);
+    expect(parseNote(obs.notes.get('Insurance.md')!).frontmatter.domain).toBeUndefined();
+    expect(res.deleted.movedToRoot).toEqual(['Car/Insurance.md -> Insurance.md']);
+  });
+
+  it('skips a note whose name already exists at the root instead of overwriting', async () => {
+    const obs = new FakeObsidian();
+    const ctx = makeCtx(obs);
+    await scaffoldTopic(ctx, { slug: 'car', label: 'Car', sources: { obsidian: { folder: 'Car' } } });
+    obs.notes.set('Insurance.md', 'pre-existing root note');
+    obs.notes.set('Car/Insurance.md', serializeNote({ domain: ['car'] }, 'policy #123'));
+
+    const res = await unscaffoldTopic(ctx, ctx.store.getTopic('car')!);
+
+    expect(obs.notes.get('Insurance.md')).toBe('pre-existing root note'); // untouched
+    expect(obs.notes.has('Car/Insurance.md')).toBe(true); // left in place
+    expect(res.warnings.join(' ')).toMatch(/already exists at the vault root/);
   });
 });
 
