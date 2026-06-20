@@ -4,7 +4,7 @@ import { AdapterRegistry } from '../src/adapters/registry.js';
 import { TopicStore } from '../src/taxonomy/store.js';
 import { buildGraph, topicResources } from '../src/ui.js';
 import type { ServerContext } from '../src/context.js';
-import type { KnowledgeHit, Searchable } from '../src/adapters/types.js';
+import type { KnowledgeHit, NoteContent, NoteRef, Readable, Searchable } from '../src/adapters/types.js';
 import { loadConfig } from '../src/config.js';
 
 class StubSource implements Searchable {
@@ -81,7 +81,52 @@ describe('buildGraph', () => {
   });
 });
 
+// A readable + searchable source (like Obsidian). search() throws so a test can prove the drill-down
+// enumerated the folder instead of relevance-searching.
+class ReadableSource implements Readable, Searchable {
+  readonly external = false;
+  readonly routeSchema = z.record(z.unknown());
+  constructor(
+    readonly id: string,
+    private readonly notes: NoteRef[],
+  ) {}
+  async healthcheck() {
+    return { ok: true };
+  }
+  async listFolder(): Promise<NoteRef[]> {
+    return this.notes;
+  }
+  async readNote(path: string): Promise<NoteContent> {
+    return { path, frontmatter: {}, body: '' };
+  }
+  async walk(): Promise<NoteRef[]> {
+    return this.notes;
+  }
+  async search(): Promise<KnowledgeHit[]> {
+    throw new Error('search must not be called when a folder is listable');
+  }
+}
+
 describe('topicResources — drill-down', () => {
+  it('enumerates a readable source by folder (exact count) instead of searching', async () => {
+    const notes = [
+      { path: 'House/a.md', title: 'a' },
+      { path: 'House/b.md', title: 'b' },
+    ];
+    const { ctx, store } = ctxWith([new ReadableSource('obsidian', notes)]);
+    store.createTopic(
+      { slug: 'house', label: 'House', sources: { obsidian: { folder: 'House' } } as never } as never,
+      'now',
+    );
+
+    const res = await topicResources(ctx, 'house');
+    if ('error' in res) throw new Error('unexpected error result');
+    const obs = res.sources.find((s) => s.adapterId === 'obsidian');
+    expect(obs?.count).toBe(2); // real folder size, no relevance query
+    expect(obs?.items?.map((i) => i.uri)).toEqual(['House/a.md', 'House/b.md']);
+    expect(obs?.warning).toBeUndefined();
+  });
+
   it('redacts secrets in returned excerpts', async () => {
     const leaky = new StubSource('obsidian', 'ok', 'key AKIAIOSFODNN7EXAMPLE leaked');
     const { ctx, store } = ctxWith([leaky]);

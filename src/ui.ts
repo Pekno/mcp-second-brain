@@ -132,26 +132,44 @@ export async function topicResources(
       sources.push({ adapterId, available: true, gated: true });
       continue;
     }
-    if (!isSearchable(adapter)) {
-      // Registered but not queryable (e.g. a read/tag-only source with no search) — nothing to list.
-      sources.push({ adapterId, available: true });
-      continue;
-    }
     try {
-      const query = t.tags.join(' ') || t.label;
-      const hits: KnowledgeHit[] = await adapter.search(query, route, DRILLDOWN_LIMIT);
-      const items = hits.map((h) => ({
-        title: h.title,
-        uri: h.uri,
-        excerpt: scanForSecrets(h.excerpt).clean,
-      }));
-      sources.push({
-        adapterId,
-        available: true,
-        count: items.length,
-        capped: items.length >= DRILLDOWN_LIMIT,
-        items,
-      });
+      // Prefer exact folder enumeration for a readable source (real count, no relevance guessing);
+      // otherwise let a searchable source's own route filters (paperless tags, github repos) drive
+      // the list via an EMPTY query — a junk text query (tags joined) matches nothing full-text.
+      const readable = ctx.registry.readable(adapterId);
+      const folder =
+        typeof (route as { folder?: unknown } | null)?.folder === 'string'
+          ? (route as { folder: string }).folder
+          : undefined;
+      if (readable && folder) {
+        const notes = await readable.listFolder(folder);
+        sources.push({
+          adapterId,
+          available: true,
+          count: notes.length,
+          capped: notes.length > DRILLDOWN_LIMIT,
+          items: notes
+            .slice(0, DRILLDOWN_LIMIT)
+            .map((n) => ({ title: n.title, uri: n.path, excerpt: '' })),
+        });
+      } else if (isSearchable(adapter)) {
+        const hits: KnowledgeHit[] = await adapter.search('', route, DRILLDOWN_LIMIT);
+        const items = hits.map((h) => ({
+          title: h.title,
+          uri: h.uri,
+          excerpt: scanForSecrets(h.excerpt).clean,
+        }));
+        sources.push({
+          adapterId,
+          available: true,
+          count: items.length,
+          capped: items.length >= DRILLDOWN_LIMIT,
+          items,
+        });
+      } else {
+        // Registered but neither folder-readable nor searchable — nothing to enumerate.
+        sources.push({ adapterId, available: true });
+      }
     } catch (err) {
       sources.push({ adapterId, available: true, warning: (err as Error).message });
     }
@@ -207,16 +225,37 @@ export const UI_HTML = `<!doctype html>
   .ex { color: #9aa3af; font-size: 12px; margin-top: 2px; }
   .gated { color: #ffb3bb; }
   .loading { color: #8a93a0; }
+  #bar label { font-size: 12px; color: #cdd3da; display: flex; align-items: center; gap: 4px; cursor: pointer; }
+  #graph { position: relative; }
+  #legend { position: absolute; left: 12px; bottom: 12px; z-index: 5; pointer-events: none;
+    background: rgba(20, 23, 28, 0.92); border: 1px solid #2a2f38; border-radius: 8px; padding: 8px 10px; font-size: 11px; color: #cdd3da; }
+  #legend .row { display: flex; align-items: center; gap: 7px; margin: 3px 0; }
+  #legend .sw { width: 13px; height: 13px; flex: none; }
+  #legend .box { border-radius: 3px; }
+  #legend .dia { width: 11px; height: 11px; transform: rotate(45deg); }
+  #legend .dot { width: 11px; height: 11px; border-radius: 50%; }
+  #legend .ln { width: 16px; border-top: 2px dashed #e05260; }
 </style>
 </head>
 <body>
 <div id="bar">
   <h1>Second Brain — taxonomy</h1>
+  <label><input type="checkbox" id="showtags" /> Tags</label>
   <input id="token" type="password" placeholder="MCP_HTTP_TOKEN" />
   <button id="load">Load</button>
 </div>
 <div id="wrap">
-  <div id="graph"></div>
+  <div id="graph">
+    <div id="legend">
+      <div class="row"><span class="sw box" style="background:#1f3a5f;border:1px solid #4a90d9"></span> Topic</div>
+      <div class="row"><span class="sw box" style="background:#5b2333;border:1px solid #e05260"></span> High-sensitivity topic 🔒</div>
+      <div class="row"><span class="sw dia" style="background:#2f6b3f"></span> Local source (vault)</div>
+      <div class="row"><span class="sw dia" style="background:#7a5c1e"></span> External source</div>
+      <div class="row"><span class="sw dot" style="background:#555"></span> Tag</div>
+      <div class="row"><span class="ln"></span> gated — blocked for 🔒 topics</div>
+      <div class="row" style="color:#8a93a0">(n) = number of topics linked</div>
+    </div>
+  </div>
   <div id="panel"><p class="muted">Click a node to inspect it. Topic nodes load their files on click.</p></div>
 </div>
 <script>
@@ -224,6 +263,7 @@ export const UI_HTML = `<!doctype html>
   var panel = document.getElementById('panel');
   var nodeMap = {};
   var allEdges = [];
+  var netNodes, netEdges, tagsVisible = false;
 
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
@@ -253,11 +293,12 @@ export const UI_HTML = `<!doctype html>
     return { id: n.id, label: n.label + ' (' + n.count + ')', shape: 'dot', size: 8,
       color: { background: '#555', border: '#888' }, font: { color: '#aab', size: 11 } };
   }
-  function visEdge(e) {
-    if (e.kind === 'tag') { return { from: e.from, to: e.to, color: { color: '#3a4150' }, width: 1 }; }
-    if (e.gated) { return { from: e.from, to: e.to, label: '\\uD83D\\uDD12 gated', dashes: true, color: { color: '#e05260' }, font: { color: '#e05260', size: 10 } }; }
-    if (e.present === false) { return { from: e.from, to: e.to, dashes: true, color: { color: '#555' } }; }
-    return { from: e.from, to: e.to, color: { color: '#5a7a9a' }, width: 2 };
+  function visEdge(e, i) {
+    var b = { id: 'e' + i, from: e.from, to: e.to, kind: e.kind };
+    if (e.kind === 'tag') { b.color = { color: '#3a4150' }; b.width = 1; return b; }
+    if (e.gated) { b.label = '\\uD83D\\uDD12 gated'; b.dashes = true; b.color = { color: '#e05260' }; b.font = { color: '#e05260', size: 10 }; return b; }
+    if (e.present === false) { b.dashes = true; b.color = { color: '#555' }; return b; }
+    b.color = { color: '#5a7a9a' }; b.width = 2; return b;
   }
 
   function topicsFor(nodeId, kind) {
@@ -328,15 +369,27 @@ export const UI_HTML = `<!doctype html>
     return '<li>' + head + ex + '</li>';
   }
 
+  // Hide/show the tag layer (nodes + their edges) without re-laying-out the graph.
+  function applyTagVisibility() {
+    if (!netNodes) { return; }
+    var nodeUpd = [];
+    for (var id in nodeMap) { if (nodeMap[id].type === 'tag') { nodeUpd.push({ id: id, hidden: !tagsVisible }); } }
+    netNodes.update(nodeUpd);
+    netEdges.update(netEdges.get()
+      .filter(function (e) { return e.kind === 'tag'; })
+      .map(function (e) { return { id: e.id, hidden: !tagsVisible }; }));
+  }
+
   function loadGraph() {
     panel.innerHTML = '<p class="loading">Loading graph\\u2026</p>';
     api('/ui/api/graph').then(function (g) {
       nodeMap = {};
       g.nodes.forEach(function (n) { nodeMap[n.id] = n; });
       allEdges = g.edges;
-      var nodes = new vis.DataSet(g.nodes.map(visNode));
-      var edges = new vis.DataSet(g.edges.map(visEdge));
-      var net = new vis.Network(document.getElementById('graph'), { nodes: nodes, edges: edges }, {
+      netNodes = new vis.DataSet(g.nodes.map(visNode));
+      netEdges = new vis.DataSet(g.edges.map(visEdge));
+      applyTagVisibility(); // tags off by default — declutter single-topic noise
+      var net = new vis.Network(document.getElementById('graph'), { nodes: netNodes, edges: netEdges }, {
         physics: { stabilization: true, barnesHut: { springLength: 130 } },
         interaction: { hover: true }
       });
@@ -354,6 +407,10 @@ export const UI_HTML = `<!doctype html>
   document.getElementById('load').onclick = function () {
     localStorage.setItem('brainToken', document.getElementById('token').value.trim());
     loadGraph();
+  };
+  document.getElementById('showtags').onchange = function () {
+    tagsVisible = this.checked;
+    applyTagVisibility();
   };
   if (token()) { loadGraph(); }
 })();
