@@ -72,9 +72,26 @@ export class GitHubAdapter implements Searchable {
     }
   }
 
-  private async readme(repo: string): Promise<KnowledgeHit | null> {
+  // Always returns a hit so a configured repo is never silently invisible in the drill-down. When the
+  // README endpoint fails, the status is the diagnosis: 404 = no README *or* the token can't see this
+  // private repo (GitHub hides private-repo existence behind 404, not 403); 403 = rate-limit/blocked.
+  private async readme(repo: string): Promise<KnowledgeHit> {
     const res = await this.request(`/repos/${repo}/readme`);
-    if (!res.ok) return null;
+    if (!res.ok) {
+      const why =
+        res.status === 404
+          ? 'no README, or this token lacks access to the private repo'
+          : res.status === 403
+            ? 'forbidden (rate-limit or blocked)'
+            : `GitHub ${res.status}`;
+      return {
+        source: this.id,
+        title: repo,
+        excerpt: `(${why})`,
+        uri: `https://github.com/${repo}`,
+        meta: { repo, kind: 'repo', status: res.status },
+      };
+    }
     const data = (await res.json()) as { content?: string; html_url?: string };
     const text = data.content ? Buffer.from(data.content, 'base64').toString('utf8') : '';
     return {
@@ -93,9 +110,8 @@ export class GitHubAdapter implements Searchable {
     for (const r of repos) {
       const repo = this.fullName(r);
 
-      // README baseline.
-      const readme = await this.readme(repo);
-      if (readme) hits.push(readme);
+      // README baseline (or a status placeholder so the repo is always represented).
+      hits.push(await this.readme(repo));
 
       // Code search within the repo (only when there's a query).
       if (query) {

@@ -108,4 +108,17 @@ describe('GitHubAdapter', () => {
     expect(hits.some((h) => h.meta?.kind === 'readme')).toBe(true);
     expect(hits.some((h) => h.meta?.kind === 'code' && h.uri.includes('src/a.ts'))).toBe(true);
   });
+
+  it('surfaces a repo placeholder (with status) instead of vanishing when the README 404s', async () => {
+    const { fetchImpl } = spy(() => new Response('Not Found', { status: 404 }));
+    const adapter = new GitHubAdapter({ token: 'pat', owner: 'me', fetchImpl });
+
+    const hits = await adapter.search('', { repos: ['Zwiterrion/lmed'] }, 10);
+
+    const placeholder = hits.find((h) => h.meta?.kind === 'repo');
+    expect(placeholder?.title).toBe('Zwiterrion/lmed');
+    expect(placeholder?.meta?.status).toBe(404);
+    expect(placeholder?.excerpt).toMatch(/lacks access/);
+    expect(placeholder?.uri).toBe('https://github.com/Zwiterrion/lmed');
+  });
 });
