@@ -1,0 +1,127 @@
+import { describe, it, expect } from 'vitest';
+import { z } from 'zod';
+import { AdapterRegistry } from '../src/adapters/registry.js';
+import { TopicStore } from '../src/taxonomy/store.js';
+import { buildGraph, topicResources } from '../src/ui.js';
+import type { ServerContext } from '../src/context.js';
+import type { KnowledgeHit, Searchable } from '../src/adapters/types.js';
+import { loadConfig } from '../src/config.js';
+
+class StubSource implements Searchable {
+  calls = 0;
+  constructor(
+    readonly id: string,
+    private readonly behavior: 'ok' | 'throw' = 'ok',
+    private readonly excerpt = 'plain excerpt',
+    readonly external = id !== 'obsidian', // mirror production: obsidian is the only local source
+  ) {}
+  readonly routeSchema = z.record(z.unknown());
+  async healthcheck() {
+    return { ok: true };
+  }
+  async search(query: string): Promise<KnowledgeHit[]> {
+    this.calls++;
+    if (this.behavior === 'throw') throw new Error('source down');
+    return [{ source: this.id, title: this.id + ' hit', excerpt: this.excerpt, uri: this.id + '://1' }];
+  }
+}
+
+function ctxWith(adapters: Searchable[]): { ctx: ServerContext; store: TopicStore } {
+  const registry = new AdapterRegistry();
+  for (const a of adapters) registry.register(a);
+  const store = new TopicStore(':memory:', registry);
+  const { config } = loadConfig({ DATA_DIR: './data' } as NodeJS.ProcessEnv);
+  return { ctx: { config, registry, store, now: () => '2026-06-13T00:00:00.000Z' }, store };
+}
+
+describe('buildGraph', () => {
+  it('emits topic, adapter and tag nodes plus a topic→tag edge', () => {
+    const { ctx, store } = ctxWith([new StubSource('obsidian'), new StubSource('paperless')]);
+    store.createTopic(
+      {
+        slug: 'house',
+        label: 'House',
+        tags: ['house'],
+        sources: { obsidian: {}, paperless: { tags: ['house'] } } as never,
+      } as never,
+      'now',
+    );
+
+    const { nodes, edges } = buildGraph(ctx);
+    const ids = nodes.map((n) => n.id);
+    expect(ids).toContain('topic:house');
+    expect(ids).toContain('adapter:obsidian');
+    expect(ids).toContain('adapter:paperless');
+    expect(ids).toContain('tag:house');
+    expect(edges).toContainEqual(
+      expect.objectContaining({ from: 'topic:house', to: 'tag:house', kind: 'tag' }),
+    );
+    // local vs external flag is carried on the adapter node
+    expect(nodes.find((n) => n.id === 'adapter:obsidian')?.external).toBe(false);
+    expect(nodes.find((n) => n.id === 'adapter:paperless')?.external).toBe(true);
+  });
+
+  it('flags a high-sensitivity topic→external edge as gated (invariant #3, made visible)', () => {
+    const { ctx, store } = ctxWith([new StubSource('obsidian'), new StubSource('paperless')]);
+    store.createTopic(
+      {
+        slug: 'health',
+        label: 'Health',
+        sensitivity: 'high',
+        sources: { obsidian: {}, paperless: { tags: ['health'] } } as never,
+      } as never,
+      'now',
+    );
+
+    const { edges } = buildGraph(ctx);
+    const toPaperless = edges.find((e) => e.from === 'topic:health' && e.to === 'adapter:paperless');
+    const toObsidian = edges.find((e) => e.from === 'topic:health' && e.to === 'adapter:obsidian');
+    expect(toPaperless?.gated).toBe(true); // external source, high topic → drawn as blocked
+    expect(toObsidian?.gated).toBe(false); // local vault stays open
+  });
+});
+
+describe('topicResources — drill-down', () => {
+  it('redacts secrets in returned excerpts', async () => {
+    const leaky = new StubSource('obsidian', 'ok', 'key AKIAIOSFODNN7EXAMPLE leaked');
+    const { ctx, store } = ctxWith([leaky]);
+    store.createTopic({ slug: 'house', label: 'House', sources: { obsidian: {} } as never } as never, 'now');
+
+    const res = await topicResources(ctx, 'house');
+    if ('error' in res) throw new Error('unexpected error result');
+    const items = res.sources[0]?.items ?? [];
+    expect(items[0]?.excerpt).toContain('[REDACTED:aws_access_key]');
+  });
+
+  it('degrades a throwing source to a warning instead of rejecting', async () => {
+    const { ctx, store } = ctxWith([new StubSource('obsidian'), new StubSource('paperless', 'throw')]);
+    store.createTopic(
+      { slug: 'finance', label: 'Finance', sources: { obsidian: {}, paperless: { tags: ['x'] } } as never } as never,
+      'now',
+    );
+
+    const res = await topicResources(ctx, 'finance');
+    if ('error' in res) throw new Error('unexpected error result');
+    const paper = res.sources.find((s) => s.adapterId === 'paperless');
+    expect(paper?.warning).toMatch(/source down/);
+  });
+
+  it('never queries an external source for a high-sensitivity topic', async () => {
+    const paper = new StubSource('paperless');
+    const { ctx, store } = ctxWith([new StubSource('obsidian'), paper]);
+    store.createTopic(
+      {
+        slug: 'health',
+        label: 'Health',
+        sensitivity: 'high',
+        sources: { obsidian: {}, paperless: { tags: ['health'] } } as never,
+      } as never,
+      'now',
+    );
+
+    const res = await topicResources(ctx, 'health');
+    if ('error' in res) throw new Error('unexpected error result');
+    expect(paper.calls).toBe(0); // gated: not searched
+    expect(res.sources.find((s) => s.adapterId === 'paperless')?.gated).toBe(true);
+  });
+});

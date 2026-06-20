@@ -3,6 +3,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { ServerContext } from './context.js';
 import { createServer } from './server.js';
+import { buildGraph, topicResources, UI_HTML } from './ui.js';
 import { log } from './logging.js';
 
 /**
@@ -57,11 +58,39 @@ async function handle(
   res: ServerResponse,
 ): Promise<void> {
   const method = req.method ?? 'GET';
-  const path = (req.url ?? '/').split('?')[0];
+  const path = (req.url ?? '/').split('?')[0] ?? '/';
 
   // Unauthenticated liveness probe for Portainer / reverse-proxy health checks.
   if (method === 'GET' && path === '/health') {
     sendJson(res, 200, { status: 'ok' });
+    return;
+  }
+
+  // Read-only web dashboard — always on in http mode (this handler only runs under http transport).
+  // The static shell carries no data and is unauthenticated; the /ui/api/* data endpoints share the
+  // same bearer gate as /mcp.
+  if (method === 'GET' && path.startsWith('/ui')) {
+    if (path === '/ui' || path === '/ui/') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(UI_HTML);
+      return;
+    }
+    if (path.startsWith('/ui/api/')) {
+      if (!bearerOk(req.headers.authorization, token)) {
+        sendJson(res, 401, { error: 'unauthorized' });
+        return;
+      }
+      if (path === '/ui/api/graph') {
+        sendJson(res, 200, buildGraph(ctx));
+        return;
+      }
+      const prefix = '/ui/api/topic/';
+      if (path.startsWith(prefix)) {
+        sendJson(res, 200, await topicResources(ctx, decodeURIComponent(path.slice(prefix.length))));
+        return;
+      }
+    }
+    sendJson(res, 404, { error: 'not found' });
     return;
   }
 
