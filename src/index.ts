@@ -3,13 +3,13 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { loadConfig } from './config.js';
 import { buildContext, createServer } from './server.js';
 import { startHttpServer } from './http.js';
-import { seedTopics } from './taxonomy/migrate.js';
 import { log } from './logging.js';
 
 async function main(): Promise<void> {
   const loaded = loadConfig();
   const ctx = buildContext(loaded);
-  seedTopics(ctx); // idempotent: inserts the known domains on first run
+  // Topics are created only through the agent (`create_topic`), which scaffolds the vault.
+  // No startup seeding — that produced rows pointing at folders with no `_index.md`.
 
   if (loaded.config.MCP_TRANSPORT === 'stdio') {
     const server = createServer(ctx);
