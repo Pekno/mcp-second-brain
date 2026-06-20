@@ -16,7 +16,7 @@ acceptance criteria). When behavior is ambiguous, the TDD wins.
 
 ```bash
 npm run typecheck   # tsc --noEmit, strict — run after any change
-npm test            # vitest run (85 tests)
+npm test            # vitest run (89 tests)
 npm run test:watch
 npm run build       # emits to dist/src/** and dist/test/**
 npm run dev         # tsx src/index.ts (no build)
@@ -96,11 +96,26 @@ In short:
   would reject it. Re-add via `update_topic` once the adapter exists.
 - **Server `instructions` render once at startup** from the taxonomy. There is no live re-render on
   `create_topic`/`update_topic` (the SDK has no public setter); agents pick up changes on reconnect.
-  If you wire HTTP transport (M5), reconsider this.
+  The http transport rebuilds a server per request, so its instructions ARE current; stdio clients
+  pick up taxonomy changes only on reconnect.
 - **`better-sqlite3` is a native module.** A Node major-version change requires `npm rebuild`.
 - **Adapters take an injectable `fetchImpl`.** The Obsidian adapter additionally uses an undici
   `Agent` with `rejectUnauthorized: false` for the Local REST API's self-signed HTTPS cert — keep
   that path when touching its constructor.
+- **Topic hierarchy is the slug path, not a column** ([`store.ts`](src/taxonomy/store.ts)):
+  `projects/side-app` is a child of `projects`. `parentSlug`/`lineageOf`/`descendantsOf` derive
+  ancestry from the path. Two values are computed at **read-time, never stored**:
+  `effectiveSensitivity` (ancestor-max — feeds invariant #3) and `layeredPersona` (lineage personas
+  stacked root→leaf). `createTopic` refuses a sub-topic whose parent is missing; `searchKnowledge`
+  rolls a parent query up over `descendantsOf` (each sub re-checked against its **own**
+  `effectiveSensitivity`). `deleteTopic` removes only the leaf, so the `delete_topic` tool must
+  refuse-or-cascade on a topic with descendants — orphaning a child of a deleted `high` ancestor
+  would silently drop it to `normal` and open the external gate.
+- **The read-only web UI is inlined** in [`src/ui.ts`](src/ui.ts) (`UI_HTML` string + `buildGraph` /
+  `topicResources`), served by the http transport at `GET /ui` + `/ui/api/*` — inlined for the same
+  reason as `SCHEMA_SQL`. It is gather-only: the drill-down branches on capability (Readable →
+  `listFolder`, else Searchable → `search`) and reuses `effectiveSensitivity` + `scanForSecrets`, so
+  it can't slip past the gates the tools enforce. Don't add write paths to it (see scope below).
 
 ## Security invariants (do not weaken)
 
@@ -120,8 +135,9 @@ These are tested in [`test/security.test.ts`](test/security.test.ts) and
 ## Scope boundaries (v1)
 
 In scope: Obsidian read/write, Paperless + GitHub **read/gather**, the **tag-write tier** (Paperless:
-create + additively attach tags via `tag_resource`; Obsidian note tags), taxonomy, routed search,
-per-topic personas, conventions, security. Out of scope (use dedicated MCPs alongside, or a later
-milestone): broader GitHub / Paperless **write** (content edit, delete, metadata beyond tags),
-semantic/embedding search, multi-user, HTTP transport (M5). Don't add these without confirming —
-they're deliberate non-goals (TDD §14).
+create + additively attach tags via `tag_resource`; Obsidian note tags), taxonomy with sub-topic
+hierarchy, routed search, per-topic (layered) personas, conventions, security, the **http transport**
+([`src/http.ts`](src/http.ts)) and a **read-only web dashboard** (`/ui`). Out of scope (use dedicated
+MCPs alongside, or a later milestone): broader GitHub / Paperless **write** (content edit, delete,
+metadata beyond tags), semantic/embedding search, multi-user, and **any write path from the web UI**
+(it stays read-only). Don't add these without confirming — they're deliberate non-goals (TDD §14).

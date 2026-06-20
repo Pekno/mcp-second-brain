@@ -45,6 +45,14 @@ No sessions, no SSE, no per-client state to leak — ideal for a single-user bra
 | `POST /mcp` | `Authorization: Bearer <MCP_HTTP_TOKEN>` | MCP JSON-RPC. Missing/wrong token → `401`. |
 | `GET /health` | none | `200 {"status":"ok"}` — for Portainer / proxy probes. |
 | `GET`/`DELETE /mcp` | — | `405` (no sessions in stateless mode). |
+| `GET /ui` | none | Read-only web dashboard (taxonomy graph). Static shell only — carries no data. |
+| `GET /ui/api/graph` | `Authorization: Bearer <MCP_HTTP_TOKEN>` | Topics/adapters/tags graph JSON. |
+| `GET /ui/api/topic/<slug>` | `Authorization: Bearer <MCP_HTTP_TOKEN>` | Lazy per-topic drill-down: files + citation links. |
+
+The dashboard ([`src/ui.ts`](src/ui.ts), served from the http transport) is read-only. Its `/ui/api/*`
+data endpoints share the same bearer gate as `/mcp`; the static `/ui` shell is unauthenticated but
+holds no data. Keep the whole service behind Tailscale / an authenticated proxy regardless — the
+bearer travels in plaintext over HTTP.
 
 `MCP_TRANSPORT=http` **requires** a non-empty `MCP_HTTP_TOKEN`
 ([`config.ts`](src/config.ts) refuses to start otherwise). The token gates access, but you must

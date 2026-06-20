@@ -253,12 +253,12 @@ src/
     paperless.ts      Searchable + Taggable (gather + tag-write)
     github.ts         Searchable
   taxonomy/
-    store.ts          SQLite CRUD + column migration; validates sources per adapter (schema inlined)
+    store.ts          SQLite CRUD + column migration; slug-path hierarchy (effective sensitivity / layered persona); validates sources per adapter (schema inlined)
     scaffold.ts       create_topic side effects: persona fallback, tag fan-out (transactional, rollback)
     migrate.ts        seed the known domains (rows only; never deletes vault files)
   routing/engine.ts   resolveTopics + searchKnowledge fan-out (+ in-band persona)
   tools/              notes.ts · topics.ts · search.ts · resources.ts · types.ts (ToolDef + ok/fail/guard)
-test/                 11 specs, 72 tests
+test/                 12 specs, 89 tests
 docker/               docker-compose.yml (M5 — brain-mcp only; bring your own Obsidian)
 ```
 
@@ -273,6 +273,8 @@ npm run typecheck   # tsc --noEmit (strict)
 ```
 
 Coverage: conventions, security guard (traversal/`_Private`/secret patterns), registry +
-generic-adapter validation, taxonomy store + scaffold rollback + seeding, routing fan-out /
-degradation / sensitivity gate, REST adapter request-shape + mapping (injected fetch), and the note
-tools (frontmatter injection, `_Private` rejection, `move_note` confirm).
+generic-adapter validation, taxonomy store + scaffold rollback + seeding + sub-topic hierarchy
+(lineage sensitivity / layered persona), routing fan-out / degradation / sensitivity gate, REST
+adapter request-shape + mapping (injected fetch), the note tools (frontmatter injection, `_Private`
+rejection, `move_note` confirm), and the web-UI builders (`buildGraph` gated edges + `topicResources`
+drill-down).

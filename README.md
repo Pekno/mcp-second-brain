@@ -48,6 +48,24 @@ Alongside the persona, each topic also defines:
 
 The agent drafts a persona when it calls `create_topic`; you refine it any time with `update_topic`.
 
+### Sub-topics & persona layering
+
+Topics nest via their **slug path** — `projects/side-app` is a child of `projects`. There's no
+parent column: the path *is* the relationship, so two `option_1`s under different parents never
+collide, and a sub-topic can only be created under an existing parent. Two things flow down the
+lineage, derived at **read-time** so raising a parent cascades to every descendant with no backfill:
+
+- **Persona layering** — the agent stacks the lineage's personas root→leaf (`## Projects` then
+  `## SideApp`), inheriting the parent's voice and adding the child's. `search_knowledge` and
+  `describe_topic` return this composed persona.
+- **Sensitivity inheritance** — a sub-topic of a `high` parent is itself `high`
+  (`effectiveSensitivity` = ancestor-max), so the external-send gate can't be dodged by nesting under
+  a sensitive parent.
+
+A parent query also **rolls up its whole subtree** — `search_knowledge` on `projects` fans out across
+every descendant topic's sources, with each sub-topic re-checked against its own effective sensitivity
+so the rollup never widens what can leave the box.
+
 ### Growing the taxonomy with `create_topic`
 
 You're not locked to the seed topics. One `create_topic` call:
@@ -93,7 +111,7 @@ adding one is in [`docs/adding-an-adapter.md`](docs/adding-an-adapter.md).
 
 ---
 
-## Tool surface (16 tools)
+## Tool surface (17 tools)
 
 **Knowledge (read)**
 - `search_knowledge({ query, topic?, limit? })` — the headline tool. Resolves topic → sources, fans
@@ -117,8 +135,10 @@ adding one is in [`docs/adding-an-adapter.md`](docs/adding-an-adapter.md).
   tag external sources.
 
 **Taxonomy**
-- `list_topics` · `describe_topic({ slug })` (returns the persona) · `create_topic(…)` (scaffolds the
-  vault, drafts a persona, ensures the topic tags) · `update_topic`
+- `list_topics` · `describe_topic({ slug })` (returns the **layered persona** + **effective
+  sensitivity**) · `create_topic(…)` (scaffolds the vault, drafts a persona, ensures the topic tags) ·
+  `update_topic` · `delete_topic({ slug, confirm })` (removes the topic and relocates its notes to the
+  vault root; refuses a topic that still has sub-topics)
 
 The routing map and the persona mandate are rendered into the MCP server `instructions` at startup,
 so a connecting agent gets routing guidance and is told to adopt each topic's persona before answering.
@@ -151,7 +171,7 @@ Requirements: Node.js ≥ 20 (developed on 24). Native module `better-sqlite3` b
 ```bash
 cp .env.example .env      # fill in the adapters you have credentials for
 npm install
-npm test                  # 72 tests
+npm test                  # 89 tests
 npm run build
 npm start                 # stdio transport (default)
 ```
@@ -174,6 +194,10 @@ An adapter is constructed only when its required keys are present
 ([`loadConfig` availability](src/config.ts)). For Obsidian, point `OBSIDIAN_API_URL` at an instance
 you already run that has the **Local REST API** plugin enabled, and set `OBSIDIAN_API_KEY` to the
 key shown in that plugin's settings.
+
+When `MCP_TRANSPORT=http`, the server also serves a **read-only web dashboard** at `GET /ui` — an
+interactive graph of the taxonomy (topics, personas, tags, sources) with lazy per-topic drill-down to
+the backing files. It rides on the same http transport and bearer token; see [`DEPLOY.md`](DEPLOY.md).
 
 ### Connect from Claude Code / Cowork (stdio)
 
