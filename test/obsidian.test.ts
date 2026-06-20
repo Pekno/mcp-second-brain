@@ -82,6 +82,28 @@ describe('ObsidianAdapter', () => {
     expect(hits[0]?.excerpt).toContain('about a');
   });
 
+  it('includes out-of-folder notes that carry the topic tag (folder OR tag)', async () => {
+    const results = [
+      { filename: 'Finance/a.md', score: 0.9, matches: [{ context: 'in folder' }] },
+      { filename: 'Inbox/b.md', score: 0.8, matches: [{ context: 'tagged elsewhere' }] },
+      { filename: 'Inbox/c.md', score: 0.7, matches: [{ context: 'unrelated' }] },
+    ];
+    const tagged = '---\ntags:\n  - domain/finance\n---\n\nbody';
+    const untagged = '---\ntags:\n  - domain/house\n---\n\nbody';
+    const { adapter } = harness((rec) => {
+      if (rec.url.includes('/search/simple/')) return new Response(JSON.stringify(results), { status: 200 });
+      if (rec.url.endsWith('/vault/Inbox/b.md')) return new Response(tagged, { status: 200 });
+      return new Response(untagged, { status: 200 }); // Inbox/c.md and any other read
+    });
+
+    const hits = await adapter.search('x', { folder: 'Finance', tag: 'domain/finance' }, 10);
+    const uris = hits.map((h) => h.uri);
+
+    expect(uris).toContain('Finance/a.md'); // in folder → kept without a read
+    expect(uris).toContain('Inbox/b.md'); // out of folder but carries the tag
+    expect(uris).not.toContain('Inbox/c.md'); // neither folder nor tag
+  });
+
   it('walk recurses into subfolders and collects .md notes', async () => {
     const { adapter } = harness((rec) => {
       if (rec.url.endsWith('/vault/Sub/')) {

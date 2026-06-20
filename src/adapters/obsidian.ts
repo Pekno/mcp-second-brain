@@ -186,7 +186,7 @@ export class ObsidianAdapter implements Readable, Writable, Searchable, Taggable
   }
 
   async search(query: string, route: unknown, limit: number): Promise<KnowledgeHit[]> {
-    const { folder } = obsidianRouteSchema.parse(route ?? {});
+    const { folder, tag } = obsidianRouteSchema.parse(route ?? {});
     // /search/simple/ takes `query` + `contextLength` as query-string params, NOT a JSON body —
     // posting them in the body leaves `query` unset and the plugin rejects the call with 400.
     const qs = new URLSearchParams({ query, contextLength: '200' });
@@ -194,24 +194,51 @@ export class ObsidianAdapter implements Readable, Writable, Searchable, Taggable
     if (!res.ok) throw new Error(`Obsidian search failed (${res.status})`);
     const results = (await res.json()) as SimpleSearchMatch[];
 
-    const hits = results
-      .filter((r) => (folder ? r.filename.startsWith(`${folder.replace(/\/+$/, '')}/`) : true))
-      .map((r) => {
-        const excerpt = (r.matches ?? [])
-          .map((m) => m.context?.trim())
-          .filter(Boolean)
-          .join(' … ');
-        return {
-          source: this.id,
-          title: r.filename.replace(/\.md$/, '').split('/').pop() ?? r.filename,
-          excerpt: excerpt || '(match)',
-          uri: r.filename,
-          score: r.score,
-          meta: { path: r.filename },
-        } satisfies KnowledgeHit;
-      });
+    // A note belongs to the topic if it sits under `folder` OR carries `tag` — both halves of the
+    // taxonomy's "folder + tag" routing. The folder check short-circuits (free); the tag check
+    // reads frontmatter, so only out-of-folder content matches pay an extra read.
+    // ponytail: O(out-of-folder hits) reads per search — fine for a personal vault. If a broad tag
+    //           makes this slow, switch to the plugin's JsonLogic /search/ endpoint, which returns
+    //           all tagged files (with metadata) in one request.
+    const folderPrefix = folder ? `${folder.replace(/\/+$/, '')}/` : undefined;
+    const inScope = async (filename: string): Promise<boolean> => {
+      if (!folderPrefix && !tag) return true; // unconstrained route — keep everything
+      if (folderPrefix && filename.startsWith(folderPrefix)) return true;
+      return tag ? this.hasTag(filename, tag) : false;
+    };
 
-    return hits.slice(0, limit);
+    const scoped = (
+      await Promise.all(results.map(async (r) => ((await inScope(r.filename)) ? r : null)))
+    ).filter((r): r is SimpleSearchMatch => r !== null);
+
+    return scoped.slice(0, limit).map((r) => {
+      const excerpt = (r.matches ?? [])
+        .map((m) => m.context?.trim())
+        .filter(Boolean)
+        .join(' … ');
+      return {
+        source: this.id,
+        title: r.filename.replace(/\.md$/, '').split('/').pop() ?? r.filename,
+        excerpt: excerpt || '(match)',
+        uri: r.filename,
+        score: r.score,
+        meta: { path: r.filename },
+      } satisfies KnowledgeHit;
+    });
+  }
+
+  /** True if the note's frontmatter `tags` include `tag` — the form the taxonomy/scaffold writes. */
+  private async hasTag(filename: string, tag: string): Promise<boolean> {
+    if (!filename.endsWith('.md')) return false;
+    try {
+      const note = await this.readNote(filename);
+      const tags = Array.isArray(note.frontmatter.tags)
+        ? (note.frontmatter.tags as unknown[]).map(String)
+        : [];
+      return tags.includes(tag);
+    } catch {
+      return false; // unreadable/missing — out of scope rather than failing the whole search
+    }
   }
 
   // ── Tag-write tier ──────────────────────────────────────────────────────────
