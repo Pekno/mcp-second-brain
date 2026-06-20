@@ -2,7 +2,7 @@ import type { ServerContext } from '../context.js';
 import { buildFrontmatter, serializeNote } from '../conventions.js';
 import { isTaggable } from '../adapters/types.js';
 import { log } from '../logging.js';
-import type { CreateTopicInput, Topic } from './store.js';
+import { parentSlug, type CreateTopicInput, type Topic } from './store.js';
 
 export interface ScaffoldResult {
   topic: Topic;
@@ -36,7 +36,21 @@ export async function scaffoldTopic(
 
   // Step 1 — insert row (validates sources; synthesize a persona when none is supplied).
   const persona = input.persona?.trim() || defaultPersona(input);
-  const topic = ctx.store.createTopic({ ...input, persona }, ctx.now());
+
+  // Sub-topic folder derivation: a child with no explicit obsidian folder nests under its parent's
+  // folder (e.g. parent `Projects` → child `Projects/SideApp`), so _index.md and later
+  // create_note() writes land in the same place. Persisted into sources, so folderForTopic agrees.
+  const sources: Record<string, unknown> = { ...(input.sources ?? {}) };
+  const parent = parentSlug(input.slug);
+  const parentObs = parent
+    ? (ctx.store.getTopic(parent)?.sources['obsidian'] as { folder?: string } | undefined)
+    : undefined;
+  const obsIn = sources['obsidian'] as { folder?: string; tag?: string } | undefined;
+  if (parentObs?.folder && !obsIn?.folder) {
+    sources['obsidian'] = { ...(obsIn ?? {}), folder: `${parentObs.folder}/${input.label}` };
+  }
+
+  const topic = ctx.store.createTopic({ ...input, persona, sources }, ctx.now());
   const created: ScaffoldResult['created'] = { row: true };
 
   // Canonical tags drive both the _index frontmatter and the cross-platform fan-out.

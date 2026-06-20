@@ -22,6 +22,22 @@ CREATE TABLE IF NOT EXISTS topics (
 export const sensitivitySchema = z.enum(['normal', 'high']);
 export type Sensitivity = z.infer<typeof sensitivitySchema>;
 
+/**
+ * Hierarchy is encoded in the slug itself: `project/project_a/option_1`. The parent is the slug
+ * with its last segment stripped; ancestry is the chain of prefix slugs. No parent column — the
+ * path IS the relationship, so two `option_1`s under different parents never collide.
+ */
+export function parentSlug(slug: string): string | undefined {
+  const i = slug.lastIndexOf('/');
+  return i === -1 ? undefined : slug.slice(0, i);
+}
+
+/** Every prefix slug, root→leaf and including `slug` itself: `a/b/c` → [`a`, `a/b`, `a/b/c`]. */
+export function lineageSlugs(slug: string): string[] {
+  const parts = slug.split('/');
+  return parts.map((_, i) => parts.slice(0, i + 1).join('/'));
+}
+
 /** A topic as stored, with `sources` parsed into an object keyed by adapter id. */
 export interface Topic {
   slug: string;
@@ -144,12 +160,57 @@ export class TopicStore {
     return this.getTopic(slug) !== undefined;
   }
 
+  /**
+   * Every topic strictly below `slug` (its whole subtree, any depth), ordered by slug. Used for
+   * search rollup — a parent query sweeps its children. JS prefix filter, not SQL `LIKE`, so a slug
+   * containing a `LIKE` wildcard can't widen the match; fine at personal-vault scale.
+   */
+  descendantsOf(slug: string): Topic[] {
+    const prefix = `${slug}/`;
+    return this.listTopics().filter((t) => t.slug.startsWith(prefix));
+  }
+
+  /** Existing topics from root down to (and including) `slug` — the persona/sensitivity lineage. */
+  lineageOf(slug: string): Topic[] {
+    return lineageSlugs(slug)
+      .map((s) => this.getTopic(s))
+      .filter((t): t is Topic => t !== undefined);
+  }
+
+  /**
+   * Effective sensitivity = `high` if ANY ancestor-or-self is `high`. Derived at read-time so a
+   * parent later raised to `high` cascades to every descendant with no backfill — this is the
+   * security primitive every external-send gate must use (invariant #3). Fail-safe: a slug whose
+   * lineage is empty resolves to `normal`, but callers always pass an existing topic.
+   */
+  effectiveSensitivity(slug: string): Sensitivity {
+    return this.lineageOf(slug).some((t) => t.sensitivity === 'high') ? 'high' : 'normal';
+  }
+
+  /**
+   * Personas of the lineage, composed root→leaf so the agent stacks them (e.g. Developer + Project
+   * + Project_A). A single-level topic returns its raw persona (back-compat); multi-level layers
+   * get `## <label>` headers so the boundaries are legible.
+   */
+  layeredPersona(slug: string): string | null {
+    const personas = this.lineageOf(slug).filter((t) => t.persona && t.persona.trim());
+    if (personas.length === 0) return null;
+    if (personas.length === 1) return personas[0]!.persona!.trim();
+    return personas.map((t) => `## ${t.label}\n${t.persona!.trim()}`).join('\n\n');
+  }
+
   /** Insert a topic. `now` is injected for testability (no clock in the store). */
   createTopic(input: CreateTopicInput, now: string): Topic {
     const sources = input.sources ?? {};
     this.validateSources(sources);
     if (this.hasTopic(input.slug)) {
       throw new Error(`Topic '${input.slug}' already exists`);
+    }
+    // A sub-topic (slug with a parent path) may only be created under an existing parent — no orphans,
+    // so the sensitivity/persona lineage is always complete.
+    const parent = parentSlug(input.slug);
+    if (parent && !this.hasTopic(parent)) {
+      throw new Error(`Cannot create sub-topic '${input.slug}': parent topic '${parent}' does not exist`);
     }
     this.db
       .prepare(
@@ -194,6 +255,10 @@ export class TopicStore {
   }
 
   deleteTopic(slug: string): void {
+    // ponytail: deletes only descendants of `slug` are NOT touched — fine today because the only
+    // caller is scaffold rollback (a just-inserted leaf). If a delete_topic TOOL is ever added it
+    // MUST refuse-or-cascade on a topic with descendants: orphaning a child whose deleted ancestor
+    // was `high` would silently drop it to `normal` and open the external-send gate (invariant #3).
     this.db.prepare('DELETE FROM topics WHERE slug = ?').run(slug);
   }
 

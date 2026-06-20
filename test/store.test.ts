@@ -20,6 +20,67 @@ describe('TopicStore — persona & canonical tags', () => {
     store.close();
   });
 
+  it('rejects a sub-topic whose parent does not exist (no orphans)', () => {
+    const store = new TopicStore(':memory:', new AdapterRegistry());
+    expect(() => store.createTopic({ slug: 'projects/side-app', label: 'SideApp' }, 'now')).toThrow(
+      /parent topic 'projects' does not exist/,
+    );
+    store.createTopic({ slug: 'projects', label: 'Projects' }, 'now');
+    expect(() => store.createTopic({ slug: 'projects/side-app', label: 'SideApp' }, 'now')).not.toThrow();
+    store.close();
+  });
+
+  it('descendantsOf returns the whole subtree, excluding self, siblings, and ancestors', () => {
+    const store = new TopicStore(':memory:', new AdapterRegistry());
+    store.createTopic({ slug: 'projects', label: 'Projects' }, 'now');
+    store.createTopic({ slug: 'projects/a', label: 'A' }, 'now');
+    store.createTopic({ slug: 'projects/a/deep', label: 'Deep' }, 'now');
+    store.createTopic({ slug: 'projects/b', label: 'B' }, 'now');
+    store.createTopic({ slug: 'finance', label: 'Finance' }, 'now'); // unrelated sibling root
+
+    expect(store.descendantsOf('projects').map((t) => t.slug)).toEqual([
+      'projects/a',
+      'projects/a/deep',
+      'projects/b',
+    ]);
+    expect(store.descendantsOf('projects/a').map((t) => t.slug)).toEqual(['projects/a/deep']);
+    expect(store.descendantsOf('projects/b')).toEqual([]);
+    store.close();
+  });
+
+  it('effectiveSensitivity inherits `high` from any ancestor, computed at read-time', () => {
+    const store = new TopicStore(':memory:', new AdapterRegistry());
+    store.createTopic({ slug: 'work', label: 'Work' }, 'now');
+    store.createTopic({ slug: 'work/client', label: 'Client' }, 'now');
+    store.createTopic({ slug: 'work/client/case', label: 'Case' }, 'now');
+
+    expect(store.effectiveSensitivity('work/client/case')).toBe('normal');
+
+    // Raise the GRANDPARENT to high — every descendant becomes effectively high with no backfill.
+    store.updateTopic('work', { sensitivity: 'high' }, 'now2');
+    expect(store.effectiveSensitivity('work')).toBe('high');
+    expect(store.effectiveSensitivity('work/client')).toBe('high');
+    expect(store.effectiveSensitivity('work/client/case')).toBe('high');
+    store.close();
+  });
+
+  it('layeredPersona composes ancestor personas root→leaf; single level stays raw', () => {
+    const store = new TopicStore(':memory:', new AdapterRegistry());
+    store.createTopic({ slug: 'dev', label: 'Developer', persona: 'You are a developer.' }, 'now');
+    expect(store.layeredPersona('dev')).toBe('You are a developer.'); // single level → raw, back-compat
+
+    store.createTopic({ slug: 'dev/proj', label: 'Project', persona: 'Project-specific rules.' }, 'now');
+    const layered = store.layeredPersona('dev/proj')!;
+    expect(layered).toContain('## Developer\nYou are a developer.');
+    expect(layered).toContain('## Project\nProject-specific rules.');
+    expect(layered.indexOf('Developer')).toBeLessThan(layered.indexOf('Project')); // root before leaf
+
+    // A layer with no persona is skipped, not rendered as an empty header.
+    store.createTopic({ slug: 'dev/proj/sub', label: 'Sub' }, 'now');
+    expect(store.layeredPersona('dev/proj/sub')).toBe(layered);
+    store.close();
+  });
+
   it('migrates a pre-existing topics.db that lacks the persona/tags columns', () => {
     const dir = mkdtempSync(join(tmpdir(), 'sb-store-'));
     const dbPath = join(dir, 'topics.db');

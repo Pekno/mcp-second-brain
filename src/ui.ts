@@ -43,18 +43,20 @@ export function buildGraph(ctx: ServerContext): { nodes: GraphNode[]; edges: Gra
   const tagCount = new Map<string, number>();
 
   for (const t of topics) {
+    // Effective sensitivity (ancestor-max) so the badge + gate reflect inherited `high`.
+    const sensitivity = ctx.store.effectiveSensitivity(t.slug);
     nodes.push({
       id: `topic:${t.slug}`,
       type: 'topic',
       label: t.label,
       slug: t.slug,
-      sensitivity: t.sensitivity,
+      sensitivity,
     });
     for (const [adapterId, route] of Object.entries(t.sources)) {
       const adapter = ctx.registry.get(adapterId);
       const present = ctx.registry.has(adapterId);
       // Same predicate the engine uses, so the visual gate can't drift from the enforced one.
-      const gated = adapter ? t.sensitivity === 'high' && isExternalAdapter(adapter) : false;
+      const gated = adapter ? sensitivity === 'high' && isExternalAdapter(adapter) : false;
       edges.push({ from: `topic:${t.slug}`, to: `adapter:${adapterId}`, kind: 'source', gated, present, route });
       adapterCount.set(adapterId, (adapterCount.get(adapterId) ?? 0) + 1);
     }
@@ -118,6 +120,7 @@ export async function topicResources(
   const t = ctx.store.getTopic(slug);
   if (!t) return { error: `topic '${slug}' not found` };
 
+  const effectiveSensitivity = ctx.store.effectiveSensitivity(slug);
   const sources: TopicSourceResult[] = [];
   for (const [adapterId, route] of Object.entries(t.sources)) {
     const adapter = ctx.registry.get(adapterId);
@@ -125,7 +128,7 @@ export async function topicResources(
       sources.push({ adapterId, available: false });
       continue;
     }
-    if (t.sensitivity === 'high' && isExternalAdapter(adapter)) {
+    if (effectiveSensitivity === 'high' && isExternalAdapter(adapter)) {
       sources.push({ adapterId, available: true, gated: true });
       continue;
     }
@@ -157,8 +160,8 @@ export async function topicResources(
   return {
     slug: t.slug,
     label: t.label,
-    sensitivity: t.sensitivity,
-    persona: t.persona,
+    sensitivity: effectiveSensitivity,
+    persona: ctx.store.layeredPersona(slug),
     routes_when: t.routes_when,
     tags: t.tags,
     sources,

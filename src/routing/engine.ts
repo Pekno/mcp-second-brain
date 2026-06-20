@@ -18,20 +18,36 @@ export interface SearchKnowledgeResult {
  * each topic by token overlap of the query against `routes_when` + `label`.
  */
 export function resolveTopics(ctx: ServerContext, query: string, topic?: string): Topic[] {
-  if (topic) {
-    const t = ctx.store.getTopic(topic);
-    return t ? [t] : [];
-  }
-  const tokens = query.toLowerCase().split(/\W+/).filter((w) => w.length > 2);
-  if (tokens.length === 0) return [];
+  const base = ((): Topic[] => {
+    if (topic) {
+      const t = ctx.store.getTopic(topic);
+      return t ? [t] : [];
+    }
+    const tokens = query.toLowerCase().split(/\W+/).filter((w) => w.length > 2);
+    if (tokens.length === 0) return [];
 
-  const scored = ctx.store.listTopics().map((t) => {
-    const haystack = `${t.label} ${t.routes_when ?? ''}`.toLowerCase();
-    const score = tokens.reduce((acc, tok) => acc + (haystack.includes(tok) ? 1 : 0), 0);
-    return { t, score };
-  });
-  const best = scored.filter((s) => s.score > 0).sort((a, b) => b.score - a.score);
-  return best.slice(0, 3).map((s) => s.t);
+    const scored = ctx.store.listTopics().map((t) => {
+      const haystack = `${t.label} ${t.routes_when ?? ''}`.toLowerCase();
+      const score = tokens.reduce((acc, tok) => acc + (haystack.includes(tok) ? 1 : 0), 0);
+      return { t, score };
+    });
+    const best = scored.filter((s) => s.score > 0).sort((a, b) => b.score - a.score);
+    return best.slice(0, 3).map((s) => s.t);
+  })();
+
+  // Rollup: a resolved topic also sweeps its descendants, so a parent search looks inside its
+  // children (downward only — never siblings or ancestors). Each swept topic is still gated by its
+  // OWN effectiveSensitivity in searchKnowledge, so rollup never widens the external-send surface.
+  const seen = new Set<string>();
+  const out: Topic[] = [];
+  for (const t of base) {
+    for (const sub of [t, ...ctx.store.descendantsOf(t.slug)]) {
+      if (seen.has(sub.slug)) continue;
+      seen.add(sub.slug);
+      out.push(sub);
+    }
+  }
+  return out;
 }
 
 /**
@@ -49,8 +65,9 @@ export async function searchKnowledge(
   const topics = resolveTopics(ctx, query, topic);
   const warnings: string[] = [];
   const routed_to: SearchKnowledgeResult['routed_to'] = [];
-  // Persona of the top-scoring resolved topic, delivered in-band so the agent adopts it.
-  const persona = topics[0]?.persona ?? undefined;
+  // Persona of the top-scoring resolved topic, delivered in-band so the agent adopts it. Layered
+  // root→leaf across the topic's lineage (e.g. Developer + Project + Project_A for a sub-topic).
+  const persona = topics[0] ? (ctx.store.layeredPersona(topics[0].slug) ?? undefined) : undefined;
 
   // Build the (topic, adapter, route) work list across all resolved topics.
   interface Job {
@@ -64,19 +81,21 @@ export async function searchKnowledge(
   const searchableById = new Map(ctx.registry.searchable().map((s) => [s.id, s]));
   for (const t of topics) {
     const sources: string[] = [];
+    // Effective sensitivity folds in every ancestor — a sub-topic of a `high` parent is `high`.
+    const sensitivity = ctx.store.effectiveSensitivity(t.slug);
     for (const [adapterId, route] of Object.entries(t.sources)) {
       const adapter = ctx.registry.get(adapterId);
       if (!adapter || !searchableById.has(adapterId)) continue;
 
       // Sensitivity gate: a `high` topic must not reach an external source.
-      if (t.sensitivity === 'high' && isExternalAdapter(adapter)) {
+      if (sensitivity === 'high' && isExternalAdapter(adapter)) {
         warnings.push(
           `Skipped external source '${adapterId}' for high-sensitivity topic '${t.slug}'`,
         );
         continue;
       }
       sources.push(adapterId);
-      jobs.push({ topicSlug: t.slug, adapterId, route, sensitivity: t.sensitivity });
+      jobs.push({ topicSlug: t.slug, adapterId, route, sensitivity });
     }
     routed_to.push({ topic: t.slug, sources });
   }

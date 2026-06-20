@@ -16,7 +16,7 @@ acceptance criteria). When behavior is ambiguous, the TDD wins.
 
 ```bash
 npm run typecheck   # tsc --noEmit, strict — run after any change
-npm test            # vitest run (72 tests)
+npm test            # vitest run (85 tests)
 npm run test:watch
 npm run build       # emits to dist/src/** and dist/test/**
 npm run dev         # tsx src/index.ts (no build)
@@ -111,7 +111,9 @@ These are tested in [`test/security.test.ts`](test/security.test.ts) and
 2. Secrets are redacted from any outbound content.
 3. `high`-sensitivity topics never reach an external source (Paperless/GitHub) — for reads
    (`search_knowledge`) and tag-writes (`tag_resource`); the gate keys off each adapter's `external`
-   flag (`isExternalAdapter`, fail-safe: unset ⇒ external).
+   flag (`isExternalAdapter`, fail-safe: unset ⇒ external). Sensitivity is **inherited down the
+   sub-topic lineage**: every gate uses `store.effectiveSensitivity(slug)` (ancestor-max, derived at
+   read-time), so a sub-topic of a `high` parent is itself `high` — never `t.sensitivity` raw.
 4. `move_note` and deletes require `confirm: true`; `tag_resource` is additive-only (never removes a tag).
 5. Credentials come from env only — never logged, returned, or written to the vault.
 

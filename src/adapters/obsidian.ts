@@ -187,11 +187,10 @@ export class ObsidianAdapter implements Readable, Writable, Searchable, Taggable
 
   async search(query: string, route: unknown, limit: number): Promise<KnowledgeHit[]> {
     const { folder } = obsidianRouteSchema.parse(route ?? {});
-    const res = await this.request('/search/simple/', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query, contextLength: 200 }),
-    });
+    // /search/simple/ takes `query` + `contextLength` as query-string params, NOT a JSON body —
+    // posting them in the body leaves `query` unset and the plugin rejects the call with 400.
+    const qs = new URLSearchParams({ query, contextLength: '200' });
+    const res = await this.request(`/search/simple/?${qs.toString()}`, { method: 'POST' });
     if (!res.ok) throw new Error(`Obsidian search failed (${res.status})`);
     const results = (await res.json()) as SimpleSearchMatch[];
 

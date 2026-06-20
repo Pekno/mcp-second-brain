@@ -13,7 +13,8 @@ export const searchKnowledgeTool: ToolFactory = (ctx: ServerContext): ToolDef =>
     description:
       'The headline tool. Resolves a topic (or infers it) to its sources, fans out to the vault, ' +
       'Paperless and GitHub in parallel, and returns ranked, cited hits. A down source degrades ' +
-      'gracefully; `routed_to` shows what was queried.',
+      'gracefully; `routed_to` shows what was queried. Searching a parent topic also sweeps its ' +
+      'sub-topics (e.g. `projects` includes `projects/side-app`); each is still sensitivity-gated.',
     inputSchema: {
       query: z.string(),
       topic: z.string().optional().describe('Topic slug; omit to infer from the query'),

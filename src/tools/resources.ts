@@ -46,8 +46,8 @@ export const tagResourceTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
         return fail('no_tags', `No tags to apply (topic '${slug}' has no canonical tags; pass tags=)`);
       }
 
-      // Sensitivity gate: a high topic must never push to an external source.
-      if (topic.sensitivity === 'high' && isExternalAdapter(tagger)) {
+      // Sensitivity gate: a high topic (or any descendant of one) must never push to an external source.
+      if (ctx.store.effectiveSensitivity(slug) === 'high' && isExternalAdapter(tagger)) {
         return fail(
           'sensitivity_blocked',
           `Blocked: high-sensitivity topic '${slug}' cannot tag external source '${source}'`,

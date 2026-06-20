@@ -68,10 +68,14 @@ describe('ObsidianAdapter', () => {
       { filename: 'House/a.md', score: 0.9, matches: [{ context: 'about a' }] },
       { filename: 'Car/b.md', score: 0.8, matches: [{ context: 'about b' }] },
     ];
-    const { adapter } = harness(() => new Response(JSON.stringify(results), { status: 200 }));
+    const { adapter, calls } = harness(() => new Response(JSON.stringify(results), { status: 200 }));
 
     const hits = await adapter.search('thing', { folder: 'House' }, 10);
 
+    // /search/simple/ wants the query in the URL, not the body — a body-only query 400s.
+    expect(calls[0]?.method).toBe('POST');
+    expect(calls[0]?.url).toContain('/search/simple/?');
+    expect(calls[0]?.url).toContain('query=thing');
     expect(hits).toHaveLength(1);
     expect(hits[0]?.source).toBe('obsidian');
     expect(hits[0]?.uri).toBe('House/a.md');

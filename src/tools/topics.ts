@@ -23,8 +23,16 @@ export const describeTopic: ToolFactory = (ctx: ServerContext): ToolDef => ({
   },
   handler: (args) =>
     guard(async () => {
-      const topic = ctx.store.getTopic(String(args.slug));
-      return topic ? ok(topic) : fail('unknown_topic', `Topic '${String(args.slug)}' not found`);
+      const slug = String(args.slug);
+      const topic = ctx.store.getTopic(slug);
+      if (!topic) return fail('unknown_topic', `Topic '${slug}' not found`);
+      // Surface the *effective* (lineage-folded) sensitivity and the layered persona the agent should
+      // actually adopt — these differ from the raw row fields for a sub-topic.
+      return ok({
+        ...topic,
+        effective_sensitivity: ctx.store.effectiveSensitivity(slug),
+        layered_persona: ctx.store.layeredPersona(slug),
+      });
     }),
 });
 
@@ -38,11 +46,17 @@ export const createTopic: ToolFactory = (ctx: ServerContext): ToolDef => ({
       'Rolls back the row if the vault scaffold fails. Draft a 2-4 sentence `persona` for this ' +
       'domain (voice, priorities, what to double-check, how to cite) — if omitted, a template is used. ' +
       'After creating, use `scan_vault` and `search_knowledge` to find existing notes that belong here, ' +
-      'then `tag_resource` (add the topic tags) or `move_note` (re-file into the folder) to reclassify them.',
+      'then `tag_resource` (add the topic tags) or `move_note` (re-file into the folder) to reclassify them. ' +
+      'For a sub-topic, use a slug-path like `projects/side-app` (the parent must already exist): it ' +
+      'nests under the parent folder, inherits the parent persona stacked above its own, and inherits ' +
+      '`high` sensitivity from any ancestor.',
     inputSchema: {
       slug: z
         .string()
-        .regex(/^[a-z0-9][a-z0-9-]*$/, 'slug must be lowercase kebab-case'),
+        .regex(
+          /^[a-z0-9][a-z0-9-]*(\/[a-z0-9][a-z0-9-]*)*$/,
+          'slug must be lowercase kebab-case; use "/" to nest a sub-topic under an existing parent',
+        ),
       label: z.string(),
       routes_when: z.string().optional(),
       sensitivity: z.enum(['normal', 'high']).optional(),

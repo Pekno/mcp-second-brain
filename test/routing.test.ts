@@ -114,6 +114,79 @@ describe('searchKnowledge — fan-out and degradation', () => {
     expect(res.warnings.join(' ')).toMatch(/high-sensitivity/);
   });
 
+  it('rollup: searching a parent sweeps its sub-topics; a child search does not climb up', async () => {
+    const obs = new StubSource('obsidian', 'ok');
+    const { ctx, store } = ctxWith([obs]);
+    store.createTopic({ slug: 'projects', label: 'Projects', sources: { obsidian: {} } as never }, 'now');
+    store.createTopic(
+      { slug: 'projects/scraper', label: 'Scraper', sources: { obsidian: {} } as never },
+      'now',
+    );
+
+    const parent = await searchKnowledge(ctx, 'q', 'projects', 15);
+    expect(parent.routed_to.map((r) => r.topic)).toEqual(['projects', 'projects/scraper']); // swept down
+
+    const child = await searchKnowledge(ctx, 'q', 'projects/scraper', 15);
+    expect(child.routed_to.map((r) => r.topic)).toEqual(['projects/scraper']); // no climb to parent
+  });
+
+  it('rollup respects each child gate: a high child swept from a normal parent stays off-box', async () => {
+    const obs = new StubSource('obsidian', 'ok');
+    const paper = new StubSource('paperless', 'ok');
+    const { ctx, store } = ctxWith([obs, paper]);
+    store.createTopic({ slug: 'projects', label: 'Projects', sources: { obsidian: {} } as never }, 'now');
+    store.createTopic(
+      {
+        slug: 'projects/secret',
+        label: 'Secret',
+        sensitivity: 'high',
+        sources: { obsidian: {}, paperless: { tags: ['secret'] } } as never,
+      },
+      'now',
+    );
+
+    const res = await searchKnowledge(ctx, 'q', 'projects', 15);
+
+    expect(paper.calls).toBe(0); // high child's external source never queried, even via parent rollup
+    const secret = res.routed_to.find((r) => r.topic === 'projects/secret');
+    expect(secret?.sources).toEqual(['obsidian']); // only the local source for the high child
+  });
+
+  it('sensitivity cascades: a sub-topic of a high parent never reaches an external source', async () => {
+    const obs = new StubSource('obsidian', 'ok');
+    const paper = new StubSource('paperless', 'ok');
+    const { ctx, store } = ctxWith([obs, paper]);
+    // Parent is high; child is declared normal — effective sensitivity must still gate the child.
+    store.createTopic({ slug: 'family', label: 'Family', sensitivity: 'high' }, 'now');
+    store.createTopic(
+      {
+        slug: 'family/kids',
+        label: 'Kids',
+        sources: { obsidian: {}, paperless: { tags: ['kids'] } } as never,
+      },
+      'now',
+    );
+
+    const res = await searchKnowledge(ctx, 'school records', 'family/kids', 15);
+
+    expect(paper.calls).toBe(0); // inherited high → external source never queried
+    expect(res.routed_to[0]?.sources).toEqual(['obsidian']);
+    expect(res.warnings.join(' ')).toMatch(/high-sensitivity/);
+  });
+
+  it('layers ancestor personas in-band for a sub-topic', async () => {
+    const obs = new StubSource('obsidian', 'ok');
+    const { ctx, store } = ctxWith([obs]);
+    store.createTopic({ slug: 'dev', label: 'Developer', persona: 'Think like an engineer.' }, 'now');
+    store.createTopic(
+      { slug: 'dev/scraper', label: 'Scraper', persona: 'Mind rate limits.', sources: { obsidian: {} } } as never,
+      'now',
+    );
+    const res = await searchKnowledge(ctx, 'q', 'dev/scraper', 15);
+    expect(res.persona).toContain('Think like an engineer.');
+    expect(res.persona).toContain('Mind rate limits.');
+  });
+
   it('no topic match → warns and falls back to local sources only (never off-box)', async () => {
     const obs = new StubSource('obsidian', 'ok');
     const gh = new StubSource('github', 'ok');
