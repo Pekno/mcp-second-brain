@@ -11,6 +11,7 @@ import { noteTools } from './tools/notes.js';
 import { topicTools } from './tools/topics.js';
 import { searchTools } from './tools/search.js';
 import { resourceTools } from './tools/resources.js';
+import { registerPrompts } from './prompts.js';
 import type { ToolFactory } from './tools/types.js';
 import { log } from './logging.js';
 
@@ -91,6 +92,8 @@ export function createServer(ctx: ServerContext): McpServer {
     });
     log.debug('registered tool', { tool: def.name });
   }
+
+  registerPrompts(server, ctx);
 
   log.info('server constructed', {
     tools: TOOL_FACTORIES.length,
