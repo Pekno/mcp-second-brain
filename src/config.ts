@@ -65,7 +65,14 @@ export interface LoadedConfig {
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): LoadedConfig {
-  const parsed = schema.safeParse(env);
+  // Treat empty-string env values as unset. docker-compose passes `${VAR:-}` (an empty string)
+  // for every optional key, and an optional `.url()` field would otherwise reject "" instead of
+  // falling back to undefined/its default.
+  const cleaned: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(env)) {
+    if (v !== '') cleaned[k] = v;
+  }
+  const parsed = schema.safeParse(cleaned);
   if (!parsed.success) {
     const issues = parsed.error.issues
       .map((i) => `  - ${i.path.join('.') || '(root)'}: ${i.message}`)

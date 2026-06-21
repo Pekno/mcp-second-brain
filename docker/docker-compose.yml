@@ -1,6 +1,6 @@
-# M5 deploy sketch — Portainer stack on the NAS.
-# Put brain-mcp behind Tailscale or an authenticated reverse proxy (e.g. brain.example.com);
-# never expose it unauthenticated. HTTP transport wiring lands with M5.
+# Deploy — Portainer stack on the NAS. Front it with a TLS reverse proxy (NPM) at
+# brain.example.com and gate access with OAuth (OAUTH_* below) and/or a static MCP_HTTP_TOKEN;
+# never expose the raw port unauthenticated to the internet.
 #
 # This stack runs ONLY brain-mcp. Point it at an Obsidian you already run (desktop or a headless
 # node) that has the Local REST API plugin enabled:
@@ -20,7 +20,15 @@ services:
       MCP_TRANSPORT: http
       MCP_HTTP_PORT: "8765"
       DATA_DIR: /data # must match the mount below, not the ./data default
-      MCP_HTTP_TOKEN: ${MCP_HTTP_TOKEN:?set MCP_HTTP_TOKEN in the Portainer env box}
+      # Auth (loadConfig requires at least one of MCP_HTTP_TOKEN / OAUTH_ISSUER; blanks = unset):
+      MCP_HTTP_TOKEN: ${MCP_HTTP_TOKEN:-}
+      OAUTH_ISSUER: ${OAUTH_ISSUER:-}
+      OAUTH_RESOURCE: ${OAUTH_RESOURCE:-}
+      OAUTH_AUDIENCE: ${OAUTH_AUDIENCE:-}
+      OAUTH_JWKS_URI: ${OAUTH_JWKS_URI:-}
+      # /ui dashboard: tokenless access from these networks (TRUST_PROXY reads X-Forwarded-For):
+      UI_ALLOW_CIDR: ${UI_ALLOW_CIDR:-}
+      TRUST_PROXY: ${TRUST_PROXY:-}
       OBSIDIAN_API_URL: ${OBSIDIAN_API_URL}
       OBSIDIAN_API_KEY: ${OBSIDIAN_API_KEY}
       PAPERLESS_URL: ${PAPERLESS_URL:-}
