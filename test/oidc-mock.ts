@@ -9,7 +9,12 @@ import { generateKeyPair, SignJWT, exportJWK } from 'jose';
 export interface OidcMock {
   issuer: string;
   resource: string;
-  mint(overrides?: { issuer?: string; expSeconds?: number }): Promise<string>;
+  mint(overrides?: {
+    issuer?: string;
+    expSeconds?: number;
+    /** Token `aud`; defaults to `resource`. Pass null to omit the claim entirely. */
+    audience?: string | null;
+  }): Promise<string>;
   close(): Promise<void>;
 }
 
@@ -37,16 +42,19 @@ export async function startOidcMock(): Promise<OidcMock> {
   const { port } = server.address() as AddressInfo;
   issuer = `http://127.0.0.1:${port}`;
 
+  const resource = 'https://brain.example.com/mcp';
   return {
     issuer,
-    resource: 'https://brain.example.com/mcp',
-    mint: ({ issuer: iss = issuer, expSeconds = 3600 } = {}) =>
-      new SignJWT({ scope: 'openid' })
+    resource,
+    mint: ({ issuer: iss = issuer, expSeconds = 3600, audience = resource } = {}) => {
+      let jwt = new SignJWT({ scope: 'openid' })
         .setProtectedHeader({ alg: 'RS256', kid: 'test' })
         .setIssuer(iss)
         .setIssuedAt()
-        .setExpirationTime(`${expSeconds}s`)
-        .sign(privateKey),
+        .setExpirationTime(`${expSeconds}s`);
+      if (audience !== null) jwt = jwt.setAudience(audience);
+      return jwt.sign(privateKey);
+    },
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
 }

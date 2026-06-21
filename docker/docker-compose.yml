@@ -23,7 +23,7 @@ services:
       # Auth via OAuth — OAUTH_ISSUER is required in http mode (loadConfig refuses to start otherwise):
       OAUTH_ISSUER: ${OAUTH_ISSUER:-}
       OAUTH_RESOURCE: ${OAUTH_RESOURCE:-}
-      OAUTH_AUDIENCE: ${OAUTH_AUDIENCE:-}
+      OAUTH_AUDIENCE: ${OAUTH_AUDIENCE:-} # defaults to OAUTH_RESOURCE when empty (RFC 8707 resource binding)
       OAUTH_JWKS_URI: ${OAUTH_JWKS_URI:-}
       # /ui dashboard: tokenless access from these networks (TRUST_PROXY reads X-Forwarded-For):
       UI_ALLOW_CIDR: ${UI_ALLOW_CIDR:-}
@@ -39,5 +39,10 @@ services:
     volumes:
       - ./data:/data # DATA_DIR — holds topics.db; must persist across restarts
     ports:
-      - "8765:8765"
+      # Bind only to the interface your reverse proxy reaches the container on — NOT 0.0.0.0.
+      # Default 127.0.0.1 is safe (loopback only); set BIND_ADDR to your NAS LAN IP (the address NPM
+      # forwards to, e.g. 192.168.1.200) in .env. NOTE: binding to one LAN interface still lets other
+      # hosts on that LAN reach :8765 directly, bypassing NPM/TLS — add a host firewall rule allowing
+      # :8765 only from the NPM host. Never port-forward :8765 at the router (only 443 → NPM).
+      - "${BIND_ADDR:-127.0.0.1}:8765:8765"
     restart: unless-stopped

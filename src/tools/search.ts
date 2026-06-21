@@ -115,12 +115,14 @@ export const getRelatedTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
         const folder = ctx.store.folderForTopic(slug);
         if (!folder) continue;
         try {
-          const notes = await read.listFolder(folder);
+          // Normalize the stored route folder before listing — never let a `..` route traverse out.
+          const safeFolder = normalizeVaultPath(folder, ctx.config.VAULT_PRIVATE_PREFIX);
+          const notes = await read.listFolder(safeFolder);
           for (const n of notes) {
             if (n.path !== path) sameDomain.push(n);
           }
         } catch {
-          /* folder may not exist yet — ignore */
+          /* folder may not exist yet, or is an unsafe path — ignore */
         }
       }
 

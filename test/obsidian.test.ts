@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { ObsidianAdapter, type FetchLike } from '../src/adapters/obsidian.js';
+import { ObsidianAdapter, obsidianRouteSchema, type FetchLike } from '../src/adapters/obsidian.js';
 
 interface Recorded {
   url: string;
@@ -32,6 +32,17 @@ function harness(routes: (rec: Recorded) => Response): {
   });
   return { adapter, calls };
 }
+
+describe('obsidianRouteSchema — folder safety (invariant #1 at the taxonomy boundary)', () => {
+  it('accepts a safe relative folder and rejects traversal / absolute / private folders', () => {
+    expect(obsidianRouteSchema.safeParse({ folder: 'Projects/SideApp' }).success).toBe(true);
+    expect(obsidianRouteSchema.safeParse({}).success).toBe(true); // folder is optional
+    expect(obsidianRouteSchema.safeParse({ folder: '../../etc' }).success).toBe(false);
+    expect(obsidianRouteSchema.safeParse({ folder: 'a/../../b' }).success).toBe(false);
+    expect(obsidianRouteSchema.safeParse({ folder: 'C:/Windows' }).success).toBe(false);
+    expect(obsidianRouteSchema.safeParse({ folder: '_Private/secrets' }).success).toBe(false);
+  });
+});
 
 describe('ObsidianAdapter', () => {
   it('sends bearer auth and parses frontmatter on read', async () => {

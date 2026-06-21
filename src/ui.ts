@@ -1,7 +1,7 @@
 import type { ServerContext } from './context.js';
 import { isExternalAdapter, isSearchable, type KnowledgeHit } from './adapters/types.js';
 import { parentSlug } from './taxonomy/store.js';
-import { scanForSecrets } from './security.js';
+import { normalizeVaultPath, scanForSecrets } from './security.js';
 
 /**
  * Read-only web dashboard for the taxonomy. Two pure-ish builders feed the JSON endpoints in
@@ -152,7 +152,11 @@ export async function topicResources(
           ? (route as { folder: string }).folder
           : undefined;
       if (readable && folder) {
-        const notes = await readable.listFolder(folder);
+        // Defense in depth: a stored route folder is normalized before it reaches the REST API, so a
+        // pre-existing `..` value can't traverse the vault (a bad folder throws → becomes a warning).
+        const notes = await readable.listFolder(
+          normalizeVaultPath(folder, ctx.config.VAULT_PRIVATE_PREFIX),
+        );
         sources.push({
           adapterId,
           available: true,

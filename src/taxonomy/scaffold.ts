@@ -1,5 +1,6 @@
 import type { ServerContext } from '../context.js';
 import { buildFrontmatter, serializeNote } from '../conventions.js';
+import { normalizeVaultPath } from '../security.js';
 import { isTaggable } from '../adapters/types.js';
 import { log } from '../logging.js';
 import { parentSlug, type CreateTopicInput, type Topic } from './store.js';
@@ -59,9 +60,11 @@ export async function scaffoldTopic(
   // Step 2 — vault scaffold (required; rollback on failure).
   const write = ctx.registry.writable('obsidian');
   const obs = topic.sources['obsidian'] as { folder?: string; tag?: string } | undefined;
-  const folder = obs?.folder ?? topic.label;
   if (write) {
     try {
+      // Normalize the folder (route value or label fallback) before writing — refuse to scaffold into
+      // an unsafe location; a throw here rolls the row back via the catch below.
+      const folder = normalizeVaultPath(obs?.folder ?? topic.label, ctx.config.VAULT_PRIVATE_PREFIX);
       const indexPath = `${folder}/_index.md`;
       const fm = buildFrontmatter({
         domain: [topic.slug],
@@ -131,7 +134,8 @@ export async function unscaffoldTopic(ctx: ServerContext, topic: Topic): Promise
   const read = ctx.registry.readable('obsidian');
   const write = ctx.registry.writable('obsidian');
   const obs = topic.sources['obsidian'] as { folder?: string } | undefined;
-  const folder = (obs?.folder ?? topic.label).replace(/\/+$/, '');
+  // Normalize before walking/deleting — refuse to let a `..` route delete outside the topic folder.
+  const folder = normalizeVaultPath(obs?.folder ?? topic.label, ctx.config.VAULT_PRIVATE_PREFIX);
 
   if (read && write) {
     const indexPath = `${folder}/_index.md`;

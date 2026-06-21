@@ -11,11 +11,21 @@ import {
   type Taggable,
 } from './types.js';
 import { parseNote, serializeNote } from '../conventions.js';
+import { isSafeVaultPath } from '../security.js';
 
 /** Per-source slice of a topic record for Obsidian routing. */
 export const obsidianRouteSchema = z
   .object({
-    folder: z.string().optional(),
+    // Reject unsafe folders at the taxonomy boundary (validateSources) so a stored route can never
+    // drive a `..` traversal into the Local REST API — security invariant #1. The configured private
+    // prefix is re-checked at each sink; here we block the universal cases (.., absolute, null byte).
+    folder: z
+      .string()
+      .refine(
+        (f) => isSafeVaultPath(f),
+        'folder must be a safe vault-relative path (no "..", absolute, null byte, or _Private/)',
+      )
+      .optional(),
     tag: z.string().optional(),
   })
   .strict();

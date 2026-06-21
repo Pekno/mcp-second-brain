@@ -82,6 +82,18 @@ describe('http transport', () => {
     expect(res.status).toBe(401);
   });
 
+  it('rejects a token minted for a different audience (RFC 8707 resource binding, default on)', async () => {
+    const otherAud = await oidc.mint({ audience: 'https://other.example.com' });
+    const res = await post(INIT_BODY, { Authorization: `Bearer ${otherAud}` });
+    expect(res.status).toBe(401);
+  });
+
+  it('rejects a token with no audience claim (audience defaults to OAUTH_RESOURCE)', async () => {
+    const noAud = await oidc.mint({ audience: null });
+    const res = await post(INIT_BODY, { Authorization: `Bearer ${noAud}` });
+    expect(res.status).toBe(401);
+  });
+
   it('answers initialize with a valid OAuth token', async () => {
     const res = await post(INIT_BODY, { Authorization: `Bearer ${validToken}` });
     expect(res.status).toBe(200);

@@ -17,10 +17,9 @@ export interface OAuthSettings {
   /** Explicit JWKS URI; if absent it's discovered from the issuer's OIDC metadata. */
   jwksUri?: string;
   /**
-   * If set, the token `aud` MUST match (RFC 8707 resource binding). Left unset, audience is
-   * NOT enforced — many providers don't let you pin a custom resource audience, and a
-   * single-user homelab with one client gets little from it.
-   * ponytail: audience-binding off by default; set OAUTH_AUDIENCE to opt into the stricter check.
+   * If set, the token `aud` MUST match (RFC 8707 resource binding). The app wiring (http.ts) defaults
+   * this to OAUTH_RESOURCE, so a token minted for another client/resource at the same issuer no longer
+   * verifies here. Left unset at this layer, audience is not enforced.
    */
   audience?: string;
 }

@@ -18,8 +18,9 @@ import { log } from './logging.js';
  * OAuth Resource Server: it serves protected-resource metadata at
  * /.well-known/oauth-protected-resource and challenges unauthenticated requests with
  * WWW-Authenticate, so Claude's custom-connector flow can discover the authorization server.
- * Token issuance / login / DCR live in that external AS, never here. Put the server behind a
- * TLS reverse proxy regardless — never expose it raw.
+ * Token issuance / login / DCR live in that external AS, never here. Tokens are bound to this
+ * resource by default (aud = OAUTH_RESOURCE; override OAUTH_AUDIENCE if your provider stamps a
+ * different aud). Put the server behind a TLS reverse proxy regardless — never expose it raw.
  */
 
 const MAX_BODY_BYTES = 4 * 1024 * 1024; // 4 MiB guard on request bodies
@@ -180,7 +181,10 @@ function buildAuth(ctx: ServerContext): HttpAuth {
     auth.verifier = createVerifier({
       issuer: config.OAUTH_ISSUER,
       jwksUri: config.OAUTH_JWKS_URI,
-      audience: config.OAUTH_AUDIENCE,
+      // Bind tokens to THIS resource by default (RFC 8707): a token minted for a different client/app
+      // at the same issuer no longer verifies here. Override OAUTH_AUDIENCE if your provider stamps a
+      // different `aud` (e.g. the client id) than the resource URL.
+      audience: config.OAUTH_AUDIENCE ?? config.OAUTH_RESOURCE,
     });
     auth.resourceMetadata = {
       resource: config.OAUTH_RESOURCE,

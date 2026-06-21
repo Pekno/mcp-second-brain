@@ -169,6 +169,22 @@ describe('topicResources — drill-down', () => {
     expect(paper?.warning).toMatch(/source down/);
   });
 
+  it('refuses a traversal folder at the drill-down sink (defense in depth, invariant #1)', async () => {
+    // A topic whose stored obsidian folder escapes the vault (permissive stub schema lets it be stored)
+    // must NOT reach the REST API — topicResources normalizes it and degrades to a warning.
+    const { ctx, store } = ctxWith([new ReadableSource('obsidian', [{ path: 'x.md', title: 'x' }])]);
+    store.createTopic(
+      { slug: 'evil', label: 'Evil', sources: { obsidian: { folder: '../../etc' } } as never } as never,
+      'now',
+    );
+
+    const res = await topicResources(ctx, 'evil');
+    if ('error' in res) throw new Error('unexpected error result');
+    const obs = res.sources.find((s) => s.adapterId === 'obsidian');
+    expect(obs?.warning).toMatch(/traversal/);
+    expect(obs?.items).toBeUndefined(); // never listed the folder
+  });
+
   it('never queries an external source for a high-sensitivity topic', async () => {
     const paper = new StubSource('paperless');
     const { ctx, store } = ctxWith([new StubSource('obsidian'), paper]);
