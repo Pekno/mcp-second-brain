@@ -17,11 +17,13 @@ export interface OAuthSettings {
   /** Explicit JWKS URI; if absent it's discovered from the issuer's OIDC metadata. */
   jwksUri?: string;
   /**
-   * If set, the token `aud` MUST match (RFC 8707 resource binding). The app wiring (http.ts) defaults
-   * this to OAUTH_RESOURCE, so a token minted for another client/resource at the same issuer no longer
-   * verifies here. Left unset at this layer, audience is not enforced.
+   * If set, the token `aud` MUST match one of these (RFC 8707 resource binding). The app wiring
+   * (http.ts) defaults this to OAUTH_RESOURCE; pass a list to accept several clients' tokens at the
+   * same issuer (e.g. one client per MCP host — Pocket ID stamps aud = client_id, so Claude and
+   * ChatGPT each have a different aud). A token whose aud matches none no longer verifies here. Left
+   * unset (or an empty list) at this layer, audience is not enforced.
    */
-  audience?: string;
+  audience?: string | string[];
 }
 
 export interface TokenVerifier {
@@ -58,9 +60,11 @@ export function createVerifier(settings: OAuthSettings, deps: VerifierDeps = {})
     async verify(token: string): Promise<boolean> {
       try {
         const jwks = await resolveKeys();
+        const aud = settings.audience;
+        const hasAud = Array.isArray(aud) ? aud.length > 0 : Boolean(aud);
         await jwtVerify(token, jwks, {
           issuer: settings.issuer,
-          ...(settings.audience ? { audience: settings.audience } : {}),
+          ...(hasAud ? { audience: aud } : {}),
         });
         return true;
       } catch (err) {

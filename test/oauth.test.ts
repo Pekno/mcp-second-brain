@@ -73,6 +73,16 @@ describe('oauth token verifier', () => {
     const strict = createVerifier({ issuer: ISSUER, audience: RESOURCE }, { jwks });
     expect(await strict.verify(await tokenForOtherAud())).toBe(false);
   });
+
+  it('accepts a token whose aud matches any of several configured audiences (multi-client)', async () => {
+    const { privateKey, jwks } = await localKeys();
+    const sign1 = (aud: string) => sign(privateKey).setAudience(aud).setExpirationTime('1h').sign(privateKey);
+    // one client_id per MCP host (Claude + ChatGPT), each minting aud = its own client_id
+    const verifier = createVerifier({ issuer: ISSUER, audience: ['claude-client', 'chatgpt-client'] }, { jwks });
+    expect(await verifier.verify(await sign1('claude-client'))).toBe(true);
+    expect(await verifier.verify(await sign1('chatgpt-client'))).toBe(true);
+    expect(await verifier.verify(await sign1('stranger-client'))).toBe(false);
+  });
 });
 
 describe('http transport (oauth resource server)', () => {

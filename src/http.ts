@@ -183,8 +183,12 @@ function buildAuth(ctx: ServerContext): HttpAuth {
       jwksUri: config.OAUTH_JWKS_URI,
       // Bind tokens to THIS resource by default (RFC 8707): a token minted for a different client/app
       // at the same issuer no longer verifies here. Override OAUTH_AUDIENCE if your provider stamps a
-      // different `aud` (e.g. the client id) than the resource URL.
-      audience: config.OAUTH_AUDIENCE ?? config.OAUTH_RESOURCE,
+      // different `aud` (e.g. the client id) than the resource URL — comma-separate to accept several
+      // (e.g. one Pocket ID client_id per MCP host: Claude + ChatGPT each get their own).
+      audience: (config.OAUTH_AUDIENCE ?? config.OAUTH_RESOURCE)
+        .split(',')
+        .map((a) => a.trim())
+        .filter(Boolean),
     });
     auth.resourceMetadata = {
       resource: config.OAUTH_RESOURCE,
