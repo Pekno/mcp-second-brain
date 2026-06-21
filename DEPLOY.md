@@ -96,7 +96,7 @@ Copy [`.env.example`](.env.example) and set, at minimum:
 
 ```bash
 MCP_TRANSPORT=http
-OAUTH_ISSUER=https://auth.<your-domain>          # your OIDC provider (Pocket ID, Keycloak, …)
+OAUTH_ISSUER=https://auth.<your-domain>          # your OIDC provider (Keycloak, Auth0, Zitadel, …)
 OAUTH_RESOURCE=https://brain.<your-domain>/mcp   # this server's public https URL
 OBSIDIAN_API_URL=http://<host>:27123             # your Obsidian's Local REST API
 OBSIDIAN_API_KEY=<key from the plugin>           # the key shown in the plugin's settings

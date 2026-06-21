@@ -10,8 +10,8 @@ const schema = z.object({
   MCP_TRANSPORT: z.enum(['stdio', 'http']).default('stdio'),
   MCP_HTTP_PORT: z.coerce.number().int().positive().default(8765),
 
-  // oauth — the http transport authenticates via an external OIDC provider (Pocket ID, Keycloak,
-  // Auth0, …), making this server an OAuth 2.1 Resource Server so Claude's custom connectors can
+  // oauth — the http transport authenticates via an external OIDC provider (Keycloak, Auth0,
+  // Zitadel, …), making this server an OAuth 2.1 Resource Server so Claude's custom connectors can
   // reach it. Required for MCP_TRANSPORT=http. See src/oauth.ts.
   OAUTH_ISSUER: z.string().url().optional(), // AS issuer, e.g. https://auth.example.com
   OAUTH_RESOURCE: z.string().url().optional(), // this server's canonical https URL, e.g. https://brain.example.com/mcp

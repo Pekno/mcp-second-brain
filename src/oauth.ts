@@ -3,7 +3,7 @@ import { log } from './logging.js';
 
 /**
  * OAuth 2.1 Resource Server token validation — provider-agnostic. The MCP server is only a
- * Resource Server: an external Authorization Server (Pocket ID, Keycloak, Auth0, … any OIDC
+ * Resource Server: an external Authorization Server (Keycloak, Auth0, Zitadel, … any OIDC
  * provider) issues access tokens; we just verify them. Token issuance, login, consent, PKCE,
  * and Dynamic Client Registration all live in that AS, never here.
  *
@@ -18,8 +18,8 @@ export interface OAuthSettings {
   jwksUri?: string;
   /**
    * If set, the token `aud` MUST match (RFC 8707 resource binding). Left unset, audience is
-   * NOT enforced — many providers (e.g. Pocket ID) don't let you pin a custom resource
-   * audience, and a single-user homelab with one client gets little from it.
+   * NOT enforced — many providers don't let you pin a custom resource audience, and a
+   * single-user homelab with one client gets little from it.
    * ponytail: audience-binding off by default; set OAUTH_AUDIENCE to opt into the stricter check.
    */
   audience?: string;
