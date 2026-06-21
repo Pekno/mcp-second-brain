@@ -1,0 +1,125 @@
+import { describe, it, expect, afterEach } from 'vitest';
+import type { AddressInfo } from 'node:net';
+import type { Server } from 'node:http';
+import { generateKeyPair, SignJWT, exportJWK, createLocalJWKSet } from 'jose';
+import { createVerifier } from '../src/oauth.js';
+import { startHttpServer } from '../src/http.js';
+import { loadConfig } from '../src/config.js';
+import { AdapterRegistry } from '../src/adapters/registry.js';
+import { TopicStore } from '../src/taxonomy/store.js';
+import type { ServerContext } from '../src/context.js';
+
+const ISSUER = 'https://auth.example.com';
+const RESOURCE = 'https://brain.example.com/mcp';
+
+type Key = Awaited<ReturnType<typeof generateKeyPair>>['privateKey'];
+
+async function localKeys() {
+  const { publicKey, privateKey } = await generateKeyPair('RS256');
+  const jwk = { ...(await exportJWK(publicKey)), kid: 'k1', alg: 'RS256' };
+  return { privateKey, jwks: createLocalJWKSet({ keys: [jwk] }) };
+}
+
+function sign(privateKey: Key) {
+  return new SignJWT({ scope: 'openid' })
+    .setProtectedHeader({ alg: 'RS256', kid: 'k1' })
+    .setIssuer(ISSUER)
+    .setIssuedAt();
+}
+
+describe('oauth token verifier', () => {
+  it('accepts a valid token and rejects tampered / expired / wrong-issuer / garbage tokens', async () => {
+    const { privateKey, jwks } = await localKeys();
+    const verifier = createVerifier({ issuer: ISSUER }, { jwks });
+
+    const good = await sign(privateKey).setExpirationTime('1h').sign(privateKey);
+    expect(await verifier.verify(good)).toBe(true);
+
+    const wrongIssuer = await new SignJWT({})
+      .setProtectedHeader({ alg: 'RS256', kid: 'k1' })
+      .setIssuer('https://evil.example.com')
+      .setIssuedAt()
+      .setExpirationTime('1h')
+      .sign(privateKey);
+    expect(await verifier.verify(wrongIssuer)).toBe(false);
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const expired = await new SignJWT({})
+      .setProtectedHeader({ alg: 'RS256', kid: 'k1' })
+      .setIssuer(ISSUER)
+      .setIssuedAt(nowSec - 7200)
+      .setExpirationTime(nowSec - 3600)
+      .sign(privateKey);
+    expect(await verifier.verify(expired)).toBe(false);
+
+    // a token signed by an unrelated key fails signature verification against our JWKS
+    const other = await generateKeyPair('RS256');
+    const badSig = await sign(other.privateKey).setExpirationTime('1h').sign(other.privateKey);
+    expect(await verifier.verify(badSig)).toBe(false);
+
+    expect(await verifier.verify('not-a-jwt')).toBe(false);
+  });
+
+  it('enforces audience only when configured', async () => {
+    const { privateKey, jwks } = await localKeys();
+    const tokenForOtherAud = () =>
+      sign(privateKey).setAudience('https://other.example.com').setExpirationTime('1h').sign(privateKey);
+
+    // no audience configured → aud ignored (tolerant default)
+    const lax = createVerifier({ issuer: ISSUER }, { jwks });
+    expect(await lax.verify(await tokenForOtherAud())).toBe(true);
+
+    // audience configured → mismatched aud rejected
+    const strict = createVerifier({ issuer: ISSUER, audience: RESOURCE }, { jwks });
+    expect(await strict.verify(await tokenForOtherAud())).toBe(false);
+  });
+});
+
+describe('http transport (oauth resource server)', () => {
+  let server: Server;
+  let base: string;
+
+  afterEach(async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  async function start(): Promise<void> {
+    const registry = new AdapterRegistry();
+    const store = new TopicStore(':memory:', registry);
+    const { config } = loadConfig({
+      DATA_DIR: './data',
+      MCP_TRANSPORT: 'http',
+      OAUTH_ISSUER: ISSUER,
+      OAUTH_RESOURCE: RESOURCE,
+    } as NodeJS.ProcessEnv);
+    const ctx: ServerContext = {
+      config: { ...config, MCP_HTTP_PORT: 0 },
+      registry,
+      store,
+      now: () => '2026-06-13T00:00:00.000Z',
+    };
+    server = await startHttpServer(ctx);
+    const { port } = server.address() as AddressInfo;
+    base = `http://127.0.0.1:${port}`;
+  }
+
+  it('publishes protected-resource metadata pointing at the issuer', async () => {
+    await start();
+    const res = await fetch(`${base}/.well-known/oauth-protected-resource`);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ resource: RESOURCE, authorization_servers: [ISSUER] });
+  });
+
+  it('challenges unauthenticated /mcp with a WWW-Authenticate resource_metadata pointer', async () => {
+    await start();
+    const res = await fetch(`${base}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    expect(res.status).toBe(401);
+    expect(res.headers.get('www-authenticate')).toContain(
+      'resource_metadata="https://brain.example.com/.well-known/oauth-protected-resource"',
+    );
+  });
+});

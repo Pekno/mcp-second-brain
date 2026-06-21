@@ -251,8 +251,8 @@ export const UI_HTML = `<!doctype html>
 <div id="bar">
   <h1>Second Brain — taxonomy</h1>
   <label><input type="checkbox" id="showtags" /> Tags</label>
-  <input id="token" type="password" placeholder="MCP_HTTP_TOKEN" />
-  <button id="load">Load</button>
+  <input id="token" type="password" placeholder="MCP_HTTP_TOKEN" style="display:none" />
+  <button id="load" style="display:none">Load</button>
 </div>
 <div id="wrap">
   <div id="graph">
@@ -283,8 +283,10 @@ export const UI_HTML = `<!doctype html>
   }
   function token() { return localStorage.getItem('brainToken') || ''; }
   function api(path) {
-    return fetch(path, { headers: { Authorization: 'Bearer ' + token() } }).then(function (r) {
-      if (r.status === 401) { throw new Error('unauthorized — check the token'); }
+    var t = token();
+    var opts = t ? { headers: { Authorization: 'Bearer ' + t } } : {};
+    return fetch(path, opts).then(function (r) {
+      if (r.status === 401) { throw new Error('unauthorized — connect from an allowed network or enter a token'); }
       return r.json();
     });
   }
@@ -411,7 +413,10 @@ export const UI_HTML = `<!doctype html>
       });
       panel.innerHTML = '<p class="muted">Click a node. Topic nodes load their files on click.</p>';
     }).catch(function (err) {
-      panel.innerHTML = '<p class="gated">' + esc(err.message) + '</p><p class="muted">Enter the token above and press Load.</p>';
+      // Access refused — reveal the token field as a fallback for off-network access.
+      document.getElementById('token').style.display = '';
+      document.getElementById('load').style.display = '';
+      panel.innerHTML = '<p class="gated">' + esc(err.message) + '</p><p class="muted">Enter a token above and press Load, or open from an allowed network.</p>';
     });
   }
 
@@ -424,7 +429,7 @@ export const UI_HTML = `<!doctype html>
     tagsVisible = this.checked;
     applyTagVisibility();
   };
-  if (token()) { loadGraph(); }
+  loadGraph(); // tokenless first; the catch reveals the token field if the network isn't allowed
 })();
 </script>
 </body>

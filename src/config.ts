@@ -11,6 +11,23 @@ const schema = z.object({
   MCP_HTTP_PORT: z.coerce.number().int().positive().default(8765),
   MCP_HTTP_TOKEN: z.string().optional(),
 
+  // oauth (optional) — set OAUTH_ISSUER to make the http transport an OAuth 2.1 Resource Server,
+  // so remote clients like Claude's custom connectors can authenticate via an external OIDC
+  // provider (Pocket ID, Keycloak, Auth0, …). See src/oauth.ts.
+  OAUTH_ISSUER: z.string().url().optional(), // AS issuer, e.g. https://auth.example.com
+  OAUTH_RESOURCE: z.string().url().optional(), // this server's canonical https URL, e.g. https://brain.example.com/mcp
+  OAUTH_AUDIENCE: z.string().optional(), // enforce token aud only if set (defaults to off)
+  OAUTH_JWKS_URI: z.string().url().optional(), // override OIDC discovery if needed
+
+  // web dashboard (/ui) — let trusted networks reach the read-only dashboard without a bearer
+  // token. Comma-separated CIDRs (e.g. 192.168.1.0/24). Set TRUST_PROXY=true when behind a
+  // reverse proxy so the client IP is read from X-Forwarded-For. /mcp is never affected.
+  UI_ALLOW_CIDR: z.string().optional(),
+  TRUST_PROXY: z
+    .string()
+    .optional()
+    .transform((v) => v === 'true' || v === '1'),
+
   // obsidian — point at the Local REST API plugin of an Obsidian you already run.
   // Defaults to a local desktop instance; override for a remote/headless node.
   OBSIDIAN_API_URL: z.string().url().default('http://127.0.0.1:27123'),
@@ -57,8 +74,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): LoadedConfig {
   }
   const config = parsed.data;
 
-  if (config.MCP_TRANSPORT === 'http' && !config.MCP_HTTP_TOKEN) {
-    throw new Error('MCP_HTTP_TOKEN is required when MCP_TRANSPORT=http');
+  if (config.MCP_TRANSPORT === 'http' && !config.MCP_HTTP_TOKEN && !config.OAUTH_ISSUER) {
+    throw new Error('http transport requires MCP_HTTP_TOKEN and/or OAUTH_ISSUER');
+  }
+  if (config.OAUTH_ISSUER && !config.OAUTH_RESOURCE) {
+    throw new Error('OAUTH_RESOURCE (this server\'s canonical https URL) is required when OAUTH_ISSUER is set');
   }
 
   const available: AdapterAvailability = {
