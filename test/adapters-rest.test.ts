@@ -77,6 +77,16 @@ describe('PaperlessAdapter', () => {
     expect(calls.some((c) => c.url.includes('/documents/'))).toBe(false); // never queried docs unfiltered
   });
 
+  it('listTags returns the existing tag vocabulary for reuse', async () => {
+    const { fetchImpl, calls } = spy(
+      () => new Response(JSON.stringify({ results: [{ name: 'Maison' }, { name: 'Santé' }] }), { status: 200 }),
+    );
+    const adapter = new PaperlessAdapter({ baseUrl: 'http://p:30070', token: 't', fetchImpl });
+    const tags = await adapter.listTags();
+    expect(tags).toEqual(['Maison', 'Santé']);
+    expect(calls[0]?.url).toContain('/tags/?');
+  });
+
   it('ensureTag is idempotent (skips create when the tag already exists)', async () => {
     const { fetchImpl, calls } = spy((rec) => {
       if (rec.url.includes('/tags/?name__iexact=')) {

@@ -4,6 +4,7 @@ import type {
   HealthStatus,
   Searchable,
   Taggable,
+  TagListable,
 } from './types.js';
 import type { FetchLike } from './obsidian.js';
 
@@ -36,7 +37,7 @@ interface PaperlessDoc {
  * Paperless-ngx REST adapter (read/gather + tag creation for scaffolding).
  * Endpoints follow https://docs.paperless-ngx.com/api/.
  */
-export class PaperlessAdapter implements Searchable, Taggable {
+export class PaperlessAdapter implements Searchable, Taggable, TagListable {
   readonly id = 'paperless';
   readonly external = true;
   readonly routeSchema = paperlessRouteSchema;
@@ -127,6 +128,18 @@ export class PaperlessAdapter implements Searchable, Taggable {
       content: d.content ?? '',
       downloadUrl: `${this.apiBase}/documents/${d.id}/download/`,
     };
+  }
+
+  /**
+   * The source's existing tag vocabulary, sorted, so callers can reuse tags instead of inventing
+   * names that match no documents. ponytail: one page of 1000 — fits any personal library; paginate
+   * via the response `next` link if a vault ever outgrows it.
+   */
+  async listTags(): Promise<string[]> {
+    const res = await this.request('/tags/?page_size=1000&ordering=name');
+    if (!res.ok) throw new Error(`Paperless list tags failed (${res.status})`);
+    const data = (await res.json()) as { results?: { name: string }[] };
+    return (data.results ?? []).map((t) => t.name);
   }
 
   /** Resolve tag NAMES to ids for filtering — read-only (never creates). Missing names are dropped. */

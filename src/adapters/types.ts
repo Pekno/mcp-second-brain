@@ -101,6 +101,15 @@ export interface Taggable extends Adapter {
   tagResource(ref: string, tags: string[]): Promise<void>;
 }
 
+/**
+ * Capability: enumerate the source's existing tag vocabulary. Lets callers REUSE tags that are
+ * already in use (the names documents are actually tagged with) instead of inventing a name that
+ * routes to nothing. Separate from `Taggable` so a source can tag without cheaply enumerating.
+ */
+export interface TagListable extends Adapter {
+  listTags(): Promise<string[]>;
+}
+
 // ── Structural capability guards — branch on capability, never on id ──────────
 /** Fail-safe external check: an adapter is external unless it explicitly declares `external: false`. */
 export const isExternalAdapter = (a: Adapter): boolean => a.external ?? true;
@@ -114,3 +123,5 @@ export const isWritable = (a: Adapter): a is Writable =>
   typeof (a as Writable).createNote === 'function';
 export const isTaggable = (a: Adapter): a is Taggable =>
   typeof (a as Taggable).ensureTag === 'function';
+export const isTagListable = (a: Adapter): a is TagListable =>
+  typeof (a as TagListable).listTags === 'function';

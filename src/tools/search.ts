@@ -4,6 +4,7 @@ import type { ToolDef, ToolFactory } from './types.js';
 import { ok, fail, guard } from './types.js';
 import { searchKnowledge } from '../routing/engine.js';
 import { normalizeVaultPath, scanForSecrets } from '../security.js';
+import { isTagListable } from '../adapters/types.js';
 import { PaperlessAdapter } from '../adapters/paperless.js';
 
 export const searchKnowledgeTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
@@ -130,9 +131,35 @@ export const getRelatedTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
     }),
 });
 
+export const listTagsTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
+  name: 'list_tags',
+  config: {
+    title: 'List existing tags',
+    description:
+      'List the tags that already exist in each tag-write source (e.g. Paperless). Call this BEFORE ' +
+      'create_topic/update_topic and REUSE these exact names for the topic `tags` and `sources.*.tags` ' +
+      '— inventing a new name (a slug, a translation) routes to documents that were never tagged with it.',
+    inputSchema: {},
+  },
+  handler: () =>
+    guard(async () => {
+      const sources: { adapterId: string; tags?: string[]; error?: string }[] = [];
+      for (const adapter of ctx.registry.all()) {
+        if (!isTagListable(adapter)) continue;
+        try {
+          sources.push({ adapterId: adapter.id, tags: await adapter.listTags() });
+        } catch (e) {
+          sources.push({ adapterId: adapter.id, error: (e as Error).message });
+        }
+      }
+      return ok({ sources });
+    }),
+});
+
 export const searchTools: ToolFactory[] = [
   searchKnowledgeTool,
   searchDocumentsTool,
   getDocumentTool,
   getRelatedTool,
+  listTagsTool,
 ];
