@@ -27,16 +27,18 @@ function spy(routes: (rec: Rec) => Response): { fetchImpl: FetchLike; calls: Rec
 }
 
 describe('PaperlessAdapter', () => {
-  it('builds a filtered query and maps results to hits with token auth', async () => {
-    const { fetchImpl, calls } = spy(
-      () =>
-        new Response(
-          JSON.stringify({
-            results: [{ id: 7, title: 'Electric bill', created: '2026-01-01', content: 'amount due invoice 42' }],
-          }),
-          { status: 200 },
-        ),
-    );
+  it('resolves route tags to ids and filters docs by tags__id__in, mapping hits with token auth', async () => {
+    const { fetchImpl, calls } = spy((rec) => {
+      if (rec.url.includes('/tags/?name__iexact=finance')) {
+        return new Response(JSON.stringify({ results: [{ id: 9 }] }), { status: 200 });
+      }
+      return new Response(
+        JSON.stringify({
+          results: [{ id: 7, title: 'Electric bill', created: '2026-01-01', content: 'amount due invoice 42' }],
+        }),
+        { status: 200 },
+      );
+    });
     const adapter = new PaperlessAdapter({
       baseUrl: 'http://paperless:30070',
       token: 'tok',
@@ -46,11 +48,33 @@ describe('PaperlessAdapter', () => {
 
     const hits = await adapter.search('invoice', { tags: ['finance'] }, 10);
 
-    expect(calls[0]?.auth).toBe('Token tok');
-    expect(calls[0]?.url).toContain('query=invoice');
-    expect(calls[0]?.url).toContain('tags__name__iexact=finance');
+    const docCall = calls.find((c) => c.url.includes('/documents/'));
+    expect(docCall?.auth).toBe('Token tok');
+    expect(docCall?.url).toContain('query=invoice');
+    expect(docCall?.url).toContain('tags__id__in=9');
     expect(hits[0]?.uri).toBe('https://paperless.example.com/documents/7');
     expect(hits[0]?.excerpt).toContain('invoice');
+  });
+
+  it('ORs multiple route tags (a topic spans several) via tags__id__in', async () => {
+    const { fetchImpl, calls } = spy((rec) => {
+      if (rec.url.includes('/tags/?name__iexact=moto')) return new Response(JSON.stringify({ results: [{ id: 7 }] }), { status: 200 });
+      if (rec.url.includes('/tags/?name__iexact=voiture')) return new Response(JSON.stringify({ results: [{ id: 6 }] }), { status: 200 });
+      return new Response(JSON.stringify({ results: [{ id: 1, title: 'Carte grise', created: '2026-01-01', content: '' }] }), { status: 200 });
+    });
+    const adapter = new PaperlessAdapter({ baseUrl: 'http://p:30070', token: 't', fetchImpl });
+    const hits = await adapter.search('', { tags: ['moto', 'voiture'] }, 10);
+    const docCall = calls.find((c) => c.url.includes('/documents/'));
+    expect(decodeURIComponent(docCall?.url ?? '')).toContain('tags__id__in=7,6');
+    expect(hits).toHaveLength(1);
+  });
+
+  it('returns no matches when none of the route tags exist (never falls back to the whole library)', async () => {
+    const { fetchImpl, calls } = spy(() => new Response(JSON.stringify({ results: [] }), { status: 200 }));
+    const adapter = new PaperlessAdapter({ baseUrl: 'http://p:30070', token: 't', fetchImpl });
+    const hits = await adapter.search('', { tags: ['ghost'] }, 10);
+    expect(hits).toEqual([]);
+    expect(calls.some((c) => c.url.includes('/documents/'))).toBe(false); // never queried docs unfiltered
   });
 
   it('ensureTag is idempotent (skips create when the tag already exists)', async () => {

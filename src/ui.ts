@@ -103,6 +103,8 @@ export interface TopicSourceResult {
   /** count is a top-N cap, not the true total */
   capped?: boolean;
   items?: { title: string; uri: string; excerpt: string }[];
+  /** the route filter this source was queried with — shown on no-results so a tag mismatch is obvious */
+  filter?: unknown;
   warning?: string;
 }
 
@@ -154,9 +156,9 @@ export async function topicResources(
       if (readable && folder) {
         // Defense in depth: a stored route folder is normalized before it reaches the REST API, so a
         // pre-existing `..` value can't traverse the vault (a bad folder throws → becomes a warning).
-        const notes = await readable.listFolder(
-          normalizeVaultPath(folder, ctx.config.VAULT_PRIVATE_PREFIX),
-        );
+        const notes = (
+          await readable.listFolder(normalizeVaultPath(folder, ctx.config.VAULT_PRIVATE_PREFIX))
+        ).filter((n) => n.title !== '_index'); // folder index notes are scaffolding, not results
         sources.push({
           adapterId,
           available: true,
@@ -179,6 +181,7 @@ export async function topicResources(
           count: items.length,
           capped: items.length >= DRILLDOWN_LIMIT,
           items,
+          filter: route,
         });
       } else {
         // Registered but neither folder-readable nor searchable — nothing to enumerate.
@@ -357,7 +360,8 @@ export const UI_HTML = `<!doctype html>
       if (s.items && s.items.length) {
         html += '<ul>' + s.items.map(renderItem).join('') + '</ul>';
       } else if (!s.warning && !s.gated && s.available) {
-        html += '<p class="muted">No results.</p>';
+        var f = s.filter && Object.keys(s.filter).length ? ' (filter: ' + esc(JSON.stringify(s.filter)) + ')' : '';
+        html += '<p class="muted">No results' + f + '.</p>';
       }
       html += '</div>';
     });

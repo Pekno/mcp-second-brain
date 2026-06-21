@@ -43,6 +43,9 @@ export const createTopic: ToolFactory = (ctx: ServerContext): ToolDef => ({
     description:
       'Register a topic and scaffold the vault: inserts the row, creates <folder>/_index.md ' +
       'with conventions frontmatter, and ensures the topic tags across every tag-write adapter. ' +
+      'The canonical `tags` are auto-projected as the search filter on tag-write sources (e.g. ' +
+      'Paperless gets `sources.paperless.tags = tags`); only pass an explicit `sources.paperless.tags` ' +
+      'to override — do NOT set it to the slug. ' +
       'Rolls back the row if the vault scaffold fails. Draft a 2-4 sentence `persona` for this ' +
       'domain (voice, priorities, what to double-check, how to cite) — if omitted, a template is used. ' +
       'After creating, use `scan_vault` and `search_knowledge` to find existing notes that belong here, ' +

@@ -1,7 +1,7 @@
 import type { ServerContext } from '../context.js';
 import { buildFrontmatter, serializeNote } from '../conventions.js';
 import { normalizeVaultPath } from '../security.js';
-import { isTaggable } from '../adapters/types.js';
+import { isSearchable, isTaggable } from '../adapters/types.js';
 import { log } from '../logging.js';
 import { parentSlug, type CreateTopicInput, type Topic } from './store.js';
 
@@ -51,11 +51,23 @@ export async function scaffoldTopic(
     sources['obsidian'] = { ...(obsIn ?? {}), folder: `${parentObs.folder}/${input.label}` };
   }
 
+  // Canonical tags drive the _index frontmatter, the cross-platform tag fan-out (step 3), AND the
+  // search filter on tag-write sources. Project them into every registered searchable+taggable source
+  // whose route can carry a `tags` array (e.g. Paperless), so a topic created with tags X,Y,Z actually
+  // searches those sources for exactly the tags we ensure on them — otherwise the route filters on
+  // nothing (or a slug) and the source always reads "0 matches". Generic: keys off capability + route
+  // schema, never an adapter id. The agent overrides by passing an explicit `sources[id].tags`.
+  const canonicalTags = input.tags?.length ? input.tags : [input.slug];
+  for (const adapter of ctx.registry.all()) {
+    if (!isSearchable(adapter) || !isTaggable(adapter)) continue;
+    const existing = sources[adapter.id] as Record<string, unknown> | undefined;
+    if (existing && Array.isArray(existing.tags)) continue; // agent set tags explicitly — respect them
+    const candidate = { ...(existing ?? {}), tags: canonicalTags };
+    if (adapter.routeSchema.safeParse(candidate).success) sources[adapter.id] = candidate;
+  }
+
   const topic = ctx.store.createTopic({ ...input, persona, sources }, ctx.now());
   const created: ScaffoldResult['created'] = { row: true };
-
-  // Canonical tags drive both the _index frontmatter and the cross-platform fan-out.
-  const canonicalTags = topic.tags.length ? topic.tags : [topic.slug];
 
   // Step 2 — vault scaffold (required; rollback on failure).
   const write = ctx.registry.writable('obsidian');

@@ -80,7 +80,15 @@ export class PaperlessAdapter implements Searchable, Taggable {
     const r = paperlessRouteSchema.parse(route ?? {});
     const params = new URLSearchParams();
     if (query) params.set('query', query);
-    if (r.tags?.[0]) params.set('tags__name__iexact', r.tags[0]);
+    if (r.tags?.length) {
+      // OR over every route tag (a topic spans several), not just the first. Paperless has no
+      // name-based "any of" filter (`tags__name__in` is ignored and silently returns ALL docs), so
+      // resolve names -> ids and use `tags__id__in`. If none of the tags exist here, return nothing
+      // rather than letting an empty filter match the whole library.
+      const ids = await this.lookupTagIds(r.tags);
+      if (ids.length === 0) return [];
+      params.set('tags__id__in', ids.join(','));
+    }
     if (r.doc_types?.[0]) params.set('document_type__name__iexact', r.doc_types[0]);
     if (r.correspondents?.[0]) params.set('correspondent__name__icontains', r.correspondents[0]);
     params.set('page_size', String(limit));
@@ -119,6 +127,19 @@ export class PaperlessAdapter implements Searchable, Taggable {
       content: d.content ?? '',
       downloadUrl: `${this.apiBase}/documents/${d.id}/download/`,
     };
+  }
+
+  /** Resolve tag NAMES to ids for filtering — read-only (never creates). Missing names are dropped. */
+  private async lookupTagIds(names: string[]): Promise<number[]> {
+    const ids = await Promise.all(
+      names.map(async (name) => {
+        const res = await this.request(`/tags/?name__iexact=${encodeURIComponent(name)}`);
+        if (!res.ok) return undefined;
+        const data = (await res.json()) as { results?: { id: number }[] };
+        return data.results?.[0]?.id;
+      }),
+    );
+    return ids.filter((id): id is number => typeof id === 'number');
   }
 
   /** Resolve a tag name to its Paperless id, creating the tag if it doesn't exist (idempotent). */
