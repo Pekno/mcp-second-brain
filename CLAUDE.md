@@ -79,6 +79,11 @@ In short:
   an explicit `now` string. Don't call `new Date()` inside core logic — pass it in.
 - **Paths.** Every vault path crosses `normalizeVaultPath(path, ctx.config.VAULT_PRIVATE_PREFIX)`
   before use. Never build a vault request from a raw tool argument.
+- **Tags** cross `normalizeTag` ([`src/tags.ts`](src/tags.ts)) on every write (note frontmatter,
+  `tag_resource`, topic `tags`, scaffold) → lowercase, ASCII, dash-joined, `/` kept as the sub-tag
+  separator. `/` is hierarchy: a route tag gathers its descendants (`lang` → `lang/*`) via `tagMatches`
+  (Paperless filters with it; Obsidian nests natively). Paperless tag *names are never renamed* (out of
+  the tag-write tier) — `resolveTagId` reuses an existing tag by normalized name instead of duplicating.
 - **Logging** goes to **stderr** as JSON ([`src/logging.ts`](src/logging.ts)) — stdout belongs to the
   stdio MCP transport. Never log credentials, tokens, or full note bodies.
 - **Outbound content** (excerpts, bodies, OCR text) passes through `scanForSecrets` before leaving a

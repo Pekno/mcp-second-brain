@@ -27,11 +27,13 @@ function spy(routes: (rec: Rec) => Response): { fetchImpl: FetchLike; calls: Rec
 }
 
 describe('PaperlessAdapter', () => {
+  // Tag filtering matches names ourselves (one /tags/ fetch) and ORs the ids via tags__id__in.
+  const tagsResponse = (tags: { id: number; name: string }[]) =>
+    new Response(JSON.stringify({ results: tags }), { status: 200 });
+
   it('resolves route tags to ids and filters docs by tags__id__in, mapping hits with token auth', async () => {
     const { fetchImpl, calls } = spy((rec) => {
-      if (rec.url.includes('/tags/?name__iexact=finance')) {
-        return new Response(JSON.stringify({ results: [{ id: 9 }] }), { status: 200 });
-      }
+      if (rec.url.includes('/tags/?')) return tagsResponse([{ id: 9, name: 'finance' }]);
       return new Response(
         JSON.stringify({
           results: [{ id: 7, title: 'Electric bill', created: '2026-01-01', content: 'amount due invoice 42' }],
@@ -58,19 +60,36 @@ describe('PaperlessAdapter', () => {
 
   it('ORs multiple route tags (a topic spans several) via tags__id__in', async () => {
     const { fetchImpl, calls } = spy((rec) => {
-      if (rec.url.includes('/tags/?name__iexact=moto')) return new Response(JSON.stringify({ results: [{ id: 7 }] }), { status: 200 });
-      if (rec.url.includes('/tags/?name__iexact=voiture')) return new Response(JSON.stringify({ results: [{ id: 6 }] }), { status: 200 });
+      if (rec.url.includes('/tags/?'))
+        return tagsResponse([{ id: 7, name: 'moto' }, { id: 6, name: 'voiture' }, { id: 99, name: 'other' }]);
       return new Response(JSON.stringify({ results: [{ id: 1, title: 'Carte grise', created: '2026-01-01', content: '' }] }), { status: 200 });
     });
     const adapter = new PaperlessAdapter({ baseUrl: 'http://p:30070', token: 't', fetchImpl });
     const hits = await adapter.search('', { tags: ['moto', 'voiture'] }, 10);
     const docCall = calls.find((c) => c.url.includes('/documents/'));
-    expect(decodeURIComponent(docCall?.url ?? '')).toContain('tags__id__in=7,6');
+    expect(decodeURIComponent(docCall?.url ?? '')).toContain('tags__id__in=7,6'); // not the unrelated tag 99
     expect(hits).toHaveLength(1);
   });
 
+  it('gathers sub-tags: a route tag "lang" pulls in lang/* but not lookalikes', async () => {
+    const { fetchImpl, calls } = spy((rec) => {
+      if (rec.url.includes('/tags/?'))
+        return tagsResponse([
+          { id: 1, name: 'lang' },
+          { id: 2, name: 'lang/java' },
+          { id: 3, name: 'lang/typescript' },
+          { id: 4, name: 'langouste' },
+        ]);
+      return new Response(JSON.stringify({ results: [{ id: 1, title: 'x', created: '2026-01-01', content: '' }] }), { status: 200 });
+    });
+    const adapter = new PaperlessAdapter({ baseUrl: 'http://p:30070', token: 't', fetchImpl });
+    await adapter.search('', { tags: ['lang'] }, 10);
+    const docCall = calls.find((c) => c.url.includes('/documents/'));
+    expect(decodeURIComponent(docCall?.url ?? '')).toContain('tags__id__in=1,2,3'); // langouste (4) excluded
+  });
+
   it('returns no matches when none of the route tags exist (never falls back to the whole library)', async () => {
-    const { fetchImpl, calls } = spy(() => new Response(JSON.stringify({ results: [] }), { status: 200 }));
+    const { fetchImpl, calls } = spy(() => tagsResponse([{ id: 1, name: 'maison' }]));
     const adapter = new PaperlessAdapter({ baseUrl: 'http://p:30070', token: 't', fetchImpl });
     const hits = await adapter.search('', { tags: ['ghost'] }, 10);
     expect(hits).toEqual([]);
@@ -78,32 +97,26 @@ describe('PaperlessAdapter', () => {
   });
 
   it('listTags returns the existing tag vocabulary for reuse', async () => {
-    const { fetchImpl, calls } = spy(
-      () => new Response(JSON.stringify({ results: [{ name: 'Maison' }, { name: 'Santé' }] }), { status: 200 }),
-    );
+    const { fetchImpl, calls } = spy(() => tagsResponse([{ id: 1, name: 'Maison' }, { id: 2, name: 'Santé' }]));
     const adapter = new PaperlessAdapter({ baseUrl: 'http://p:30070', token: 't', fetchImpl });
     const tags = await adapter.listTags();
     expect(tags).toEqual(['Maison', 'Santé']);
     expect(calls[0]?.url).toContain('/tags/?');
   });
 
-  it('ensureTag is idempotent (skips create when the tag already exists)', async () => {
+  it('ensureTag reuses an existing tag by NORMALIZED name (no duplicate, no rename)', async () => {
     const { fetchImpl, calls } = spy((rec) => {
-      if (rec.url.includes('/tags/?name__iexact=')) {
-        return new Response(JSON.stringify({ results: [{ id: 3 }] }), { status: 200 });
-      }
+      if (rec.url.includes('/tags/?')) return tagsResponse([{ id: 8, name: 'RED by SFR' }]);
       return new Response('{}', { status: 201 });
     });
     const adapter = new PaperlessAdapter({ baseUrl: 'http://p:30070', token: 't', fetchImpl });
-    await adapter.ensureTag('finance');
-    expect(calls.some((c) => c.method === 'POST')).toBe(false); // no create needed
+    await adapter.ensureTag('red-by-sfr'); // canonical form of the existing 'RED by SFR'
+    expect(calls.some((c) => c.method === 'POST')).toBe(false); // reused, not recreated
   });
 
   it('tagResource resolves tag ids and adds them via bulk_edit modify_tags (additive)', async () => {
     const { fetchImpl, calls } = spy((rec) => {
-      if (rec.url.includes('/tags/?name__iexact=')) {
-        return new Response(JSON.stringify({ results: [{ id: 5 }] }), { status: 200 });
-      }
+      if (rec.url.includes('/tags/?')) return tagsResponse([{ id: 5, name: 'finance' }]);
       return new Response('{}', { status: 200 }); // bulk_edit ok
     });
     const adapter = new PaperlessAdapter({ baseUrl: 'http://p:30070', token: 't', fetchImpl });

@@ -4,6 +4,7 @@ import type { ToolDef, ToolFactory } from './types.js';
 import { ok, fail, guard } from './types.js';
 import { normalizeVaultPath } from '../security.js';
 import { isExternalAdapter } from '../adapters/types.js';
+import { normalizeTag } from '../tags.js';
 
 /**
  * Associate a resource with a topic's tags — the **tag-write** tier. Routes to the named adapter's
@@ -41,7 +42,7 @@ export const tagResourceTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
         return fail('adapter_unavailable', `Adapter '${source}' has no tag-write capability`);
       }
 
-      const tags = (args.tags as string[] | undefined) ?? topic.tags;
+      const tags = [...new Set(((args.tags as string[] | undefined) ?? topic.tags).map(normalizeTag).filter(Boolean))];
       if (tags.length === 0) {
         return fail('no_tags', `No tags to apply (topic '${slug}' has no canonical tags; pass tags=)`);
       }

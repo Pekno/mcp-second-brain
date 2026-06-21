@@ -5,6 +5,7 @@ import { ok, fail, guard } from './types.js';
 import { normalizeVaultPath } from '../security.js';
 import { buildFrontmatter, serializeNote, parseNote, validateDomain } from '../conventions.js';
 import { scanForSecrets } from '../security.js';
+import { normalizeTag } from '../tags.js';
 
 /** Resolve the Obsidian writable/readable adapter or throw a structured-ish error. */
 function obsidian(ctx: ServerContext) {
@@ -94,9 +95,9 @@ export const createNote: ToolFactory = (ctx: ServerContext): ToolDef => ({
       const safeTitle = title.replace(/[\\/:*?"<>|]/g, '-').trim();
       const path = guardPath(ctx, `${folder}/${safeTitle}.md`);
 
-      // Stamp the topic's canonical tags alongside any caller-supplied ones.
+      // Stamp the topic's canonical tags alongside any caller-supplied ones, in canonical form.
       const userTags = (args.tags as string[] | undefined) ?? [];
-      const tags = [...new Set([...topic.tags, ...userTags])];
+      const tags = [...new Set([...topic.tags, ...userTags].map(normalizeTag).filter(Boolean))];
 
       const fm = buildFrontmatter({
         domain: [slug],

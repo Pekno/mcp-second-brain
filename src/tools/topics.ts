@@ -3,6 +3,12 @@ import type { ServerContext } from '../context.js';
 import type { ToolDef, ToolFactory } from './types.js';
 import { ok, fail, guard } from './types.js';
 import { scaffoldTopic, unscaffoldTopic } from '../taxonomy/scaffold.js';
+import { normalizeTag } from '../tags.js';
+
+/** Canonicalize a tags patch, dropping empties; undefined stays undefined (no change on update). */
+function normTags(tags: string[] | undefined): string[] | undefined {
+  return tags ? [...new Set(tags.map(normalizeTag).filter(Boolean))] : undefined;
+}
 
 export const listTopics: ToolFactory = (ctx: ServerContext): ToolDef => ({
   name: 'list_topics',
@@ -84,7 +90,7 @@ export const createTopic: ToolFactory = (ctx: ServerContext): ToolDef => ({
         sensitivity: args.sensitivity as 'normal' | 'high' | undefined,
         sources: args.sources as Record<string, unknown> | undefined,
         persona: args.persona as string | undefined,
-        tags: args.tags as string[] | undefined,
+        tags: normTags(args.tags as string[] | undefined),
       });
       return ok(result);
     }),
@@ -124,7 +130,7 @@ export const updateTopic: ToolFactory = (ctx: ServerContext): ToolDef => ({
           sensitivity: args.sensitivity as 'normal' | 'high' | undefined,
           sources: args.sources as Record<string, unknown> | undefined,
           persona: args.persona as string | undefined,
-          tags: args.tags as string[] | undefined,
+          tags: normTags(args.tags as string[] | undefined),
         },
         ctx.now(),
       );

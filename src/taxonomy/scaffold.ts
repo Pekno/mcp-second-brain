@@ -2,6 +2,7 @@ import type { ServerContext } from '../context.js';
 import { buildFrontmatter, serializeNote } from '../conventions.js';
 import { normalizeVaultPath } from '../security.js';
 import { isSearchable, isTaggable } from '../adapters/types.js';
+import { normalizeTag } from '../tags.js';
 import { log } from '../logging.js';
 import { parentSlug, type CreateTopicInput, type Topic } from './store.js';
 
@@ -57,7 +58,9 @@ export async function scaffoldTopic(
   // searches those sources for exactly the tags we ensure on them — otherwise the route filters on
   // nothing (or a slug) and the source always reads "0 matches". Generic: keys off capability + route
   // schema, never an adapter id. The agent overrides by passing an explicit `sources[id].tags`.
-  const canonicalTags = input.tags?.length ? input.tags : [input.slug];
+  const canonicalTags = [
+    ...new Set((input.tags?.length ? input.tags : [input.slug]).map(normalizeTag).filter(Boolean)),
+  ];
   for (const adapter of ctx.registry.all()) {
     if (!isSearchable(adapter) || !isTaggable(adapter)) continue;
     const existing = sources[adapter.id] as Record<string, unknown> | undefined;

@@ -7,6 +7,7 @@ import type {
   TagListable,
 } from './types.js';
 import type { FetchLike } from './obsidian.js';
+import { normalizeTag, tagMatches } from '../tags.js';
 
 /** Per-source slice of a topic record for Paperless routing. */
 export const paperlessRouteSchema = z
@@ -82,11 +83,13 @@ export class PaperlessAdapter implements Searchable, Taggable, TagListable {
     const params = new URLSearchParams();
     if (query) params.set('query', query);
     if (r.tags?.length) {
-      // OR over every route tag (a topic spans several), not just the first. Paperless has no
-      // name-based "any of" filter (`tags__name__in` is ignored and silently returns ALL docs), so
-      // resolve names -> ids and use `tags__id__in`. If none of the tags exist here, return nothing
-      // rather than letting an empty filter match the whole library.
-      const ids = await this.lookupTagIds(r.tags);
+      // OR over every route tag (a topic spans several) AND each tag's sub-tags (`lang` pulls in
+      // `lang/*`). Paperless tags are flat strings with no "any of" name filter (`tags__name__in` is
+      // ignored and silently returns ALL docs), so match names ourselves and use `tags__id__in`.
+      // Matching is normalized on both sides, so a route tag finds a differently-cased/spaced tag.
+      // If nothing matches, return nothing rather than letting an empty filter match the whole library.
+      const all = await this.fetchTags();
+      const ids = all.filter((t) => r.tags!.some((rt) => tagMatches(rt, t.name))).map((t) => t.id);
       if (ids.length === 0) return [];
       params.set('tags__id__in', ids.join(','));
     }
@@ -131,51 +134,43 @@ export class PaperlessAdapter implements Searchable, Taggable, TagListable {
   }
 
   /**
-   * The source's existing tag vocabulary, sorted, so callers can reuse tags instead of inventing
-   * names that match no documents. ponytail: one page of 1000 — fits any personal library; paginate
+   * The full tag list (id + name). ponytail: one page of 1000 — fits any personal library; paginate
    * via the response `next` link if a vault ever outgrows it.
    */
-  async listTags(): Promise<string[]> {
+  private async fetchTags(): Promise<{ id: number; name: string }[]> {
     const res = await this.request('/tags/?page_size=1000&ordering=name');
     if (!res.ok) throw new Error(`Paperless list tags failed (${res.status})`);
-    const data = (await res.json()) as { results?: { name: string }[] };
-    return (data.results ?? []).map((t) => t.name);
+    const data = (await res.json()) as { results?: { id: number; name: string }[] };
+    return data.results ?? [];
   }
 
-  /** Resolve tag NAMES to ids for filtering — read-only (never creates). Missing names are dropped. */
-  private async lookupTagIds(names: string[]): Promise<number[]> {
-    const ids = await Promise.all(
-      names.map(async (name) => {
-        const res = await this.request(`/tags/?name__iexact=${encodeURIComponent(name)}`);
-        if (!res.ok) return undefined;
-        const data = (await res.json()) as { results?: { id: number }[] };
-        return data.results?.[0]?.id;
-      }),
-    );
-    return ids.filter((id): id is number => typeof id === 'number');
+  /** The source's existing tag vocabulary, so callers can reuse tags instead of inventing names. */
+  async listTags(): Promise<string[]> {
+    return (await this.fetchTags()).map((t) => t.name);
   }
 
-  /** Resolve a tag name to its Paperless id, creating the tag if it doesn't exist (idempotent). */
+  /**
+   * Resolve a tag to its Paperless id, creating it (in canonical form) only if no existing tag
+   * matches. Matching is by normalized name, so `red-by-sfr` reuses an existing `RED by SFR` instead
+   * of spawning a duplicate — Paperless tag names are never edited (that's outside the tag-write tier),
+   * only reused or created.
+   */
   private async resolveTagId(name: string): Promise<number> {
-    const existing = await this.request(`/tags/?name__iexact=${encodeURIComponent(name)}`);
-    if (existing.ok) {
-      const data = (await existing.json()) as { results?: { id: number }[] };
-      const hit = data.results?.[0];
-      if (hit) return hit.id;
-    }
+    const norm = normalizeTag(name);
+    const existing = (await this.fetchTags()).find((t) => normalizeTag(t.name) === norm);
+    if (existing) return existing.id;
     const res = await this.request('/tags/', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name }),
+      body: JSON.stringify({ name: norm }),
     });
     if (res.ok) {
       const created = (await res.json()) as { id: number };
       return created.id;
     }
-    // Lost a create race (400 = already exists) — re-query for the id.
-    const retry = await this.request(`/tags/?name__iexact=${encodeURIComponent(name)}`);
-    const hit = retry.ok ? ((await retry.json()) as { results?: { id: number }[] }).results?.[0] : undefined;
-    if (hit) return hit.id;
+    // Lost a create race (400 = already exists) — re-fetch and match by normalized name.
+    const retry = (await this.fetchTags()).find((t) => normalizeTag(t.name) === norm);
+    if (retry) return retry.id;
     throw new Error(`Paperless create tag failed (${res.status})`);
   }
 
