@@ -7,18 +7,16 @@ describe('loadConfig', () => {
       MCP_TRANSPORT: 'http',
       OAUTH_ISSUER: 'https://auth.example.com',
       OAUTH_RESOURCE: 'https://brain.example.com/mcp',
-      MCP_HTTP_TOKEN: '', // unset by compose — must be treated as absent, not a 1-char token
       OAUTH_JWKS_URI: '', // unset — must NOT trip .url() validation
       PAPERLESS_URL: '', // same latent trap on the pre-existing url fields
     } as NodeJS.ProcessEnv);
-    expect(config.MCP_HTTP_TOKEN).toBeUndefined();
     expect(config.OAUTH_JWKS_URI).toBeUndefined();
     expect(config.PAPERLESS_URL).toBeUndefined();
   });
 
-  it('requires a token or OAuth for http transport', () => {
+  it('requires OAuth for http transport', () => {
     expect(() => loadConfig({ MCP_TRANSPORT: 'http' } as NodeJS.ProcessEnv)).toThrow(
-      /MCP_HTTP_TOKEN and\/or OAUTH_ISSUER/,
+      /OAUTH_ISSUER/,
     );
   });
 

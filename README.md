@@ -184,7 +184,9 @@ into `DATA_DIR/topics.db`; each topic's source slices are pruned to the adapters
 
 | Group | Keys |
 |---|---|
-| Transport | `MCP_TRANSPORT` (`stdio`\|`http`), `MCP_HTTP_PORT`, `MCP_HTTP_TOKEN` |
+| Transport | `MCP_TRANSPORT` (`stdio`\|`http`), `MCP_HTTP_PORT` |
+| Auth (http) | `OAUTH_ISSUER`, `OAUTH_RESOURCE` (OAuth 2.1 Resource Server — required in http mode), `OAUTH_AUDIENCE`, `OAUTH_JWKS_URI` |
+| Dashboard | `UI_ALLOW_CIDR`, `TRUST_PROXY` (tokenless `/ui` from trusted networks) |
 | Obsidian | `OBSIDIAN_API_KEY`, `OBSIDIAN_API_URL` (your Obsidian's Local REST API) |
 | Paperless | `PAPERLESS_URL`, `PAPERLESS_TOKEN`, `PAPERLESS_PUBLIC_URL` |
 | GitHub | `GITHUB_PAT`, `GITHUB_OWNER`, `LOCAL_REPOS_ROOT` |

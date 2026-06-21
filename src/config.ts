@@ -9,11 +9,10 @@ const schema = z.object({
   // transport
   MCP_TRANSPORT: z.enum(['stdio', 'http']).default('stdio'),
   MCP_HTTP_PORT: z.coerce.number().int().positive().default(8765),
-  MCP_HTTP_TOKEN: z.string().optional(),
 
-  // oauth (optional) — set OAUTH_ISSUER to make the http transport an OAuth 2.1 Resource Server,
-  // so remote clients like Claude's custom connectors can authenticate via an external OIDC
-  // provider (Pocket ID, Keycloak, Auth0, …). See src/oauth.ts.
+  // oauth — the http transport authenticates via an external OIDC provider (Pocket ID, Keycloak,
+  // Auth0, …), making this server an OAuth 2.1 Resource Server so Claude's custom connectors can
+  // reach it. Required for MCP_TRANSPORT=http. See src/oauth.ts.
   OAUTH_ISSUER: z.string().url().optional(), // AS issuer, e.g. https://auth.example.com
   OAUTH_RESOURCE: z.string().url().optional(), // this server's canonical https URL, e.g. https://brain.example.com/mcp
   OAUTH_AUDIENCE: z.string().optional(), // enforce token aud only if set (defaults to off)
@@ -81,8 +80,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): LoadedConfig {
   }
   const config = parsed.data;
 
-  if (config.MCP_TRANSPORT === 'http' && !config.MCP_HTTP_TOKEN && !config.OAUTH_ISSUER) {
-    throw new Error('http transport requires MCP_HTTP_TOKEN and/or OAUTH_ISSUER');
+  if (config.MCP_TRANSPORT === 'http' && !config.OAUTH_ISSUER) {
+    throw new Error('http transport requires OAUTH_ISSUER (the OAuth issuer URL)');
   }
   if (config.OAUTH_ISSUER && !config.OAUTH_RESOURCE) {
     throw new Error('OAUTH_RESOURCE (this server\'s canonical https URL) is required when OAUTH_ISSUER is set');

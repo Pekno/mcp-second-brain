@@ -1,5 +1,4 @@
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
-import { timingSafeEqual } from 'node:crypto';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { ServerContext } from './context.js';
 import { createServer } from './server.js';
@@ -15,8 +14,7 @@ import { log } from './logging.js';
  * `ctx` (SQLite store, adapters) is built once per process — only the cheap per-connection
  * `createServer(ctx)` runs per request.
  *
- * Access is gated by EITHER a static bearer token (MCP_HTTP_TOKEN) OR an OAuth 2.1 access
- * token (when OAUTH_ISSUER is set — see oauth.ts). With OAuth configured the server acts as an
+ * Access is gated by an OAuth 2.1 access token (OAUTH_ISSUER — see oauth.ts). The server is an
  * OAuth Resource Server: it serves protected-resource metadata at
  * /.well-known/oauth-protected-resource and challenges unauthenticated requests with
  * WWW-Authenticate, so Claude's custom-connector flow can discover the authorization server.
@@ -28,7 +26,6 @@ const MAX_BODY_BYTES = 4 * 1024 * 1024; // 4 MiB guard on request bodies
 
 /** Resolved auth gate, assembled once at startup from config. */
 interface HttpAuth {
-  staticToken?: string;
   verifier?: TokenVerifier;
   /** RFC 9728 body served at /.well-known/oauth-protected-resource; set only in OAuth mode. */
   resourceMetadata?: { resource: string; authorization_servers: string[] };
@@ -54,22 +51,12 @@ function unauthorized(res: ServerResponse, auth: HttpAuth): void {
   res.end(JSON.stringify({ error: 'unauthorized' }));
 }
 
-/** Constant-time compare. Length mismatch short-circuits (timingSafeEqual needs equal lengths). */
-function tokenEq(provided: string, expected: string): boolean {
-  const a = Buffer.from(provided);
-  const b = Buffer.from(expected);
-  if (a.length !== b.length) return false;
-  return timingSafeEqual(a, b);
-}
-
-/** True if the request carries a valid static token or a valid OAuth access token. */
+/** True if the request carries a valid OAuth access token. */
 async function authOk(auth: HttpAuth, authHeader: string | undefined): Promise<boolean> {
   const prefix = 'Bearer ';
   if (!authHeader || !authHeader.startsWith(prefix)) return false;
   const token = authHeader.slice(prefix.length);
-  if (auth.staticToken && tokenEq(token, auth.staticToken)) return true;
-  if (auth.verifier && (await auth.verifier.verify(token))) return true;
-  return false;
+  return auth.verifier ? auth.verifier.verify(token) : false;
 }
 
 function readBody(req: IncomingMessage): Promise<string> {
@@ -185,11 +172,10 @@ async function handle(
   await transport.handleRequest(req, res, body);
 }
 
-/** Build the auth gate from config: static token, OAuth Resource Server, or both. */
+/** Build the auth gate from config: an OAuth Resource Server, plus an optional /ui IP allowlist. */
 function buildAuth(ctx: ServerContext): HttpAuth {
   const { config } = ctx;
   const auth: HttpAuth = {};
-  if (config.MCP_HTTP_TOKEN) auth.staticToken = config.MCP_HTTP_TOKEN;
   if (config.OAUTH_ISSUER && config.OAUTH_RESOURCE) {
     auth.verifier = createVerifier({
       issuer: config.OAUTH_ISSUER,
@@ -205,9 +191,9 @@ function buildAuth(ctx: ServerContext): HttpAuth {
   if (config.UI_ALLOW_CIDR) {
     auth.uiGate = createUiGate(config.UI_ALLOW_CIDR, config.TRUST_PROXY);
   }
-  if (!auth.staticToken && !auth.verifier) {
-    // Defensive: loadConfig already enforces this for MCP_TRANSPORT=http.
-    throw new Error('http transport requires MCP_HTTP_TOKEN and/or OAUTH_ISSUER');
+  if (!auth.verifier) {
+    // Defensive: loadConfig already enforces OAUTH_ISSUER for MCP_TRANSPORT=http.
+    throw new Error('http transport requires OAUTH_ISSUER + OAUTH_RESOURCE');
   }
   return auth;
 }

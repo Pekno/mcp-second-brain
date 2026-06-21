@@ -6,20 +6,24 @@ import { TopicStore } from '../src/taxonomy/store.js';
 import { startHttpServer } from '../src/http.js';
 import { loadConfig } from '../src/config.js';
 import type { ServerContext } from '../src/context.js';
-
-const TOKEN = 'test-token-123';
+import { startOidcMock, type OidcMock } from './oidc-mock.js';
 
 let server: Server;
 let base: string;
 let ctx: ServerContext;
+let oidc: OidcMock;
+let validToken: string;
 
 beforeEach(async () => {
+  oidc = await startOidcMock();
+  validToken = await oidc.mint();
   const registry = new AdapterRegistry();
   const store = new TopicStore(':memory:', registry);
   const { config } = loadConfig({
     DATA_DIR: './data',
     MCP_TRANSPORT: 'http',
-    MCP_HTTP_TOKEN: TOKEN,
+    OAUTH_ISSUER: oidc.issuer,
+    OAUTH_RESOURCE: oidc.resource,
   } as NodeJS.ProcessEnv);
   // Port 0 → OS-assigned ephemeral port (config is already validated; we override the object).
   ctx = {
@@ -35,6 +39,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()));
+  await oidc.close();
 });
 
 const INIT_BODY = {
@@ -61,18 +66,24 @@ function post(body: unknown, headers: Record<string, string> = {}): Promise<Resp
 }
 
 describe('http transport', () => {
-  it('rejects /mcp without a bearer token', async () => {
+  it('rejects /mcp without an access token', async () => {
     const res = await post(INIT_BODY);
     expect(res.status).toBe(401);
   });
 
-  it('rejects /mcp with a wrong bearer token', async () => {
-    const res = await post(INIT_BODY, { Authorization: 'Bearer wrong' });
+  it('rejects /mcp with a bogus access token', async () => {
+    const res = await post(INIT_BODY, { Authorization: 'Bearer not-a-jwt' });
     expect(res.status).toBe(401);
   });
 
-  it('answers initialize with the bearer token', async () => {
-    const res = await post(INIT_BODY, { Authorization: `Bearer ${TOKEN}` });
+  it('rejects /mcp with a token from the wrong issuer', async () => {
+    const foreign = await oidc.mint({ issuer: 'https://evil.example.com' });
+    const res = await post(INIT_BODY, { Authorization: `Bearer ${foreign}` });
+    expect(res.status).toBe(401);
+  });
+
+  it('answers initialize with a valid OAuth token', async () => {
+    const res = await post(INIT_BODY, { Authorization: `Bearer ${validToken}` });
     expect(res.status).toBe(200);
     const json = (await res.json()) as { result: { serverInfo: { name: string } } };
     expect(json.result.serverInfo.name).toBe('second-brain-mcp');
@@ -81,7 +92,7 @@ describe('http transport', () => {
   it('answers tools/list on a fresh stateless server (no prior initialize)', async () => {
     const res = await post(
       { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} },
-      { Authorization: `Bearer ${TOKEN}` },
+      { Authorization: `Bearer ${validToken}` },
     );
     expect(res.status).toBe(200);
     const json = (await res.json()) as { result: { tools: Array<{ name: string }> } };

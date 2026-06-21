@@ -7,6 +7,7 @@ import { loadConfig } from '../src/config.js';
 import { AdapterRegistry } from '../src/adapters/registry.js';
 import { TopicStore } from '../src/taxonomy/store.js';
 import type { ServerContext } from '../src/context.js';
+import { startOidcMock, type OidcMock } from './oidc-mock.js';
 
 function req(remoteAddress: string, xff?: string): IncomingMessage {
   return {
@@ -50,21 +51,24 @@ describe('ui ip allowlist', () => {
 });
 
 describe('http /ui/api gating by ip allowlist', () => {
-  const TOKEN = 'test-token-123';
   let server: Server;
   let base: string;
+  let oidc: OidcMock;
 
   afterEach(async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
+    await oidc.close();
   });
 
   async function start(extra: Record<string, string>): Promise<void> {
+    oidc = await startOidcMock();
     const registry = new AdapterRegistry();
     const store = new TopicStore(':memory:', registry);
     const { config } = loadConfig({
       DATA_DIR: './data',
       MCP_TRANSPORT: 'http',
-      MCP_HTTP_TOKEN: TOKEN,
+      OAUTH_ISSUER: oidc.issuer,
+      OAUTH_RESOURCE: oidc.resource,
       ...extra,
     } as NodeJS.ProcessEnv);
     const ctx: ServerContext = {
@@ -84,12 +88,12 @@ describe('http /ui/api gating by ip allowlist', () => {
     expect(res.status).toBe(200);
   });
 
-  it('falls back to the bearer token when the IP is not allowed', async () => {
+  it('falls back to an OAuth token when the IP is not allowed', async () => {
     await start({ UI_ALLOW_CIDR: '10.0.0.0/8' });
     const noAuth = await fetch(`${base}/ui/api/graph`);
     expect(noAuth.status).toBe(401);
     const withToken = await fetch(`${base}/ui/api/graph`, {
-      headers: { Authorization: `Bearer ${TOKEN}` },
+      headers: { Authorization: `Bearer ${await oidc.mint()}` },
     });
     expect(withToken.status).toBe(200);
   });

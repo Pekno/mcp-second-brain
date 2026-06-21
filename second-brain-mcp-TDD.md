@@ -240,7 +240,12 @@ Validate frontmatter on `update_note`; reject writes whose `domain` slug isn't a
 # transport
 MCP_TRANSPORT=stdio|http
 MCP_HTTP_PORT=8765
-MCP_HTTP_TOKEN=<bearer for http mode>
+# oauth (http mode is an OAuth 2.1 Resource Server — token validated against an external OIDC AS)
+OAUTH_ISSUER=<AS issuer URL, e.g. https://auth.example.com>
+OAUTH_RESOURCE=<this server's canonical https URL, e.g. https://brain.example.com/mcp>
+# UI dashboard: tokenless access from trusted networks
+UI_ALLOW_CIDR=<comma-separated CIDRs, optional>
+TRUST_PROXY=<true when behind a reverse proxy>
 # obsidian (bring your own — Local REST API plugin)
 OBSIDIAN_API_URL=http://127.0.0.1:27123
 OBSIDIAN_API_KEY=<rest api plugin key>

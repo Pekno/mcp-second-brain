@@ -251,8 +251,6 @@ export const UI_HTML = `<!doctype html>
 <div id="bar">
   <h1>Second Brain — taxonomy</h1>
   <label><input type="checkbox" id="showtags" /> Tags</label>
-  <input id="token" type="password" placeholder="MCP_HTTP_TOKEN" style="display:none" />
-  <button id="load" style="display:none">Load</button>
 </div>
 <div id="wrap">
   <div id="graph">
@@ -281,12 +279,9 @@ export const UI_HTML = `<!doctype html>
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
   }
-  function token() { return localStorage.getItem('brainToken') || ''; }
   function api(path) {
-    var t = token();
-    var opts = t ? { headers: { Authorization: 'Bearer ' + t } } : {};
-    return fetch(path, opts).then(function (r) {
-      if (r.status === 401) { throw new Error('unauthorized — connect from an allowed network or enter a token'); }
+    return fetch(path).then(function (r) {
+      if (r.status === 401) { throw new Error('restricted — open from an allowed network (UI_ALLOW_CIDR)'); }
       return r.json();
     });
   }
@@ -413,23 +408,15 @@ export const UI_HTML = `<!doctype html>
       });
       panel.innerHTML = '<p class="muted">Click a node. Topic nodes load their files on click.</p>';
     }).catch(function (err) {
-      // Access refused — reveal the token field as a fallback for off-network access.
-      document.getElementById('token').style.display = '';
-      document.getElementById('load').style.display = '';
-      panel.innerHTML = '<p class="gated">' + esc(err.message) + '</p><p class="muted">Enter a token above and press Load, or open from an allowed network.</p>';
+      panel.innerHTML = '<p class="gated">' + esc(err.message) + '</p>';
     });
   }
 
-  document.getElementById('token').value = token();
-  document.getElementById('load').onclick = function () {
-    localStorage.setItem('brainToken', document.getElementById('token').value.trim());
-    loadGraph();
-  };
   document.getElementById('showtags').onchange = function () {
     tagsVisible = this.checked;
     applyTagVisibility();
   };
-  loadGraph(); // tokenless first; the catch reveals the token field if the network isn't allowed
+  loadGraph();
 })();
 </script>
 </body>

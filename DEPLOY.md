@@ -17,12 +17,12 @@ flowchart LR
     Agent["Agent<br/>(Claude Code · Cowork · claude.ai)"]
     Proxy["Tailscale /<br/>authenticated proxy"]
     subgraph NAS["NAS — Portainer stack"]
-        Brain["brain-mcp<br/>:8765 /mcp (bearer)"]
+        Brain["brain-mcp<br/>:8765 /mcp (OAuth)"]
         Data[("/data<br/>topics.db")]
     end
     Obs["Obsidian (your own)<br/>:27123 Local REST API"]
     Couch[("CouchDB<br/>(existing)")]
-    Agent -- "MCP over HTTP<br/>Bearer MCP_HTTP_TOKEN" --> Proxy --> Brain
+    Agent -- "MCP over HTTPS<br/>OAuth 2.1 bearer" --> Proxy --> Brain
     Brain -- "OBSIDIAN_API_URL<br/>Bearer OBSIDIAN_API_KEY" --> Obs
     Brain --- Data
     Obs -- "LiveSync (E2EE)" --> Couch
@@ -42,22 +42,24 @@ No sessions, no SSE, no per-client state to leak — ideal for a single-user bra
 
 | Route | Auth | Behaviour |
 |---|---|---|
-| `POST /mcp` | `Authorization: Bearer <MCP_HTTP_TOKEN>` | MCP JSON-RPC. Missing/wrong token → `401`. |
+| `POST /mcp` | OAuth 2.1 bearer (`Authorization: Bearer <access token>`) | MCP JSON-RPC. Missing/invalid token → `401` + `WWW-Authenticate`. |
+| `GET /.well-known/oauth-protected-resource` | none | RFC 9728 metadata pointing at `OAUTH_ISSUER` — lets connectors discover the AS. |
 | `GET /health` | none | `200 {"status":"ok"}` — for Portainer / proxy probes. |
 | `GET`/`DELETE /mcp` | — | `405` (no sessions in stateless mode). |
 | `GET /ui` | none | Read-only web dashboard (taxonomy graph). Static shell only — carries no data. |
-| `GET /ui/api/graph` | `Authorization: Bearer <MCP_HTTP_TOKEN>` | Topics/adapters/tags graph JSON. |
-| `GET /ui/api/topic/<slug>` | `Authorization: Bearer <MCP_HTTP_TOKEN>` | Lazy per-topic drill-down: files + citation links. |
+| `GET /ui/api/graph` | OAuth bearer **or** `UI_ALLOW_CIDR` | Topics/adapters/tags graph JSON. |
+| `GET /ui/api/topic/<slug>` | OAuth bearer **or** `UI_ALLOW_CIDR` | Lazy per-topic drill-down: files + citation links. |
 
-The dashboard ([`src/ui.ts`](src/ui.ts), served from the http transport) is read-only. Its `/ui/api/*`
-data endpoints share the same bearer gate as `/mcp`; the static `/ui` shell is unauthenticated but
-holds no data. Keep the whole service behind Tailscale / an authenticated proxy regardless — the
-bearer travels in plaintext over HTTP.
+The server is an **OAuth 2.1 Resource Server**: it validates access tokens issued by an external
+OIDC provider (`OAUTH_ISSUER`) — login, consent, and Dynamic Client Registration all live in that AS,
+never here (see [`src/oauth.ts`](src/oauth.ts)). The dashboard ([`src/ui.ts`](src/ui.ts)) is
+read-only; its `/ui/api/*` endpoints take an OAuth token, or are reachable tokenless from networks in
+`UI_ALLOW_CIDR` (set `TRUST_PROXY=true` behind a proxy). The static `/ui` shell is unauthenticated but
+holds no data.
 
-`MCP_TRANSPORT=http` **requires** a non-empty `MCP_HTTP_TOKEN`
-([`config.ts`](src/config.ts) refuses to start otherwise). The token gates access, but you must
-**still** front the service with Tailscale or an authenticated reverse proxy — never expose `:8765`
-raw to the internet.
+`MCP_TRANSPORT=http` **requires** `OAUTH_ISSUER` + `OAUTH_RESOURCE` ([`config.ts`](src/config.ts)
+refuses to start otherwise). Always front the service with a TLS reverse proxy — the OAuth bearer must
+travel over HTTPS — and never expose `:8765` raw to the internet.
 
 ---
 
@@ -94,9 +96,11 @@ Copy [`.env.example`](.env.example) and set, at minimum:
 
 ```bash
 MCP_TRANSPORT=http
-MCP_HTTP_TOKEN=<long-random-string>        # bearer token; pick any 32+ char secret
-OBSIDIAN_API_URL=http://<host>:27123       # your Obsidian's Local REST API
-OBSIDIAN_API_KEY=<key from the plugin>     # the key shown in the plugin's settings
+OAUTH_ISSUER=https://auth.<your-domain>          # your OIDC provider (Pocket ID, Keycloak, …)
+OAUTH_RESOURCE=https://brain.<your-domain>/mcp   # this server's public https URL
+OBSIDIAN_API_URL=http://<host>:27123             # your Obsidian's Local REST API
+OBSIDIAN_API_KEY=<key from the plugin>           # the key shown in the plugin's settings
+# UI_ALLOW_CIDR=192.168.1.0/24  + TRUST_PROXY=true   # tokenless /ui from your LAN (optional)
 # BRAIN_MCP_IMAGE=ghcr.io/<owner>/second-brain-mcp:latest   # override if your namespace differs
 # + PAPERLESS_* / GITHUB_* for the adapters you use
 ```
@@ -128,8 +132,8 @@ the repo.
    curl -s -o /dev/null -w '%{http_code}\n' \
         -X POST http://<nas>:8765/mcp          # 401 (no token)
    ```
-5. **Expose safely** — route the agent to `https://<your-host>/mcp` through Tailscale or an
-   authenticated proxy. Configure your MCP client with that URL and the `MCP_HTTP_TOKEN` bearer.
+5. **Expose safely** — route the agent to `https://<your-host>/mcp` through a TLS reverse proxy.
+   Add it in Claude as a custom connector by URL; it discovers `OAUTH_ISSUER` and runs the OAuth flow.
 
 **Persistence:** `topics.db` lives in the `./data:/data` volume (the compose sets `DATA_DIR=/data` to
 match the mount). Back it up with the rest of the stack's volumes. The container's entrypoint chowns
@@ -145,12 +149,19 @@ rollouts. Set the channel via `BRAIN_MCP_IMAGE=ghcr.io/<owner>/mcp-second-brain:
 
 ## Local smoke test (no Portainer)
 
+http mode needs an OIDC issuer, so point `OAUTH_ISSUER` at your provider and `OAUTH_RESOURCE` at this
+server's URL. The unauthenticated routes work without a token; an authenticated call needs a real
+access token from your issuer.
+
 ```bash
 npm run build
-MCP_TRANSPORT=http MCP_HTTP_TOKEN=devtoken DATA_DIR=./data npm start
+OAUTH_ISSUER=https://auth.example.com OAUTH_RESOURCE=http://localhost:8765/mcp \
+  MCP_TRANSPORT=http DATA_DIR=./data npm start
 # then, in another shell:
-curl -s localhost:8765/health
-curl -s localhost:8765/mcp -H 'Authorization: Bearer devtoken' \
+curl -s localhost:8765/health                                  # {"status":"ok"}
+curl -s localhost:8765/.well-known/oauth-protected-resource    # {resource, authorization_servers}
+curl -s -o /dev/null -w '%{http_code}\n' -X POST localhost:8765/mcp   # 401 (+ WWW-Authenticate)
+curl -s localhost:8765/mcp -H "Authorization: Bearer $ACCESS_TOKEN" \
      -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
      -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"c","version":"0"}}}'
 ```
@@ -159,8 +170,9 @@ Or build and run the container directly:
 
 ```bash
 docker build -t brain-mcp:test .
-docker run --rm -e MCP_TRANSPORT=http -e MCP_HTTP_TOKEN=devtoken -p 8765:8765 brain-mcp:test
+docker run --rm -e MCP_TRANSPORT=http -e OAUTH_ISSUER=https://auth.example.com \
+  -e OAUTH_RESOURCE=http://localhost:8765/mcp -p 8765:8765 brain-mcp:test
 ```
 
 The transport path is covered by [`test/http-transport.test.ts`](test/http-transport.test.ts)
-(401 gating, `initialize`, stateless `tools/list`, `/health`).
+(401 gating, OAuth-authenticated `initialize`, stateless `tools/list`, `/health`) against a mock OIDC issuer.

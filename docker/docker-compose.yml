@@ -1,5 +1,5 @@
 # Deploy — Portainer stack on the NAS. Front it with a TLS reverse proxy (NPM) at
-# brain.example.com and gate access with OAuth (OAUTH_* below) and/or a static MCP_HTTP_TOKEN;
+# brain.example.com and gate access with OAuth (OAUTH_* below);
 # never expose the raw port unauthenticated to the internet.
 #
 # This stack runs ONLY brain-mcp. Point it at an Obsidian you already run (desktop or a headless
@@ -20,8 +20,7 @@ services:
       MCP_TRANSPORT: http
       MCP_HTTP_PORT: "8765"
       DATA_DIR: /data # must match the mount below, not the ./data default
-      # Auth (loadConfig requires at least one of MCP_HTTP_TOKEN / OAUTH_ISSUER; blanks = unset):
-      MCP_HTTP_TOKEN: ${MCP_HTTP_TOKEN:-}
+      # Auth via OAuth — OAUTH_ISSUER is required in http mode (loadConfig refuses to start otherwise):
       OAUTH_ISSUER: ${OAUTH_ISSUER:-}
       OAUTH_RESOURCE: ${OAUTH_RESOURCE:-}
       OAUTH_AUDIENCE: ${OAUTH_AUDIENCE:-}
