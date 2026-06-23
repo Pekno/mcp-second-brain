@@ -158,7 +158,7 @@ export async function topicResources(
         // pre-existing `..` value can't traverse the vault (a bad folder throws → becomes a warning).
         const notes = (
           await readable.listFolder(normalizeVaultPath(folder, ctx.config.VAULT_PRIVATE_PREFIX))
-        ).filter((n) => n.title !== '_index'); // folder index notes are scaffolding, not results
+        ).filter((n) => n.title !== '_index'); // hide any legacy _index.md (no longer scaffolded)
         sources.push({
           adapterId,
           available: true,

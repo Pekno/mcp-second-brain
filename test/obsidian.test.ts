@@ -130,6 +130,12 @@ describe('ObsidianAdapter', () => {
     expect(notes.find((n) => n.path === 'Sub/Deep.md')?.title).toBe('Deep');
   });
 
+  it('listFolder/walk treat a 404 (empty or never-created folder) as no notes, not an error', async () => {
+    const { adapter } = harness(() => new Response('Not Found', { status: 404 }));
+    await expect(adapter.listFolder('Car')).resolves.toEqual([]);
+    await expect(adapter.walk('Car')).resolves.toEqual([]);
+  });
+
   it('healthcheck reflects HTTP status', async () => {
     const { adapter } = harness(() => new Response('ok', { status: 200 }));
     expect(await adapter.healthcheck()).toEqual({ ok: true });

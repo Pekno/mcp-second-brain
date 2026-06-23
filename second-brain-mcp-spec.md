@@ -66,10 +66,12 @@ A topic record:
 
 `create_topic("Car")` →
 1. Adds the record (defaults the agent can refine in the same call).
-2. Scaffolds the vault via the REST API: create `Car/` folder + `Car/_index.md` with correct frontmatter, register tag `domain/car`.
-3. Optionally creates the matching Paperless tag.
+2. Ensures the topic's tags across every tag-write source (e.g. register the matching Paperless tag).
 
-So the taxonomy grows by asking the brain, and the vault scaffolding appears as a side effect — consistent every time.
+The `Car/` Obsidian folder is created lazily by the first note written into it — no placeholder file
+is scaffolded (the REST API can't create or list an empty folder, so an eager `_index.md` would only
+be a stale duplicate of the record). So the taxonomy grows by asking the brain, and the vault folder
+appears the moment the first note lands there.
 
 ---
 

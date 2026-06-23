@@ -157,11 +157,16 @@ CREATE TABLE topics (
 
 `store.ts`: `listTopics()`, `getTopic(slug)`, `createTopic(record)`, `updateTopic(slug, patch)`. JSON columns parsed/validated with zod on read.
 
-**`scaffold.ts` — `create_topic` side effects (transactional w/ rollback):**
+**`scaffold.ts` — `create_topic` side effects:**
 1. Insert the topic row.
-2. ObsidianAdapter: `PUT /vault/{Label}/_index.md` with conventions frontmatter (`domain: [slug]`, `type: meta`, `created`).
-3. PaperlessAdapter: `POST /tags/` to create tag `slug` if missing (skip on failure, log).
-4. Return a summary of what was created. If step 2 fails, roll back step 1.
+2. PaperlessAdapter: `POST /tags/` to create tag `slug` if missing (skip on failure, log).
+3. Return a summary of what was created.
+
+No vault write at create time: the topic's Obsidian folder is created lazily by the first note
+written into it. The Local REST API can only materialize a folder by `PUT`-ting a file into it and
+can't even list an empty folder, so an eager `_index.md` would be a stale placeholder duplicating the
+DB row — `listFolder`/`walk` treat a missing folder's 404 as "no notes". `delete_topic` flattens any
+notes in the folder back to the vault root; the emptied folder then disappears on its own.
 
 Seed: a one-off migration imports the existing `_meta/Domains/*.md` cards into rows (slugs house/health/finance/family/projects/hobbies/inbox already defined there).
 
@@ -299,7 +304,7 @@ services:
 - ✅ From Cowork, create a note via the tool; it round-trips and syncs to the laptop. Frontmatter is auto-applied with `agent-generated: true`. Path under `_Private/` is rejected.
 
 **M2 — Taxonomy + scaffolding.** SQLite store; `list/describe/create/update_topic`; seed-migrate `_meta` cards.
-- ✅ `create_topic("Car")` inserts the row, creates `Car/_index.md` with correct frontmatter, and (if Paperless reachable) creates tag `car`. `list_topics` returns the seeded domains. Rollback verified when the note write fails.
+- ✅ `create_topic("Car")` inserts the row and (if Paperless reachable) creates tag `car`; no vault write — the `Car/` folder is created lazily by the first note. `list_topics` returns the seeded domains. `list_notes` on a folderless topic returns empty (404 → `[]`), not an error.
 
 **M3 — Adapters + routed search.** Paperless + GitHub adapters; `search_knowledge`, `search_documents`, `get_document`, `get_related`.
 - ✅ `search_knowledge("SideAppV2", topic:"projects")` returns merged hits containing at least: a vault note from `SideAppV2/`, the repo README, and (if present) a Paperless project doc — each with a working citation URI. A downed source degrades gracefully (`routed_to` shows the attempt; call still succeeds).

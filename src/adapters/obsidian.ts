@@ -116,6 +116,10 @@ export class ObsidianAdapter implements Readable, Writable, Searchable, Taggable
   async listFolder(folder: string): Promise<NoteRef[]> {
     const clean = folder.replace(/\/+$/, '');
     const res = await this.request(`/vault/${this.vaultPath(clean)}/`);
+    // The Local REST API discovers folders by enumerating their files, so a folder with no notes
+    // (or one never materialized — folders are created lazily by the first note) 404s. That means
+    // "no notes here", not an error — return empty rather than throwing.
+    if (res.status === 404) return [];
     if (!res.ok) throw new Error(`Obsidian list failed (${res.status}) for ${folder}`);
     const data = (await res.json()) as { files?: string[] };
     const files = data.files ?? [];
@@ -133,6 +137,7 @@ export class ObsidianAdapter implements Readable, Writable, Searchable, Taggable
   async walk(root = ''): Promise<NoteRef[]> {
     const clean = root.replace(/\/+$/, '');
     const res = await this.request(`/vault/${clean ? `${this.vaultPath(clean)}/` : ''}`);
+    if (res.status === 404) return []; // empty/never-created folder — nothing to walk
     if (!res.ok) throw new Error(`Obsidian walk failed (${res.status}) for '${root}'`);
     const entries = ((await res.json()) as { files?: string[] }).files ?? [];
     const out: NoteRef[] = [];

@@ -13,12 +13,10 @@ class FakeObsidian implements Writable {
   readonly id = 'obsidian';
   readonly routeSchema = z.object({ folder: z.string().optional(), tag: z.string().optional() }).strict();
   notes = new Map<string, string>();
-  constructor(private readonly failCreate = false) {}
   async healthcheck() {
     return { ok: true };
   }
   async createNote(path: string, body: string): Promise<NoteContent> {
-    if (this.failCreate) throw new Error('node down');
     this.notes.set(path, body);
     return { path, frontmatter: {}, body };
   }
@@ -76,7 +74,7 @@ function makeCtx(obsidian: FakeObsidian, paperless?: FakePaperless): ServerConte
 }
 
 describe('scaffoldTopic', () => {
-  it('inserts the row, creates _index.md, and ensures the Paperless tag', async () => {
+  it('inserts the row and ensures the Paperless tag, with no vault write (folders are lazy)', async () => {
     const obs = new FakeObsidian();
     const paper = new FakePaperless();
     const ctx = makeCtx(obs, paper);
@@ -89,20 +87,11 @@ describe('scaffoldTopic', () => {
     });
 
     expect(res.created.row).toBe(true);
-    expect(res.created.indexNote).toBe('Car/_index.md');
-    expect(obs.notes.get('Car/_index.md')).toContain('type: meta');
+    expect(obs.notes.size).toBe(0); // no placeholder note — the folder is created by the first real note
     expect(res.created.tags).toContain('car');
     expect(paper.tags).toContain('car');
     expect(ctx.store.hasTopic('car')).toBe(true);
     expect(ctx.store.getTopic('car')?.persona).toMatch(/assisting with Car/);
-  });
-
-  it('rolls back the row when the vault scaffold fails', async () => {
-    const ctx = makeCtx(new FakeObsidian(true));
-    await expect(
-      scaffoldTopic(ctx, { slug: 'car', label: 'Car', sources: { obsidian: { folder: 'Car' } } }),
-    ).rejects.toThrow(/rolled back/);
-    expect(ctx.store.hasTopic('car')).toBe(false);
   });
 
   it('degrades (warns, does not fail) when Paperless tag creation fails', async () => {
@@ -119,7 +108,7 @@ describe('scaffoldTopic', () => {
 });
 
 describe('unscaffoldTopic', () => {
-  it('deletes the row + _index.md and moves other notes to root with domain cleared', async () => {
+  it('deletes the row and moves notes to root with domain cleared', async () => {
     const obs = new FakeObsidian();
     const ctx = makeCtx(obs);
     await scaffoldTopic(ctx, { slug: 'car', label: 'Car', sources: { obsidian: { folder: 'Car' } } });
@@ -128,7 +117,6 @@ describe('unscaffoldTopic', () => {
     const res = await unscaffoldTopic(ctx, ctx.store.getTopic('car')!);
 
     expect(ctx.store.hasTopic('car')).toBe(false);
-    expect(obs.notes.has('Car/_index.md')).toBe(false);
     expect(obs.notes.has('Car/Insurance.md')).toBe(false);
     expect(obs.notes.has('Insurance.md')).toBe(true);
     expect(parseNote(obs.notes.get('Insurance.md')!).frontmatter.domain).toBeUndefined();

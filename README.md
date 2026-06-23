@@ -71,15 +71,18 @@ so the rollup never widens what can leave the box.
 You're not locked to the seed topics. One `create_topic` call:
 
 1. Registers the topic in the store with its routing rules and source config
-2. Scaffolds the vault — creates the folder and `_index.md` with correct frontmatter (skipped with a
-   warning if the Obsidian adapter is unavailable, topic still registers)
+2. Ensures the topic's tags across every tag-write source (e.g. Paperless)
 3. Makes the topic immediately queryable via `search_knowledge`
+
+The topic's Obsidian folder is created lazily by the first note written into it — no placeholder
+note is scaffolded (the Local REST API can't create or even list an empty folder, so an eager
+`_index.md` would only be a stale duplicate of the DB record).
 
 ```jsonc
 // create_topic({ slug: "car", label: "Car & Maintenance",
 //                routes_when: "car service, insurance, fuel, …",
 //                sensitivity: "normal" })
-// → vault "Car/" + "Car/_index.md" created; topic live on next search
+// → topic registered + tags ensured; "Car/" folder appears on the first note, live on next search
 ```
 
 Topics can be refined later with `update_topic` — adjust `routes_when`, add Paperless tags, link

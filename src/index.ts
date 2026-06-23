@@ -8,8 +8,8 @@ import { log } from './logging.js';
 async function main(): Promise<void> {
   const loaded = loadConfig();
   const ctx = buildContext(loaded);
-  // Topics are created only through the agent (`create_topic`), which scaffolds the vault.
-  // No startup seeding — that produced rows pointing at folders with no `_index.md`.
+  // Topics are created only through the agent (`create_topic`); their Obsidian folders are created
+  // lazily by the first note written into them. No startup seeding.
 
   if (loaded.config.MCP_TRANSPORT === 'stdio') {
     const server = createServer(ctx);

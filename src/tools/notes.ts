@@ -28,7 +28,7 @@ export const getNote: ToolFactory = (ctx: ServerContext): ToolDef => ({
   config: {
     title: 'Get note',
     description: 'Read a single vault note by path. Returns parsed frontmatter and body.',
-    inputSchema: { path: z.string().describe('Vault-relative path, e.g. "House/_index.md"') },
+    inputSchema: { path: z.string().describe('Vault-relative path, e.g. "House/Boiler.md"') },
   },
   handler: (args) =>
     guard(async () => {

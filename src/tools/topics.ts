@@ -47,13 +47,14 @@ export const createTopic: ToolFactory = (ctx: ServerContext): ToolDef => ({
   config: {
     title: 'Create topic',
     description:
-      'Register a topic and scaffold the vault: inserts the row, creates <folder>/_index.md ' +
-      'with conventions frontmatter, and ensures the topic tags across every tag-write adapter. ' +
+      'Register a topic: inserts the row and ensures the topic tags across every tag-write adapter. ' +
+      "The topic's Obsidian folder is created lazily by the first note written into it (no placeholder " +
+      'note is scaffolded). ' +
       'The canonical `tags` are auto-projected as the search filter on tag-write sources (e.g. ' +
       'Paperless gets `sources.paperless.tags = tags`); only pass an explicit `sources.paperless.tags` ' +
       'to override — do NOT set it to the slug. Call `list_tags` first and REUSE existing tag names so ' +
       'the topic routes to documents that are already tagged. ' +
-      'Rolls back the row if the vault scaffold fails. Draft a 2-4 sentence `persona` for this ' +
+      'Draft a 2-4 sentence `persona` for this ' +
       'domain (voice, priorities, what to double-check, how to cite) — if omitted, a template is used. ' +
       'After creating, use `scan_vault` and `search_knowledge` to find existing notes that belong here, ' +
       'then `tag_resource` (add the topic tags) or `move_note` (re-file into the folder) to reclassify them. ' +
@@ -143,9 +144,9 @@ export const deleteTopic: ToolFactory = (ctx: ServerContext): ToolDef => ({
   config: {
     title: 'Delete topic',
     description:
-      'Delete a topic: remove its taxonomy row, delete <folder>/_index.md, and move every other ' +
-      'note in the folder back to the vault root (clearing each `domain` so they become re-fileable ' +
-      'orphans; a name collision at the root is skipped, never overwritten). Requires `confirm: true`. ' +
+      'Delete a topic: remove its taxonomy row and move every note in its folder back to the vault ' +
+      'root (clearing each `domain` so they become re-fileable orphans; a name collision at the root ' +
+      'is skipped, never overwritten). The emptied folder disappears on its own. Requires `confirm: true`. ' +
       'Refuses if the topic has sub-topics — delete those first (orphaning a sub-topic from a ' +
       '`high`-sensitivity parent would silently drop its protection). Tags are left in place.',
     inputSchema: {
