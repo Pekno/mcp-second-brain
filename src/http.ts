@@ -2,7 +2,7 @@ import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { ServerContext } from './context.js';
 import { createServer } from './server.js';
-import { buildGraph, topicResources, UI_HTML } from './ui.js';
+import { buildGraph, topicResources, UI_HTML, UI_DENIED_HTML } from './ui.js';
 import { createVerifier, type TokenVerifier } from './oauth.js';
 import { createUiGate, type UiGate } from './ipallow.js';
 import { log } from './logging.js';
@@ -104,10 +104,16 @@ async function handle(
   }
 
   // Read-only web dashboard — always on in http mode (this handler only runs under http transport).
-  // The static shell carries no data and is unauthenticated; the /ui/api/* data endpoints share the
-  // same auth gate as /mcp.
+  // The shell and the /ui/api/* data endpoints share the same gate as /mcp, so a blocked visitor
+  // gets the "not allowed" page (403) instead of the dashboard shell that would only 401 on its
+  // first data fetch.
   if (method === 'GET' && path.startsWith('/ui')) {
     if (path === '/ui' || path === '/ui/') {
+      if (!auth.uiGate?.allows(req) && !(await authOk(auth, req.headers.authorization))) {
+        res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(UI_DENIED_HTML);
+        return;
+      }
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(UI_HTML);
       return;

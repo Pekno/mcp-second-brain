@@ -97,4 +97,18 @@ describe('http /ui/api gating by ip allowlist', () => {
     });
     expect(withToken.status).toBe(200);
   });
+
+  it('serves the dashboard shell from an allowed IP, the "not allowed" page otherwise', async () => {
+    await start({ UI_ALLOW_CIDR: '127.0.0.1/32, ::1/128' });
+    const allowed = await fetch(`${base}/ui`);
+    expect(allowed.status).toBe(200);
+    expect(await allowed.text()).toContain('taxonomy graph');
+  });
+
+  it('serves the "not allowed" page (403) when the IP is not allowed', async () => {
+    await start({ UI_ALLOW_CIDR: '10.0.0.0/8' });
+    const denied = await fetch(`${base}/ui`);
+    expect(denied.status).toBe(403);
+    expect(await denied.text()).toContain('Access not allowed');
+  });
 });

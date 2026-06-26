@@ -203,83 +203,102 @@ export async function topicResources(
   };
 }
 
-// The page. Vanilla JS + vis-network from CDN — no npm dep, no build step. The inner script avoids
-// backtick template literals and ${} so it nests cleanly inside this template literal.
+// The page. Self-contained vanilla JS — a canvas force-directed graph (no CDN, no npm dep, no build
+// step), ported from the Brain Graph design handoff. The inner script avoids backtick template
+// literals and ${} so it nests cleanly inside this template literal; JS-built markup never embeds a
+// quoted font-family (those collide with the style="" attribute) — Space Grotesk inherits from body,
+// IBM Plex Mono comes via the .mono / .eyebrow classes.
 export const UI_HTML = `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Second Brain — taxonomy</title>
-<script src="https://unpkg.com/vis-network@9.1.9/standalone/umd/vis-network.min.js"></script>
+<title>Second Brain — taxonomy graph</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
   :root { color-scheme: dark; }
-  * { box-sizing: border-box; }
-  body { margin: 0; font: 14px/1.5 system-ui, sans-serif; background: #14171c; color: #e6e6e6; }
-  #bar { display: flex; gap: 8px; align-items: center; padding: 8px 12px; background: #1b1f26; border-bottom: 1px solid #2a2f38; }
-  #bar h1 { font-size: 15px; margin: 0 auto 0 0; font-weight: 600; }
-  #bar input { background: #0e1116; color: #e6e6e6; border: 1px solid #2a2f38; border-radius: 6px; padding: 5px 8px; width: 280px; }
-  #bar button { background: #2f6b3f; color: #fff; border: 0; border-radius: 6px; padding: 6px 12px; cursor: pointer; }
-  #wrap { display: flex; height: calc(100vh - 49px); }
-  #graph { flex: 1; min-width: 0; }
-  #panel { width: 380px; border-left: 1px solid #2a2f38; background: #1b1f26; padding: 16px; overflow-y: auto; }
-  #panel h2 { margin: 0 0 4px; font-size: 17px; }
-  #panel .muted { color: #8a93a0; font-size: 12px; }
-  .badge { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 10px; margin-right: 4px; }
-  .b-high { background: #5b2333; color: #ffb3bb; }
-  .b-normal { background: #1f3a5f; color: #b9d6ff; }
-  .b-ext { background: #7a5c1e; color: #ffe2a8; }
-  .b-local { background: #2f6b3f; color: #bff0cc; }
-  .chip { display: inline-block; background: #2a2f38; border-radius: 10px; padding: 1px 8px; margin: 2px 3px 2px 0; font-size: 12px; }
-  .persona { background: #0e1116; border: 1px solid #2a2f38; border-radius: 8px; padding: 10px; margin: 10px 0; font-style: italic; color: #cdd3da; }
-  .src { margin-top: 14px; border-top: 1px solid #2a2f38; padding-top: 10px; }
-  .src h3 { margin: 0 0 6px; font-size: 14px; }
-  .src ul { list-style: none; margin: 6px 0 0; padding: 0; }
-  .src li { margin: 0 0 8px; }
-  .src a { color: #7ab8ff; text-decoration: none; }
-  .src a:hover { text-decoration: underline; }
-  .src code { font-size: 11px; color: #8a93a0; word-break: break-all; }
-  .ex { color: #9aa3af; font-size: 12px; margin-top: 2px; }
-  .gated { color: #ffb3bb; }
-  .loading { color: #8a93a0; }
-  #bar label { font-size: 12px; color: #cdd3da; display: flex; align-items: center; gap: 4px; cursor: pointer; }
-  #graph { position: relative; }
-  #legend { position: absolute; left: 12px; bottom: 12px; z-index: 5; pointer-events: none;
-    background: rgba(20, 23, 28, 0.92); border: 1px solid #2a2f38; border-radius: 8px; padding: 8px 10px; font-size: 11px; color: #cdd3da; }
-  #legend .row { display: flex; align-items: center; gap: 7px; margin: 3px 0; }
-  #legend .sw { width: 13px; height: 13px; flex: none; }
-  #legend .box { border-radius: 3px; }
-  #legend .dia { width: 11px; height: 11px; transform: rotate(45deg); }
-  #legend .dot { width: 11px; height: 11px; border-radius: 50%; }
-  #legend .ln { width: 16px; border-top: 2px dashed #e05260; }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:#070a0f;color:#e7edf3;font-family:"Space Grotesk",system-ui,sans-serif}
+  button,input{font-family:inherit;color:inherit}
+  ::selection{background:rgba(94,233,216,.25)}
+  ::-webkit-scrollbar{width:9px;height:9px}
+  ::-webkit-scrollbar-thumb{background:#1b2430;border-radius:5px}
+  ::-webkit-scrollbar-track{background:transparent}
+  input::placeholder{color:#4b5663}
+  #q:focus{border-color:#2f6f6a}
+  a{color:#7fd8ff}
+  a:hover{text-decoration:underline}
+  .mono{font-family:'IBM Plex Mono',monospace}
+  .eyebrow{font-family:'IBM Plex Mono',monospace;font-weight:600;font-size:10px;line-height:1;letter-spacing:.16em;color:#4f5b69;text-transform:uppercase}
+  .srow:hover{background:#0f1620}
+  .subrow{transition:all .15s}
+  .subrow:hover{border-color:#2a3a44 !important;background:#0d1620 !important}
+  .pill{transition:all .15s}
+  .pill:hover{border-color:#2a3a44 !important}
+  @keyframes brainpulse{0%,100%{opacity:.55;transform:scale(1)}50%{opacity:1;transform:scale(1.25)}}
+  @keyframes fadein{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 </style>
 </head>
 <body>
-<div id="bar">
-  <h1>Second Brain — taxonomy</h1>
-  <label><input type="checkbox" id="showtags" /> Tags</label>
-</div>
-<div id="wrap">
-  <div id="graph">
-    <div id="legend">
-      <div class="row"><span class="sw box" style="background:#1f3a5f;border:1px solid #4a90d9"></span> Topic</div>
-      <div class="row"><span class="sw box" style="background:#5b2333;border:1px solid #e05260"></span> High-sensitivity topic 🔒</div>
-      <div class="row"><span class="sw dia" style="background:#2f6b3f"></span> Local source (vault)</div>
-      <div class="row"><span class="sw dia" style="background:#7a5c1e"></span> External source</div>
-      <div class="row"><span class="sw dot" style="background:#555"></span> Tag</div>
-      <div class="row"><span class="ln" style="border-top-style:solid;border-color:#9a7ad9"></span> parent → sub-topic</div>
-      <div class="row"><span class="ln"></span> gated — blocked for 🔒 topics</div>
-      <div class="row" style="color:#8a93a0">(n) = number of topics linked</div>
+<div style="display:flex;flex-direction:column;height:100vh;width:100vw;overflow:hidden;background:#070a0f">
+
+  <header style="display:flex;align-items:center;gap:20px;height:60px;flex:none;padding:0 18px;background:#0a0e15;border-bottom:1px solid #151c26;z-index:10">
+    <div style="display:flex;align-items:center;gap:11px;min-width:0">
+      <div style="width:11px;height:11px;border-radius:50%;background:#5ee9d8;box-shadow:0 0 14px #38d6c6,0 0 4px #fff;animation:brainpulse 2.6s ease-in-out infinite;flex:none"></div>
+      <div style="line-height:1.1;min-width:0">
+        <div style="font-weight:700;font-size:14px;line-height:1;letter-spacing:.14em">SECOND BRAIN</div>
+        <div class="mono" style="font-weight:500;font-size:10px;line-height:1.4;color:#5b6776;letter-spacing:.1em;margin-top:3px">TAXONOMY&nbsp;GRAPH</div>
+      </div>
     </div>
-  </div>
-  <div id="panel"><p class="muted">Click a node to inspect it. Topic nodes load their files on click.</p></div>
+
+    <div style="position:relative;flex:1;max-width:420px;margin-left:6px">
+      <span style="position:absolute;left:12px;top:50%;transform:translateY(-50%);width:13px;height:13px;border:1.6px solid #46535f;border-radius:50%;box-shadow:5px 5px 0 -4.5px #46535f;pointer-events:none"></span>
+      <input id="q" placeholder="Search topics, tags, sources…" autocomplete="off" style="width:100%;background:#0e141d;border:1px solid #1a232f;border-radius:9px;font-weight:500;font-size:13px;padding:9px 12px 9px 34px;outline:none" />
+    </div>
+
+    <div id="modes" style="display:flex;gap:2px;background:#0b1017;border:1px solid #1a232f;border-radius:10px;padding:3px;flex:none"></div>
+  </header>
+
+  <main style="display:flex;flex:1;min-height:0">
+    <div id="graphwrap" style="position:relative;flex:1;min-width:0;overflow:hidden;background:radial-gradient(120% 120% at 50% 40%,#0a0f16 0%,#070a0f 70%)">
+      <canvas id="cv" style="position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab"></canvas>
+
+      <div style="position:absolute;top:14px;left:14px;display:flex;flex-direction:column;gap:7px;z-index:5">
+        <div class="eyebrow" style="margin:0 0 1px 2px">Filter</div>
+        <div id="chips" style="display:flex;flex-direction:column;gap:7px;align-items:flex-start"></div>
+      </div>
+
+      <div style="position:absolute;left:14px;bottom:14px;z-index:5;background:rgba(8,11,16,.82);border:1px solid #161d27;border-radius:10px;padding:10px 12px;font-weight:500;font-size:11px;line-height:1;color:#8a97a6;backdrop-filter:blur(6px)">
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:7px"><span style="width:11px;height:11px;border-radius:50%;background:#38d6c6;box-shadow:0 0 8px #38d6c6"></span>Topic</div>
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:7px"><span style="width:11px;height:11px;border-radius:50%;background:#ff6b7d;box-shadow:0 0 8px #ff6b7d"></span>High&#8209;sensitivity&nbsp;🔒</div>
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:7px"><span style="width:9px;height:9px;border-radius:50%;background:#4ade9a;box-shadow:0 0 8px #4ade9a"></span>Local source</div>
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:7px"><span style="width:9px;height:9px;border-radius:50%;background:#f5b454;box-shadow:0 0 8px #f5b454"></span>External source</div>
+        <div style="display:flex;align-items:center;gap:8px"><span style="width:7px;height:7px;border-radius:50%;background:#b78cff;box-shadow:0 0 7px #b78cff"></span>Tag</div>
+      </div>
+
+      <div class="mono" style="position:absolute;right:16px;bottom:14px;z-index:5;font-weight:500;font-size:11px;line-height:1;color:#3f4956;letter-spacing:.04em">scroll&nbsp;to&nbsp;zoom&nbsp;·&nbsp;drag&nbsp;to&nbsp;pan&nbsp;·&nbsp;click&nbsp;a&nbsp;node</div>
+    </div>
+
+    <aside id="panel" style="width:384px;flex:none;border-left:1px solid #151c26;background:#090d13;overflow-y:auto;padding:22px 22px 40px"></aside>
+  </main>
 </div>
+
 <script>
 (function () {
-  var panel = document.getElementById('panel');
-  var nodeMap = {};
-  var allEdges = [];
-  var netNodes, netEdges, tagsVisible = false;
+  var GRAPH = '/ui/api/graph', TOPIC = '/ui/api/topic/';
+  var ACCENT = '#38d6c6';          // Teal accent (topic nodes)
+  var PULSES = true, CALM = false;  // motion: Lively
+
+  // Presentation copy for the known adapters. UI-only — the backend stays source-agnostic; an
+  // unregistered/unknown id falls back to a generic label + description.
+  var ADAPTER_META = {
+    obsidian: { label: 'Obsidian', unit: 'notes', external: false, desc: 'Your notes — full read / write over the Local REST API. The only source that can be written to; conventions are auto-applied on every write.' },
+    paperless: { label: 'Paperless', unit: 'documents', external: true, desc: 'Documents — read & gather over the Paperless REST API. Blocked from high-sensitivity topics by the code-enforced gate.' },
+    github: { label: 'GitHub', unit: 'items', external: true, desc: 'Repos — read & gather over the GitHub REST API. Blocked from high-sensitivity topics by the code-enforced gate.' }
+  };
+  function ameta(id) { return ADAPTER_META[id] || { label: id.charAt(0).toUpperCase() + id.slice(1), unit: 'items', desc: 'Read & gather over its REST API.' }; }
 
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
@@ -292,140 +311,395 @@ export const UI_HTML = `<!doctype html>
       return r.json();
     });
   }
+  function parentSlug(s) { return s.indexOf('/') < 0 ? null : s.split('/').slice(0, -1).join('/'); }
+  function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
 
-  function visNode(n) {
-    if (n.type === 'topic') {
-      var high = n.sensitivity === 'high';
-      return { id: n.id, label: (high ? '\\uD83D\\uDD12 ' : '') + n.label, shape: 'box',
-        color: { background: high ? '#5b2333' : '#1f3a5f', border: high ? '#e05260' : '#4a90d9' },
-        font: { color: '#fff' } };
-    }
-    if (n.type === 'adapter') {
-      var local = n.external === false;
-      return { id: n.id, label: n.label + ' (' + n.count + ')', shape: 'diamond', size: 16,
-        color: { background: local ? '#2f6b3f' : '#7a5c1e', border: '#ccc' }, font: { color: '#fff' } };
-    }
-    return { id: n.id, label: n.label + ' (' + n.count + ')', shape: 'dot', size: 8,
-      color: { background: '#555', border: '#888' }, font: { color: '#aab', size: 11 } };
-  }
-  function visEdge(e, i) {
-    var b = { id: 'e' + i, from: e.from, to: e.to, kind: e.kind };
-    if (e.kind === 'tag') { b.color = { color: '#3a4150' }; b.width = 1; return b; }
-    if (e.kind === 'parent') { b.color = { color: '#9a7ad9' }; b.width = 2; b.arrows = 'to'; return b; }
-    if (e.gated) { b.label = '\\uD83D\\uDD12 gated'; b.dashes = true; b.color = { color: '#e05260' }; b.font = { color: '#e05260', size: 10 }; return b; }
-    if (e.present === false) { b.dashes = true; b.color = { color: '#555' }; return b; }
-    b.color = { color: '#5a7a9a' }; b.width = 2; return b;
-  }
+  // ---- state ----
+  var nodes = [], edges = [], byId = {}, topicSlug = {};
+  var state = { mode: 'neural', query: '', selectedId: null, filters: { high: true, local: true, external: true, tags: true } };
+  var cam = { x: 0, y: 0, zoom: 0.82 }, hover = null, anchors = {};
+  var canvas, cctx, graphEl, panel, cw = 1, ch = 1, dpr = 1, raf = null, ro = null;
 
-  function topicsFor(nodeId, kind) {
-    return allEdges.filter(function (e) { return e.to === nodeId && e.kind === kind; })
-      .map(function (e) { return e.from.replace('topic:', ''); });
-  }
-
-  function showPanel(n) {
-    if (n.type === 'adapter') {
-      var ts = topicsFor(n.id, 'source');
-      panel.innerHTML = '<h2>' + esc(n.label) + '</h2>' +
-        '<span class="badge ' + (n.external === false ? 'b-local">local' : 'b-ext">external') + '</span>' +
-        '<p class="muted">Routed to by ' + n.count + ' topic(s).</p>' +
-        '<div>' + ts.map(function (s) { return '<span class="chip">' + esc(s) + '</span>'; }).join('') + '</div>';
-      return;
-    }
-    if (n.type === 'tag') {
-      var tt = topicsFor(n.id, 'tag');
-      panel.innerHTML = '<h2>' + esc(n.label) + '</h2>' +
-        '<p class="muted">Carried by ' + n.count + ' topic(s).</p>' +
-        '<div>' + tt.map(function (s) { return '<span class="chip">' + esc(s) + '</span>'; }).join('') + '</div>';
-      return;
-    }
-    // topic
-    var high = n.sensitivity === 'high';
-    panel.innerHTML = '<h2>' + esc(n.label) + '</h2>' +
-      '<span class="badge ' + (high ? 'b-high">high' : 'b-normal">normal') + '</span>' +
-      '<span class="muted">' + esc(n.slug) + '</span>' +
-      '<div class="src"><p class="loading">Loading sources\\u2026</p></div>';
-    api('/ui/api/topic/' + encodeURIComponent(n.slug)).then(renderTopic).catch(function (err) {
-      panel.querySelector('.src').innerHTML = '<p class="gated">' + esc(err.message) + '</p>';
-    });
-  }
-
-  function renderTopic(t) {
-    if (t.error) { panel.querySelector('.src').innerHTML = '<p class="gated">' + esc(t.error) + '</p>'; return; }
-    var html = '';
-    if (t.routes_when) { html += '<p class="muted">Routes when: ' + esc(t.routes_when) + '</p>'; }
-    if (t.tags && t.tags.length) { html += '<div>' + t.tags.map(function (g) { return '<span class="chip">#' + esc(g) + '</span>'; }).join('') + '</div>'; }
-    if (t.persona) { html += '<div class="persona">' + esc(t.persona) + '</div>'; }
-    (t.sources || []).forEach(function (s) {
-      html += '<div class="src"><h3>' + esc(s.adapterId) + statusNote(s) + '</h3>';
-      if (s.items && s.items.length) {
-        html += '<ul>' + s.items.map(renderItem).join('') + '</ul>';
-      } else if (!s.warning && !s.gated && s.available) {
-        var f = s.filter && Object.keys(s.filter).length ? ' (filter: ' + esc(JSON.stringify(s.filter)) + ')' : '';
-        html += '<p class="muted">No results' + f + '.</p>';
+  // ---- graph ingest: derive the render props the design computes (high / sub / radius) ----
+  function ingest(g) {
+    nodes = []; edges = []; byId = {}; topicSlug = {};
+    var subCount = {};
+    g.nodes.forEach(function (n) { if (n.type === 'topic') { var p = parentSlug(n.slug); if (p) subCount[p] = (subCount[p] || 0) + 1; } });
+    g.nodes.forEach(function (n) {
+      var node = { id: n.id, type: n.type, label: n.label };
+      if (n.type === 'topic') {
+        node.slug = n.slug; node.high = n.sensitivity === 'high'; node.sub = n.slug.indexOf('/') >= 0;
+        var r = node.sub ? 16 : 23 + Math.min(8, (subCount[n.slug] || 0) * 2);
+        node.r = r; node.glow = r * 1.1; topicSlug[n.slug] = node;
+      } else if (n.type === 'adapter') {
+        node.adId = n.id.indexOf('adapter:') === 0 ? n.id.slice(8) : n.id;
+        node.external = n.external; node.count = n.count || 0; node.r = 15; node.glow = 17;
+      } else {
+        node.name = n.label.charAt(0) === '#' ? n.label.slice(1) : n.label;
+        node.count = n.count || 0; node.r = 8; node.glow = 11;
       }
-      html += '</div>';
+      nodes.push(node);
     });
-    var existing = panel.innerHTML.split('<div class="src">')[0];
-    panel.innerHTML = existing + html;
+    g.edges.forEach(function (e) {
+      edges.push({ from: e.from, to: e.to, kind: e.kind, gated: !!e.gated, present: e.present !== false, seed: Math.random() });
+    });
+    nodes.forEach(function (n) { byId[n.id] = n; });
   }
 
-  function statusNote(s) {
-    if (!s.available) { return ' <span class="muted">(not configured)</span>'; }
-    if (s.gated) { return ' <span class="gated">\\uD83D\\uDD12 gated (high-sensitivity, never queried)</span>'; }
-    if (s.warning) { return ' <span class="gated">unavailable: ' + esc(s.warning) + '</span>'; }
-    var c = s.count != null ? (' \\u2014 ' + s.count + (s.capped ? '+ ' : ' ') + 'match' + (s.count === 1 ? '' : 'es')) : '';
-    return '<span class="muted">' + c + '</span>';
+  function computeAnchors() {
+    var N = nodes, TAU = Math.PI * 2;
+    var tops = N.filter(function (n) { return n.type === 'topic' && !n.sub; });
+    var subs = N.filter(function (n) { return n.type === 'topic' && n.sub; });
+    var ads = N.filter(function (n) { return n.type === 'adapter'; });
+    var tgs = N.filter(function (n) { return n.type === 'tag'; });
+    var con = {}, ang = {};
+    tops.forEach(function (n, i) { var a = i / tops.length * TAU - Math.PI / 2; ang[n.id] = a; con[n.id] = { x: Math.cos(a) * 240, y: Math.sin(a) * 240 }; });
+    var byPar = {}; subs.forEach(function (n) { var p = 'topic:' + parentSlug(n.slug); (byPar[p] = byPar[p] || []).push(n); });
+    Object.keys(byPar).forEach(function (p) { var arr = byPar[p], base = ang[p] || 0; arr.forEach(function (n, k) { var off = (k - (arr.length - 1) / 2) * 0.55, a = base + off; con[n.id] = { x: Math.cos(a) * 385, y: Math.sin(a) * 385 }; }); });
+    ads.forEach(function (n, i) { var a = i / ads.length * TAU + 0.5; con[n.id] = { x: Math.cos(a) * 545, y: Math.sin(a) * 545 }; });
+    tgs.forEach(function (n, i) { var a = i / tgs.length * TAU; con[n.id] = { x: Math.cos(a) * 680, y: Math.sin(a) * 680 }; });
+    var lin = {};
+    function place(arr, x, gap) { arr.forEach(function (n, i) { lin[n.id] = { x: x, y: (i - (arr.length - 1) / 2) * gap }; }); }
+    place(tops, -400, 108); place(subs, -150, 92); place(ads, 150, 150); place(tgs, 420, 40);
+    anchors = { constellation: con, lineage: lin };
   }
 
-  function renderItem(it) {
-    var isUrl = /^https?:\\/\\//.test(it.uri);
-    var head = isUrl
-      ? '<a href="' + esc(it.uri) + '" target="_blank" rel="noreferrer">' + esc(it.title) + '</a>'
-      : esc(it.title) + ' <code>' + esc(it.uri) + '</code>';
-    var ex = it.excerpt ? '<div class="ex">' + esc(it.excerpt) + '</div>' : '';
-    return '<li>' + head + ex + '</li>';
+  function initPositions() { nodes.forEach(function (n) { var a = Math.random() * 6.283, r = 70 + Math.random() * 200; n.x = Math.cos(a) * r; n.y = Math.sin(a) * r; n.vx = 0; n.vy = 0; }); }
+
+  function visible(n) { var f = state.filters; if (n.type === 'tag') return f.tags; if (n.type === 'adapter') return n.external ? f.external : f.local; if (n.type === 'topic' && n.high) return f.high; return true; }
+  function matchNode(n, q) { if (!q) return true; var s = ''; if (n.type === 'topic') s = n.label + ' ' + n.slug; else if (n.type === 'adapter') s = n.adId; else s = '#' + n.name; return s.toLowerCase().indexOf(q) >= 0; }
+
+  // ---- canvas ----
+  function setupCanvas() {
+    var c = canvas; if (!c) return; cctx = c.getContext('2d');
+    function fit() { var el = graphEl || c, r = el.getBoundingClientRect(); cw = Math.max(1, r.width); ch = Math.max(1, r.height); dpr = Math.min(2, window.devicePixelRatio || 1); c.width = cw * dpr; c.height = ch * dpr; }
+    fit(); ro = new ResizeObserver(fit); ro.observe(graphEl || c);
+  }
+  function s2w(px, py) { return { x: (px - cw / 2) / cam.zoom + cam.x, y: (py - ch / 2) / cam.zoom + cam.y }; }
+  function hit(px, py) { var w = s2w(px, py), best = null, bd = 1e9; for (var i = 0; i < nodes.length; i++) { var n = nodes[i]; if (!visible(n)) continue; var d = Math.hypot(n.x - w.x, n.y - w.y); if (d < n.r + 7 && d < bd) { bd = d; best = n; } } return best; }
+
+  function bindEvents() {
+    var c = canvas; if (!c) return;
+    c.addEventListener('wheel', function (e) {
+      e.preventDefault();
+      var r = c.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+      var before = s2w(mx, my); var f = Math.exp(-e.deltaY * 0.0012);
+      cam.zoom = clamp(cam.zoom * f, 0.3, 2.6);
+      var after = s2w(mx, my); cam.x += before.x - after.x; cam.y += before.y - after.y;
+    }, { passive: false });
+    var down = false, moved = 0, last = null;
+    c.addEventListener('mousedown', function (e) { down = true; moved = 0; var r = c.getBoundingClientRect(); last = { x: e.clientX - r.left, y: e.clientY - r.top }; });
+    window.addEventListener('mousemove', function (e) {
+      var r = c.getBoundingClientRect(), ox = e.clientX - r.left, oy = e.clientY - r.top;
+      if (down) { var dx = (ox - last.x) / cam.zoom, dy = (oy - last.y) / cam.zoom; cam.x -= dx; cam.y -= dy; moved += Math.abs(dx) + Math.abs(dy); last = { x: ox, y: oy }; c.style.cursor = 'grabbing'; }
+      else { var inside = ox >= 0 && oy >= 0 && ox <= r.width && oy <= r.height; var n = inside ? hit(ox, oy) : null; hover = n ? n.id : null; c.style.cursor = n ? 'pointer' : 'grab'; }
+    });
+    window.addEventListener('mouseup', function (e) {
+      if (down && moved < 5) { var r = c.getBoundingClientRect(); var n = hit(e.clientX - r.left, e.clientY - r.top); selectNode(n ? n.id : null); }
+      down = false; c.style.cursor = 'grab';
+    });
   }
 
-  // Hide/show the tag layer (nodes + their edges) without re-laying-out the graph.
-  function applyTagVisibility() {
-    if (!netNodes) { return; }
-    var nodeUpd = [];
-    for (var id in nodeMap) { if (nodeMap[id].type === 'tag') { nodeUpd.push({ id: id, hidden: !tagsVisible }); } }
-    netNodes.update(nodeUpd);
-    netEdges.update(netEdges.get()
-      .filter(function (e) { return e.kind === 'tag'; })
-      .map(function (e) { return { id: e.id, hidden: !tagsVisible }; }));
+  // ---- physics: repulsion + (neural) spring/centering or (constellation/lineage) anchor pull ----
+  function tick() {
+    if (!nodes.length) return;
+    var mode = state.mode, an = mode !== 'neural' ? anchors[mode] : null;
+    var vis = nodes.filter(visible), i, j, n;
+    for (i = 0; i < vis.length; i++) { vis[i].fx = 0; vis[i].fy = 0; }
+    var rep = CALM ? 6000 : 9500;
+    for (i = 0; i < vis.length; i++) {
+      for (j = i + 1; j < vis.length; j++) {
+        var a = vis[i], b = vis[j]; var dx = a.x - b.x, dy = a.y - b.y; var d2 = dx * dx + dy * dy;
+        if (d2 < 1) d2 = 1; if (d2 > 110000) continue;
+        var d = Math.sqrt(d2), f = rep / d2, ux = dx / d, uy = dy / d;
+        a.fx += ux * f; a.fy += uy * f; b.fx -= ux * f; b.fy -= uy * f;
+      }
+    }
+    if (!an) {
+      for (i = 0; i < edges.length; i++) {
+        var e = edges[i], A = byId[e.from], B = byId[e.to]; if (!A || !B || !visible(A) || !visible(B)) continue;
+        var rest = e.kind === 'parent' ? 115 : e.kind === 'tag' ? 78 : 135;
+        var ex = B.x - A.x, ey = B.y - A.y, ed = Math.sqrt(ex * ex + ey * ey) || 1, ef = (ed - rest) * 0.015, eux = ex / ed, euy = ey / ed;
+        A.fx += eux * ef; A.fy += euy * ef; B.fx -= eux * ef; B.fy -= euy * ef;
+      }
+      for (i = 0; i < vis.length; i++) { n = vis[i]; n.fx += -n.x * 0.0016; n.fy += -n.y * 0.0016; }
+    } else {
+      for (i = 0; i < vis.length; i++) { n = vis[i]; var aa = an[n.id]; if (aa) { n.fx += (aa.x - n.x) * 0.06; n.fy += (aa.y - n.y) * 0.06; } }
+    }
+    var damp = CALM ? 0.80 : 0.86;
+    for (i = 0; i < vis.length; i++) { n = vis[i]; n.vx = (n.vx + n.fx) * damp; n.vy = (n.vy + n.fy) * damp; var sp = Math.hypot(n.vx, n.vy); if (sp > 8) { n.vx *= 8 / sp; n.vy *= 8 / sp; } n.x += n.vx; n.y += n.vy; }
   }
 
-  function loadGraph() {
-    panel.innerHTML = '<p class="loading">Loading graph\\u2026</p>';
-    api('/ui/api/graph').then(function (g) {
-      nodeMap = {};
-      g.nodes.forEach(function (n) { nodeMap[n.id] = n; });
-      allEdges = g.edges;
-      netNodes = new vis.DataSet(g.nodes.map(visNode));
-      netEdges = new vis.DataSet(g.edges.map(visEdge));
-      applyTagVisibility(); // tags off by default — declutter single-topic noise
-      var net = new vis.Network(document.getElementById('graph'), { nodes: netNodes, edges: netEdges }, {
-        physics: { stabilization: true, barnesHut: { springLength: 130 } },
-        interaction: { hover: true }
-      });
-      net.on('click', function (params) {
-        if (!params.nodes.length) { return; }
-        showPanel(nodeMap[params.nodes[0]]);
-      });
-      panel.innerHTML = '<p class="muted">Click a node. Topic nodes load their files on click.</p>';
+  // ---- draw ----
+  function colorFor(n) { if (n.type === 'topic') return n.high ? '#ff6b7d' : ACCENT; if (n.type === 'adapter') return n.external ? '#f5b454' : '#4ade9a'; return '#b78cff'; }
+  function hexA(h, a) { var x = h.replace('#', ''); return 'rgba(' + parseInt(x.slice(0, 2), 16) + ',' + parseInt(x.slice(2, 4), 16) + ',' + parseInt(x.slice(4, 6), 16) + ',' + a + ')'; }
+  function shade(h, f) { var x = h.replace('#', ''); return 'rgb(' + Math.round(parseInt(x.slice(0, 2), 16) * f) + ',' + Math.round(parseInt(x.slice(2, 4), 16) * f) + ',' + Math.round(parseInt(x.slice(4, 6), 16) * f) + ')'; }
+
+  function drawGrid(ctx) {
+    var z = cam.zoom, step = 58 * z; if (step < 22) return;
+    var ox = ((-cam.x * z + cw / 2) % step + step) % step, oy = ((-cam.y * z + ch / 2) % step + step) % step;
+    ctx.fillStyle = 'rgba(120,150,180,0.045)';
+    for (var x = ox; x < cw; x += step) { for (var y = oy; y < ch; y += step) { ctx.fillRect(x, y, 1.4, 1.4); } }
+  }
+  function drawLock(ctx, x, y, sz) {
+    ctx.save(); ctx.strokeStyle = 'rgba(8,10,14,0.9)'; ctx.fillStyle = 'rgba(8,10,14,0.9)'; ctx.lineWidth = Math.max(1, sz * 0.18);
+    var w = sz, hh = sz * 0.72; ctx.fillRect(x - w / 2, y - hh * 0.1, w, hh);
+    ctx.beginPath(); ctx.arc(x, y - hh * 0.1, w * 0.34, Math.PI, 2 * Math.PI); ctx.stroke(); ctx.restore();
+  }
+
+  function draw() {
+    var ctx = cctx; if (!ctx) return; var z = cam.zoom;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, cw, ch); drawGrid(ctx);
+    var t = performance.now() / 1000;
+    var q = (state.query || '').trim().toLowerCase();
+    var sel = state.selectedId, hov = hover, i;
+    function W2S(x, y) { return { x: (x - cam.x) * z + cw / 2, y: (y - cam.y) * z + ch / 2 }; }
+    // edges
+    for (i = 0; i < edges.length; i++) {
+      var e = edges[i], a = byId[e.from], b = byId[e.to]; if (!a || !b || !visible(a) || !visible(b)) continue;
+      var sa = W2S(a.x, a.y), sb = W2S(b.x, b.y);
+      var inc = (hov && (e.from === hov || e.to === hov)) || (sel && (e.from === sel || e.to === sel));
+      var bothMatch = matchNode(a, q) && matchNode(b, q);
+      var col = e.kind === 'parent' ? '183,140,255' : e.gated ? '255,107,125' : '120,150,170';
+      var alpha = e.kind === 'parent' ? 0.34 : 0.16; if (!e.present) alpha = 0.10; if (inc) alpha = 0.78; if (q && !bothMatch) alpha *= 0.16;
+      ctx.strokeStyle = 'rgba(' + col + ',' + alpha + ')'; ctx.lineWidth = inc ? 2 : (e.kind === 'parent' ? 1.4 : 1);
+      if (e.gated || !e.present) { ctx.setLineDash([5, 5]); ctx.lineDashOffset = -t * 18; }
+      ctx.beginPath(); ctx.moveTo(sa.x, sa.y); ctx.lineTo(sb.x, sb.y); ctx.stroke(); ctx.setLineDash([]);
+      if (PULSES && e.kind !== 'tag' && !e.gated && e.present && alpha > 0.18) {
+        var ph = ((t * 0.26) + e.seed) % 1; var px = sa.x + (sb.x - sa.x) * ph, py = sa.y + (sb.y - sa.y) * ph;
+        ctx.fillStyle = 'rgba(' + col + ',' + Math.min(0.95, alpha + 0.45) + ')'; ctx.beginPath(); ctx.arc(px, py, 2.1 * Math.min(1.6, z) + 0.4, 0, 7); ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,' + Math.min(0.7, alpha) + ')'; ctx.beginPath(); ctx.arc(px, py, 1.1, 0, 7); ctx.fill();
+      }
+    }
+    // nodes
+    for (i = 0; i < nodes.length; i++) {
+      var n = nodes[i]; if (!visible(n)) continue; var s = W2S(n.x, n.y); var r = Math.max(2, n.r * z); var col2 = colorFor(n);
+      var m = matchNode(n, q); var alpha2 = q ? (m ? 1 : 0.1) : 1; var isSel = sel === n.id, isHov = hov === n.id;
+      ctx.save(); ctx.globalAlpha = alpha2; ctx.shadowColor = col2; ctx.shadowBlur = (n.glow * z) * (isSel || isHov ? 1.6 : 1);
+      var g = ctx.createRadialGradient(s.x, s.y, r * 0.12, s.x, s.y, r); g.addColorStop(0, hexA('#ffffff', 0.55)); g.addColorStop(0.42, col2); g.addColorStop(1, shade(col2, 0.66));
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(s.x, s.y, r, 0, 7); ctx.fill(); ctx.shadowBlur = 0;
+      if (isSel || isHov) { ctx.strokeStyle = hexA(col2, isSel ? 0.95 : 0.6); ctx.lineWidth = isSel ? 2 : 1.4; ctx.beginPath(); ctx.arc(s.x, s.y, r + 5, 0, 7); ctx.stroke(); }
+      ctx.restore();
+      if (n.type === 'topic' && n.high && r > 6) drawLock(ctx, s.x, s.y, r * 0.6);
+      if (alpha2 > 0.25) drawLabel(ctx, n, s, r, isHov || isSel || (q && m));
+    }
+  }
+  function drawLabel(ctx, n, s, r, showTag) {
+    if (n.type === 'tag' && !showTag) return; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    if (n.type === 'tag') { ctx.font = '600 10px "IBM Plex Mono",monospace'; ctx.fillStyle = 'rgba(183,140,255,0.88)'; ctx.fillText('#' + n.name, s.x, s.y + r + 5); return; }
+    if (n.type === 'adapter') { ctx.font = '600 11px "IBM Plex Mono",monospace'; ctx.fillStyle = n.external ? 'rgba(245,180,84,0.92)' : 'rgba(74,222,154,0.92)'; ctx.fillText(n.adId, s.x, s.y + r + 6); return; }
+    ctx.font = (n.sub ? '600 11px' : '700 13px') + ' "Space Grotesk",system-ui'; ctx.fillStyle = 'rgba(231,237,243,0.96)'; ctx.fillText(n.label, s.x, s.y + r + 7);
+  }
+
+  // ---- header controls ----
+  var MODES = [['neural', 'Neural Web'], ['constellation', 'Constellation'], ['lineage', 'Lineage']];
+  var FILTERS = [['high', 'High-sensitivity', '#ff6b7d'], ['local', 'Local', '#4ade9a'], ['external', 'External', '#f5b454'], ['tags', 'Tags', '#b78cff']];
+  function segStyle(a) { return 'padding:7px 13px;border:0;border-radius:7px;cursor:pointer;font-weight:600;font-size:12px;white-space:nowrap;transition:all .15s;' + (a ? 'background:#0f2a2b;color:#5ee9d8;box-shadow:inset 0 0 0 1px rgba(94,233,216,.35)' : 'background:transparent;color:#7c8a9a'); }
+  function chipStyle(a) { return 'display:inline-flex;align-items:center;gap:7px;padding:6px 12px;border-radius:20px;cursor:pointer;font-weight:500;font-size:12px;transition:all .15s;' + (a ? 'background:#0e1622;border:1px solid #25303f;color:#cdd8e2' : 'background:#0a0f16;border:1px solid #161d27;color:#56636f'); }
+  function dotStyle(c, a) { return 'width:8px;height:8px;border-radius:50%;flex:none;background:' + c + ';box-shadow:0 0 ' + (a ? '7px ' : '0px ') + c + ';opacity:' + (a ? '1' : '.45'); }
+  function renderControls() {
+    document.getElementById('modes').innerHTML = MODES.map(function (x) { return '<button data-mode="' + x[0] + '" style="' + segStyle(state.mode === x[0]) + '">' + x[1] + '</button>'; }).join('');
+    document.getElementById('chips').innerHTML = FILTERS.map(function (x) { var on = state.filters[x[0]]; return '<button data-filter="' + x[0] + '" style="' + chipStyle(on) + '"><span style="' + dotStyle(x[2], on) + '"></span>' + x[1] + '</button>'; }).join('');
+  }
+
+  // ---- side panel ----
+  function selectNode(id) { state.selectedId = id; renderPanel(); }
+  function renderPanel() {
+    var sel = state.selectedId ? byId[state.selectedId] : null;
+    if (!sel) { panel.innerHTML = emptyHtml(); return; }
+    if (sel.type === 'topic') renderTopicPanel(sel);
+    else if (sel.type === 'adapter') panel.innerHTML = adapterHtml(sel);
+    else panel.innerHTML = tagHtml(sel);
+  }
+
+  function emptyHtml() {
+    return '<div style="animation:fadein .3s ease">'
+      + '<div style="margin:40px auto 0;width:96px;height:96px;border-radius:50%;background:radial-gradient(circle at 50% 45%,rgba(94,233,216,.18),transparent 70%);display:flex;align-items:center;justify-content:center">'
+      + '<div style="width:16px;height:16px;border-radius:50%;background:#5ee9d8;box-shadow:0 0 22px #38d6c6,0 0 6px #fff;animation:brainpulse 2.6s ease-in-out infinite"></div></div>'
+      + '<h2 style="text-align:center;font-weight:600;font-size:16px;margin:18px 0 6px;color:#cdd8e2">Inspect the brain</h2>'
+      + '<p style="text-align:center;font-weight:400;font-size:13px;line-height:1.6;color:#6a7685;margin:0 26px">Click any node to open it. Topic nodes reveal their persona, routing, tags, sub&#8209;topics and the files behind every source.</p>'
+      + '</div>';
+  }
+
+  function badge(high) {
+    return high
+      ? '<span class="mono" style="display:inline-block;font-weight:600;font-size:11px;padding:3px 9px;border-radius:20px;background:rgba(255,107,125,.13);color:#ff8a98;border:1px solid rgba(255,107,125,.3)">high sensitivity · local only</span>'
+      : '<span class="mono" style="display:inline-block;font-weight:600;font-size:11px;padding:3px 9px;border-radius:20px;background:rgba(94,233,216,.1);color:#5ee9d8;border:1px solid rgba(94,233,216,.25)">normal</span>';
+  }
+
+  function renderTopicPanel(n) {
+    var lock = n.high ? '<span style="font-size:15px">🔒</span>' : '';
+    panel.innerHTML = '<div style="animation:fadein .28s ease">'
+      + '<div class="mono" style="font-weight:600;font-size:11px;line-height:1;color:#5e6b79;letter-spacing:.04em">' + esc(n.slug) + '</div>'
+      + '<div style="display:flex;align-items:center;gap:9px;margin-top:8px">' + lock + '<h2 style="font-weight:700;font-size:23px;line-height:1.1;margin:0">' + esc(n.label) + '</h2></div>'
+      + '<div style="margin-top:11px">' + badge(n.high) + '</div>'
+      + '<div id="tbody"><div class="eyebrow" style="margin-top:22px">Loading…</div></div></div>';
+    var id = n.id;
+    api(TOPIC + encodeURIComponent(n.slug)).then(function (t) {
+      if (state.selectedId !== id) return; // selection moved on while loading
+      var el = document.getElementById('tbody'); if (el) el.innerHTML = topicBodyHtml(n, t);
     }).catch(function (err) {
-      panel.innerHTML = '<p class="gated">' + esc(err.message) + '</p>';
+      if (state.selectedId !== id) return;
+      var el = document.getElementById('tbody'); if (el) el.innerHTML = '<div style="margin-top:18px;color:#ff8a98;font-size:13px">' + esc(err.message) + '</div>';
     });
   }
 
-  document.getElementById('showtags').onchange = function () {
-    tagsVisible = this.checked;
-    applyTagVisibility();
-  };
-  loadGraph();
+  function topicBodyHtml(n, t) {
+    if (t.error) return '<div style="margin-top:18px;color:#ff8a98;font-size:13px">' + esc(t.error) + '</div>';
+    var html = '';
+    if (t.persona) {
+      html += '<div style="margin-top:18px"><div class="eyebrow" style="margin-bottom:8px">Persona</div>'
+        + '<div style="position:relative;background:#0c121a;border:1px solid #18212d;border-radius:11px;padding:13px 14px 13px 18px;font-weight:400;font-size:13px;line-height:1.65;color:#bcc8d4;font-style:italic">'
+        + '<span style="position:absolute;left:0;top:11px;bottom:11px;width:3px;border-radius:3px;background:linear-gradient(#5ee9d8,#38d6c6)"></span>' + esc(t.persona) + '</div></div>';
+    }
+    if (t.routes_when) {
+      html += '<div style="margin-top:18px"><div class="eyebrow" style="margin-bottom:8px">Routes when</div>'
+        + '<div style="font-weight:400;font-size:12.5px;line-height:1.6;color:#8a97a6">' + esc(t.routes_when) + '</div></div>';
+    }
+    if (t.tags && t.tags.length) {
+      html += '<div style="margin-top:18px"><div class="eyebrow" style="margin-bottom:9px">Canonical tags</div><div style="display:flex;flex-wrap:wrap;gap:6px">'
+        + t.tags.map(function (g) { return '<span data-sel="tag:' + esc(g) + '" class="mono" style="cursor:pointer;font-weight:500;font-size:12px;color:#c4abf5;background:rgba(183,140,255,.1);border:1px solid rgba(183,140,255,.22);border-radius:20px;padding:3px 10px">#' + esc(g) + '</span>'; }).join('')
+        + '</div></div>';
+    }
+    html += '<div style="margin-top:22px"><div class="eyebrow" style="margin-bottom:10px">Sources</div>' + (t.sources || []).map(sourceCardHtml).join('') + '</div>';
+    var subs = nodes.filter(function (x) { return x.type === 'topic' && x.sub && parentSlug(x.slug) === n.slug; });
+    if (subs.length) {
+      html += '<div style="margin-top:14px"><div class="eyebrow" style="margin-bottom:10px">Sub-topics</div>'
+        + subs.map(function (s) {
+          return '<div class="subrow" data-sel="' + esc(s.id) + '" style="display:flex;align-items:center;gap:10px;padding:9px 12px;margin-bottom:6px;background:#0b1017;border:1px solid #161d27;border-radius:9px;cursor:pointer">'
+            + '<span style="width:8px;height:8px;border-radius:50%;background:#38d6c6;box-shadow:0 0 7px #38d6c6;flex:none"></span>'
+            + '<span style="font-weight:600;font-size:13px;color:#dbe4ec">' + esc(s.label) + '</span>'
+            + '<span class="mono" style="margin-left:auto;font-weight:500;font-size:10px;color:#46525f">' + esc(s.slug) + '&nbsp;›</span></div>';
+        }).join('')
+        + '</div>';
+    }
+    return html;
+  }
+
+  function sourceCardHtml(s) {
+    var md = ameta(s.adapterId);
+    var adNode = byId['adapter:' + s.adapterId];
+    var external = adNode ? adNode.external : md.external;
+    var dot = external ? '#f5b454' : '#4ade9a';
+    var metaText, metaColor = '#56636f';
+    if (!s.available) { metaText = 'not configured'; }
+    else if (s.gated) { metaText = 'gated · 🔒'; metaColor = '#ff8a98'; }
+    else if (s.warning) { metaText = 'unavailable'; metaColor = '#ff8a98'; }
+    else { var c = s.count || 0; metaText = c + (s.capped ? '+' : '') + ' ' + md.unit; }
+    var head = '<div style="display:flex;align-items:center;gap:9px;padding:11px 13px;border-bottom:1px solid #141b24">'
+      + '<span style="width:9px;height:9px;border-radius:50%;flex:none;background:' + dot + ';box-shadow:0 0 7px ' + dot + '"></span>'
+      + '<span style="font-weight:600;font-size:13px;color:#dbe4ec">' + esc(md.label) + '</span>'
+      + '<span class="mono" style="margin-left:auto;font-weight:500;font-size:11px;color:' + metaColor + '">' + metaText + '</span></div>';
+    var body = '';
+    if (s.warning) { body = '<div style="padding:9px 13px;font-size:11.5px;line-height:1.5;color:#7a8694">' + esc(s.warning) + '</div>'; }
+    else if (s.items && s.items.length) { body = '<div style="padding:4px 6px 6px">' + s.items.map(itemHtml).join('') + '</div>'; }
+    else if (s.available && !s.gated) {
+      var f = (s.filter && Object.keys(s.filter).length) ? ' (filter: ' + esc(JSON.stringify(s.filter)) + ')' : '';
+      body = '<div style="padding:9px 13px;font-size:11.5px;color:#56636f">No results' + f + '.</div>';
+    }
+    return '<div style="margin-bottom:12px;background:#0b1017;border:1px solid #161d27;border-radius:11px;overflow:hidden">' + head + body + '</div>';
+  }
+
+  function itemHtml(it) {
+    var isUrl = /^https?:/.test(it.uri || '');
+    var inner;
+    if (isUrl) {
+      inner = '<a href="' + esc(it.uri) + '" target="_blank" rel="noreferrer" style="font-weight:500;font-size:12.5px;text-decoration:none">' + esc(it.title) + '&#8201;↗</a>';
+    } else {
+      inner = '<div style="font-weight:500;font-size:12.5px;line-height:1.4;color:#c6d1dc">' + esc(it.title) + '</div>'
+        + '<div class="mono" style="font-weight:400;font-size:10.5px;color:#4d5965;word-break:break-all;margin-top:1px">' + esc(it.uri) + '</div>';
+    }
+    if (it.excerpt) { inner += '<div style="font-size:11px;line-height:1.5;color:#5b6776;margin-top:3px">' + esc(it.excerpt) + '</div>'; }
+    return '<div class="srow" style="display:flex;align-items:baseline;gap:8px;padding:6px 8px;border-radius:7px">'
+      + '<span style="color:#33414f;font-size:10px;line-height:1.5">●</span>'
+      + '<div style="min-width:0;flex:1">' + inner + '</div></div>';
+  }
+
+  function pillRow(targets) {
+    return '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px">'
+      + targets.map(function (s) { return '<span class="pill" data-sel="' + esc(s.id) + '" style="cursor:pointer;font-weight:600;font-size:12px;color:#cdd8e2;background:#0c121a;border:1px solid #1a232f;border-radius:8px;padding:5px 11px">' + esc(s.label) + '</span>'; }).join('')
+      + '</div>';
+  }
+
+  function adapterHtml(n) {
+    var md = ameta(n.adId);
+    var tps = edges.filter(function (e) { return e.kind === 'source' && e.to === n.id; }).map(function (e) { return byId[e.from]; }).filter(Boolean);
+    var b = n.external
+      ? '<span class="mono" style="display:inline-block;font-weight:600;font-size:11px;padding:3px 9px;border-radius:20px;background:rgba(245,180,84,.1);color:#f5c074;border:1px solid rgba(245,180,84,.25)">external · gather / gated for 🔒</span>'
+      : '<span class="mono" style="display:inline-block;font-weight:600;font-size:11px;padding:3px 9px;border-radius:20px;background:rgba(74,222,154,.1);color:#5fe6a6;border:1px solid rgba(74,222,154,.25)">local · full read / write</span>';
+    return '<div style="animation:fadein .28s ease">'
+      + '<div class="mono" style="font-weight:600;font-size:11px;line-height:1;color:#5e6b79">adapter</div>'
+      + '<h2 style="font-weight:700;font-size:23px;line-height:1.1;margin:8px 0 0">' + esc(md.label) + '</h2>'
+      + '<div style="margin-top:11px">' + b + '</div>'
+      + '<p style="font-weight:400;font-size:13px;line-height:1.6;color:#7a8694;margin:18px 0 0">' + esc(md.desc) + '</p>'
+      + '<div class="eyebrow" style="margin-top:22px">Routed to by ' + n.count + ' topic(s)</div>'
+      + pillRow(tps) + '</div>';
+  }
+
+  function tagHtml(n) {
+    var tps = edges.filter(function (e) { return e.kind === 'tag' && e.to === n.id; }).map(function (e) { return byId[e.from]; }).filter(Boolean);
+    return '<div style="animation:fadein .28s ease">'
+      + '<div class="mono" style="font-weight:600;font-size:11px;line-height:1;color:#5e6b79">canonical tag</div>'
+      + '<h2 style="font-weight:700;font-size:23px;line-height:1.1;margin:8px 0 0;color:#c4abf5">' + esc(n.label) + '</h2>'
+      + '<p style="font-weight:400;font-size:13px;line-height:1.6;color:#7a8694;margin:16px 0 0">Projected into every connected platform — Obsidian frontmatter and Paperless tags — and stamped onto every note written under these topics.</p>'
+      + '<div class="eyebrow" style="margin-top:22px">Carried by ' + n.count + ' topic(s)</div>'
+      + pillRow(tps) + '</div>';
+  }
+
+  // ---- boot ----
+  function start() {
+    panel = document.getElementById('panel');
+    canvas = document.getElementById('cv');
+    graphEl = document.getElementById('graphwrap');
+    panel.innerHTML = '<div class="eyebrow" style="margin-top:40px;text-align:center">Loading graph…</div>';
+    renderControls();
+    document.getElementById('q').addEventListener('input', function (e) { state.query = e.target.value; });
+    document.getElementById('modes').addEventListener('click', function (e) { var t = e.target.closest('[data-mode]'); if (t) { state.mode = t.getAttribute('data-mode'); renderControls(); } });
+    document.getElementById('chips').addEventListener('click', function (e) { var t = e.target.closest('[data-filter]'); if (t) { var k = t.getAttribute('data-filter'); state.filters[k] = !state.filters[k]; renderControls(); } });
+    panel.addEventListener('click', function (e) { var t = e.target.closest('[data-sel]'); if (t) selectNode(t.getAttribute('data-sel')); });
+    setupCanvas(); bindEvents();
+    api(GRAPH).then(function (g) {
+      ingest(g); computeAnchors(); initPositions(); renderPanel();
+      var loop = function () { tick(); draw(); raf = requestAnimationFrame(loop); }; raf = requestAnimationFrame(loop);
+    }).catch(function (err) {
+      panel.innerHTML = '<div style="margin-top:40px;color:#ff8a98;font-size:13px;text-align:center">' + esc(err.message) + '</div>';
+    });
+  }
+  if (document.readyState !== 'loading') start(); else document.addEventListener('DOMContentLoaded', start);
 })();
 </script>
+</body>
+</html>`;
+
+// Served (403) at GET /ui when the request fails the same gate the data endpoints enforce, so a
+// blocked visitor gets a clear "not allowed" page instead of the dashboard shell flashing in and
+// then erroring on its first /ui/api fetch.
+export const UI_DENIED_HTML = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Second Brain — restricted</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root { color-scheme: dark; }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%}
+  body{display:flex;align-items:center;justify-content:center;padding:24px;text-align:center;background:radial-gradient(120% 120% at 50% 40%,#0a0f16 0%,#070a0f 70%);color:#e7edf3;font-family:"Space Grotesk",system-ui,sans-serif}
+  .eyebrow{font-family:'IBM Plex Mono',monospace;font-weight:600;font-size:10px;letter-spacing:.16em;color:#ff8a98;text-transform:uppercase}
+  @keyframes brainpulse{0%,100%{opacity:.55;transform:scale(1)}50%{opacity:1;transform:scale(1.25)}}
+</style>
+</head>
+<body>
+<div style="max-width:420px">
+  <div style="margin:0 auto;width:96px;height:96px;border-radius:50%;background:radial-gradient(circle at 50% 45%,rgba(255,107,125,.18),transparent 70%);display:flex;align-items:center;justify-content:center">
+    <div style="width:16px;height:16px;border-radius:50%;background:#ff6b7d;box-shadow:0 0 22px #ff6b7d,0 0 6px #fff;animation:brainpulse 2.6s ease-in-out infinite"></div>
+  </div>
+  <div class="eyebrow" style="margin-top:20px">403 · restricted</div>
+  <h1 style="font-weight:700;font-size:24px;margin:10px 0 0">Access not allowed</h1>
+  <p style="font-weight:400;font-size:14px;line-height:1.6;color:#7a8694;margin:14px 0 0">This dashboard is restricted to an allowed network. Open it from a permitted address (UI_ALLOW_CIDR) or sign in through the MCP connector.</p>
+</div>
 </body>
 </html>`;
