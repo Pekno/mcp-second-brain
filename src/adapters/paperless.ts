@@ -5,6 +5,7 @@ import type {
   Searchable,
   Taggable,
   TagListable,
+  Relatable,
 } from './types.js';
 import type { FetchLike } from './obsidian.js';
 import { normalizeTag, tagMatches } from '../tags.js';
@@ -34,11 +35,18 @@ interface PaperlessDoc {
   content?: string;
 }
 
+/** The detail payload (`/documents/{id}/`) also carries the grouping facets `relations` keys off. */
+interface PaperlessDocFull extends PaperlessDoc {
+  correspondent?: number | null;
+  document_type?: number | null;
+  tags?: number[];
+}
+
 /**
  * Paperless-ngx REST adapter (read/gather + tag creation for scaffolding).
  * Endpoints follow https://docs.paperless-ngx.com/api/.
  */
-export class PaperlessAdapter implements Searchable, Taggable, TagListable {
+export class PaperlessAdapter implements Searchable, Taggable, TagListable, Relatable {
   readonly id = 'paperless';
   readonly external = true;
   readonly routeSchema = paperlessRouteSchema;
@@ -131,6 +139,60 @@ export class PaperlessAdapter implements Searchable, Taggable, TagListable {
       content: d.content ?? '',
       downloadUrl: `${this.apiBase}/documents/${d.id}/download/`,
     };
+  }
+
+  // ── Relationship-traversal tier ───────────────────────────────────────────────
+  /**
+   * Documents related to document `ref` by its native grouping facets: same correspondent (sender),
+   * same document type, or a shared tag. Paperless ANDs query params, so OR-across-facets is separate
+   * queries merged; `meta.relation` says which facet(s) matched. ponytail: 1-3 list calls per lookup.
+   */
+  async relations(ref: string, limit: number): Promise<KnowledgeHit[]> {
+    const id = Number(ref);
+    if (!Number.isInteger(id)) {
+      throw new Error(`Paperless relations needs a numeric document id, got '${ref}'`);
+    }
+    const res = await this.request(`/documents/${id}/`);
+    if (res.status === 404) throw new Error(`Document ${id} not found`);
+    if (!res.ok) throw new Error(`Paperless get failed (${res.status})`);
+    const doc = (await res.json()) as PaperlessDocFull;
+
+    const found = new Map<number, { doc: PaperlessDoc; reasons: Set<string> }>();
+    const merge = (docs: PaperlessDoc[], reason: string): void => {
+      for (const d of docs) {
+        if (d.id === id) continue; // never relate a document to itself
+        const r = found.get(d.id) ?? { doc: d, reasons: new Set<string>() };
+        r.reasons.add(reason);
+        found.set(d.id, r);
+      }
+    };
+    const query = async (param: string, value: string): Promise<PaperlessDoc[]> => {
+      const res = await this.request(
+        `/documents/?${param}=${encodeURIComponent(value)}&page_size=${limit}&ordering=-created`,
+      );
+      if (!res.ok) throw new Error(`Paperless relations query failed (${res.status})`);
+      return ((await res.json()) as { results?: PaperlessDoc[] }).results ?? [];
+    };
+
+    const tasks: Promise<void>[] = [];
+    if (doc.correspondent != null)
+      tasks.push(query('correspondent__id', String(doc.correspondent)).then((d) => merge(d, 'same-correspondent')));
+    if (doc.document_type != null)
+      tasks.push(query('document_type__id', String(doc.document_type)).then((d) => merge(d, 'same-type')));
+    if (doc.tags?.length)
+      tasks.push(query('tags__id__in', doc.tags.join(',')).then((d) => merge(d, 'shared-tag')));
+    await Promise.all(tasks);
+
+    return [...found.values()]
+      .sort((a, b) => (a.doc.created < b.doc.created ? 1 : -1)) // newest first, deterministic
+      .slice(0, limit)
+      .map(({ doc: d, reasons }) => ({
+        source: this.id,
+        title: d.title,
+        excerpt: (d.content ?? '').slice(0, 200).trim() || [...reasons].join('; '),
+        uri: `${this.publicUrl}/documents/${d.id}`,
+        meta: { id: d.id, created: d.created, relation: [...reasons] },
+      }));
   }
 
   /**

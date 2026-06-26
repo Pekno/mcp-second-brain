@@ -148,6 +148,37 @@ describe('ObsidianAdapter', () => {
     expect(calls.every((c) => c.method === 'GET')).toBe(true); // no PUT/DELETE before the guard fired
   });
 
+  it('relations: resolves outbound links, computes backlinks + shared tags, excludes private notes', async () => {
+    const note = (tags: string[], body: string) =>
+      tags.length ? `---\ntags:\n${tags.map((t) => `  - ${t}`).join('\n')}\n---\n\n${body}` : body;
+    const vault: Record<string, string> = {
+      'Notes/Anchor.md': note(['finance'], 'Links to [[Target]].'),
+      'Notes/Target.md': note([], 'I am the target.'), // resolved outbound target
+      'Notes/Backref.md': note([], 'See [[Anchor]] for context.'), // backlink to anchor
+      'Notes/Shared.md': note(['finance'], 'Same tag, no link.'), // shared-tag
+      'Notes/Unrelated.md': note(['house'], 'Nothing in common.'),
+      '_Private/Secret.md': note(['finance'], 'Hidden — must never surface.'),
+    };
+    const { adapter } = harness((rec) => {
+      if (rec.url.endsWith('/vault/')) return new Response(JSON.stringify({ files: ['Notes/', '_Private/'] }), { status: 200 });
+      if (rec.url.endsWith('/vault/Notes/'))
+        return new Response(JSON.stringify({ files: ['Anchor.md', 'Target.md', 'Backref.md', 'Shared.md', 'Unrelated.md'] }), { status: 200 });
+      if (rec.url.endsWith('/vault/_Private/')) return new Response(JSON.stringify({ files: ['Secret.md'] }), { status: 200 });
+      const path = decodeURIComponent(rec.url.split('/vault/')[1] ?? '');
+      return new Response(vault[path] ?? 'Not Found', { status: vault[path] ? 200 : 404 });
+    });
+
+    const hits = await adapter.relations('Notes/Anchor.md', 20);
+    const byUri = new Map(hits.map((h) => [h.uri, h.meta?.relation as string[]]));
+
+    expect(byUri.get('Notes/Target.md')).toContain('outbound-link');
+    expect(byUri.get('Notes/Backref.md')).toContain('backlink');
+    expect(byUri.get('Notes/Shared.md')).toContain('shared-tag:finance');
+    expect(byUri.has('Notes/Unrelated.md')).toBe(false); // neither linked nor co-tagged
+    expect(byUri.has('Notes/Anchor.md')).toBe(false); // never relates to itself
+    expect(byUri.has('_Private/Secret.md')).toBe(false); // private note excluded despite shared tag
+  });
+
   it('tagResource unions tags into note frontmatter (additive, no duplicates)', async () => {
     const note = '---\ntags:\n  - old\n---\n\nbody';
     let put = '';

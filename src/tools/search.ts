@@ -3,8 +3,8 @@ import type { ServerContext } from '../context.js';
 import type { ToolDef, ToolFactory } from './types.js';
 import { ok, fail, guard } from './types.js';
 import { searchKnowledge } from '../routing/engine.js';
-import { normalizeVaultPath, scanForSecrets } from '../security.js';
-import { isTagListable } from '../adapters/types.js';
+import { normalizeVaultPath, isSafeVaultPath, scanForSecrets } from '../security.js';
+import { isTagListable, isReadable, isExternalAdapter } from '../adapters/types.js';
 import { PaperlessAdapter } from '../adapters/paperless.js';
 
 export const searchKnowledgeTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
@@ -85,49 +85,80 @@ export const getDocumentTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
     }),
 });
 
-const WIKILINK = /\[\[([^\]|#]+)(?:[#|][^\]]*)?\]\]/g;
-
 export const getRelatedTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
   name: 'get_related',
   config: {
-    title: 'Get related notes',
-    description: 'Find notes linked via [[wikilinks]] from a note, plus notes sharing its domain.',
-    inputSchema: { path: z.string() },
+    title: 'Get related resources',
+    description:
+      "Surface resources related to a note or document via each source's NATIVE relationships: the " +
+      'vault by [[wikilinks]] + backlinks + shared tags, Paperless by shared correspondent / document ' +
+      'type / tags. GitHub (any source with no relationship signal) returns nothing. Honors the ' +
+      'high-sensitivity gate and redacts secrets. Also returns the anchor `tags`, so you can glue ' +
+      'across sources by passing them to search_documents / search_knowledge.',
+    inputSchema: {
+      ref: z.string().describe('Resource ref: an Obsidian note path, or a Paperless document id'),
+      source: z
+        .string()
+        .default('obsidian')
+        .describe("Adapter id that owns the ref (e.g. 'obsidian', 'paperless')"),
+      limit: z.number().int().positive().max(50).default(20),
+    },
   },
   handler: (args) =>
     guard(async () => {
-      const read = ctx.registry.readable('obsidian');
-      if (!read) return fail('adapter_unavailable', 'Obsidian adapter is not configured');
-      const path = normalizeVaultPath(String(args.path), ctx.config.VAULT_PRIVATE_PREFIX);
-      const note = await read.readNote(path);
+      const source = String(args.source ?? 'obsidian');
+      const limit = (args.limit as number | undefined) ?? 20;
+      const adapter = ctx.registry.get(source);
+      if (!adapter) return fail('adapter_unavailable', `Source '${source}' is not configured`);
 
-      // 1) Outbound wikilinks.
-      const linked = new Set<string>();
-      for (const m of note.body.matchAll(WIKILINK)) {
-        if (m[1]) linked.add(m[1].trim());
+      const relatable = ctx.registry.relatable(source);
+      if (!relatable) {
+        // A source with no relationship signal (e.g. GitHub, whose real graph is code) yields nothing
+        // rather than erroring — the same graceful-degrade shape the search fan-out uses.
+        return ok({ source, related: [], tags: [], warnings: [`Source '${source}' exposes no relationships`] });
       }
 
-      // 2) Same-domain notes (shared `domain` slug → topic folder listing).
-      const domains = Array.isArray(note.frontmatter.domain)
-        ? (note.frontmatter.domain as string[])
-        : [];
-      const sameDomain: { path: string; title: string }[] = [];
-      for (const slug of domains) {
-        const folder = ctx.store.folderForTopic(slug);
-        if (!folder) continue;
+      // Resolve the anchor's sensitivity. For a LOCAL readable source (the vault), the note's `domain`
+      // frontmatter names its topic(s); effective sensitivity is ancestor-max over them, and the ref
+      // is a vault path (normalize it — invariant #1). External sources carry no local-topic
+      // sensitivity, so the anchor stays `normal`.
+      let ref = String(args.ref);
+      let anchorTags: string[] = [];
+      let high = false;
+      if (isReadable(adapter) && !isExternalAdapter(adapter)) {
+        ref = normalizeVaultPath(ref, ctx.config.VAULT_PRIVATE_PREFIX);
         try {
-          // Normalize the stored route folder before listing — never let a `..` route traverse out.
-          const safeFolder = normalizeVaultPath(folder, ctx.config.VAULT_PRIVATE_PREFIX);
-          const notes = await read.listFolder(safeFolder);
-          for (const n of notes) {
-            if (n.path !== path) sameDomain.push(n);
-          }
+          const note = await adapter.readNote(ref);
+          anchorTags = Array.isArray(note.frontmatter.tags)
+            ? (note.frontmatter.tags as unknown[]).map(String)
+            : [];
+          const domains = Array.isArray(note.frontmatter.domain)
+            ? (note.frontmatter.domain as unknown[]).map(String)
+            : [];
+          high = domains.some((slug) => ctx.store.effectiveSensitivity(slug) === 'high');
         } catch {
-          /* folder may not exist yet, or is an unsafe path — ignore */
+          /* unreadable anchor — let relations() surface the real error below */
         }
       }
 
-      return ok({ links: [...linked], same_domain: sameDomain });
+      // Gate (invariant #3, fail-safe): never resolve relations for high-sensitivity content via an
+      // EXTERNAL source — that would be an off-box query about a `high` topic. Local-to-local stays
+      // allowed (the vault never leaves the box).
+      if (high && isExternalAdapter(adapter)) {
+        return fail('sensitivity_blocked', `Refusing external source '${source}' for high-sensitivity '${ref}'`);
+      }
+
+      const hits = await relatable.relations(ref, limit);
+      const related = hits
+        // Defense in depth: never surface a private/unsafe vault path as a node (invariant #1).
+        .filter((h) => h.source !== 'obsidian' || isSafeVaultPath(h.uri, ctx.config.VAULT_PRIVATE_PREFIX))
+        // Redact secrets from any excerpt before it leaves the tool (invariant #2).
+        .map((h) => {
+          const scanned = scanForSecrets(h.excerpt);
+          return scanned.redacted ? { ...h, excerpt: scanned.clean } : h;
+        });
+
+      return ok({ source, ref, related, tags: anchorTags });
     }),
 });
 

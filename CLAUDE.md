@@ -34,11 +34,15 @@ This is the project's headline design constraint. **Adding a new source must tou
 adapter file plus one `register()` line.** Do not undo this.
 
 - Capabilities are interfaces in [`src/adapters/types.ts`](src/adapters/types.ts): `Searchable`,
-  `Readable`, `Writable`, `Taggable`. An adapter implements whichever it supports. They form three
-  write tiers: **gather** (`Searchable`/`Readable`) · **tag-write** (`Taggable` = `ensureTag` +
-  additive `tagResource`) · **full write** (`Writable`, vault only). An adapter's allowed mutations
-  are exactly the capabilities it implements — e.g. Paperless is gather + tag-write, so there is no
-  code path for it to edit or delete a document.
+  `Readable`, `Writable`, `Taggable`, `Relatable`. An adapter implements whichever it supports. They
+  form three write tiers: **gather** (`Searchable`/`Readable`/`Relatable` — all read-only) · **tag-write**
+  (`Taggable` = `ensureTag` + additive `tagResource`) · **full write** (`Writable`, vault only). An
+  adapter's allowed mutations are exactly the capabilities it implements — e.g. Paperless is gather +
+  tag-write, so there is no code path for it to edit or delete a document. `Relatable` is the
+  relationship-traversal slice of gather: `relations(ref)` returns resources related to one (vault
+  `[[wikilinks]]`/backlinks/shared-tags; Paperless shared correspondent/type/tags). A source whose
+  graph is foreign to this corpus (GitHub — its graph is code) simply doesn't implement it, so
+  `get_related` degrades to "no relations" instead of special-casing.
 - Code branches on **capability**, via the structural guards (`isSearchable`, `isWritable`, …) and
   the registry's typed accessors (`registry.searchable()`, `registry.writable('obsidian')`, …).
   **Never** `switch` on an adapter `id` or `instanceof` a concrete adapter in routing/taxonomy logic.

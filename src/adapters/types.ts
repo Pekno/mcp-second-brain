@@ -110,6 +110,22 @@ export interface TagListable extends Adapter {
   listTags(): Promise<string[]>;
 }
 
+/**
+ * Capability: the **relationship-traversal** tier — surface resources this source considers RELATED
+ * to a given one, in its OWN native terms (the vault: `[[wikilinks]]` + backlinks + shared tags; a
+ * document store: shared correspondent / type / tags). Read-only and gather-shaped (returns
+ * `KnowledgeHit[]`), so it grants no write path and sits alongside `Searchable`/`Readable`. A source
+ * whose only real graph is foreign to this corpus (e.g. GitHub, whose graph is code) simply does NOT
+ * implement it — `get_related` then degrades to "no relations" rather than special-casing the source.
+ */
+export interface Relatable extends Adapter {
+  /**
+   * Resources related to `ref` (a vault path, a document id, …), already excluding `ref` itself.
+   * Each hit's `meta.relation` names WHY it's related (e.g. `['backlink','shared-tag:finance']`).
+   */
+  relations(ref: string, limit: number): Promise<KnowledgeHit[]>;
+}
+
 // ── Structural capability guards — branch on capability, never on id ──────────
 /** Fail-safe external check: an adapter is external unless it explicitly declares `external: false`. */
 export const isExternalAdapter = (a: Adapter): boolean => a.external ?? true;
@@ -125,3 +141,5 @@ export const isTaggable = (a: Adapter): a is Taggable =>
   typeof (a as Taggable).ensureTag === 'function';
 export const isTagListable = (a: Adapter): a is TagListable =>
   typeof (a as TagListable).listTags === 'function';
+export const isRelatable = (a: Adapter): a is Relatable =>
+  typeof (a as Relatable).relations === 'function';

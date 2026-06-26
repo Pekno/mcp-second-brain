@@ -9,9 +9,23 @@ import {
   type Writable,
   type Searchable,
   type Taggable,
+  type Relatable,
 } from './types.js';
 import { parseNote, serializeNote } from '../conventions.js';
 import { isSafeVaultPath } from '../security.js';
+
+/** Wikilink target extractor: `[[Note]]`, `[[dir/Note|alias]]`, `[[Note#heading]]` → the target part. */
+const WIKILINK = /\[\[([^\]|#]+)(?:[#|][^\]]*)?\]\]/g;
+
+/** Normalize a wikilink target or note path to a comparable key: drop `.md`, unify slashes, lowercase. */
+function linkKey(name: string): string {
+  return name.trim().replace(/\.md$/i, '').replace(/\\/g, '/').toLowerCase();
+}
+
+/** Frontmatter `tags` as a string array (the form the taxonomy/scaffold writes), or `[]`. */
+function noteTags(frontmatter: Record<string, unknown>): string[] {
+  return Array.isArray(frontmatter.tags) ? (frontmatter.tags as unknown[]).map(String) : [];
+}
 
 /** Per-source slice of a topic record for Obsidian routing. */
 export const obsidianRouteSchema = z
@@ -54,7 +68,7 @@ interface SimpleSearchMatch {
  * sync node. Implements read + write + search capabilities. Endpoints follow the
  * plugin's OpenAPI spec (coddingtonbear/obsidian-local-rest-api).
  */
-export class ObsidianAdapter implements Readable, Writable, Searchable, Taggable {
+export class ObsidianAdapter implements Readable, Writable, Searchable, Taggable, Relatable {
   readonly id = 'obsidian';
   readonly external = false; // local vault — never gated for high-sensitivity topics
   readonly routeSchema = obsidianRouteSchema;
@@ -247,13 +261,76 @@ export class ObsidianAdapter implements Readable, Writable, Searchable, Taggable
     if (!filename.endsWith('.md')) return false;
     try {
       const note = await this.readNote(filename);
-      const tags = Array.isArray(note.frontmatter.tags)
-        ? (note.frontmatter.tags as unknown[]).map(String)
-        : [];
-      return tags.includes(tag);
+      return noteTags(note.frontmatter).includes(tag);
     } catch {
       return false; // unreadable/missing — out of scope rather than failing the whole search
     }
+  }
+
+  // ── Relationship-traversal tier ───────────────────────────────────────────────
+  /**
+   * Notes related to `ref`, by the vault's native signals: outbound `[[wikilinks]]` (resolved to real
+   * note paths), backlinks (who links here), and shared frontmatter tags. `meta.relation` says why.
+   *
+   * ponytail: one `walk()` + a read per note = O(N) REST calls per lookup — the same tradeoff search()
+   *   and walk() already take, fine for a personal vault. Backlinks have no plugin endpoint, so they
+   *   are computed by scanning bodies. If a large vault makes this slow, switch to the plugin's
+   *   JsonLogic `/search/` endpoint, which returns every file + frontmatter + links in ONE request.
+   */
+  async relations(ref: string, limit: number): Promise<KnowledgeHit[]> {
+    const anchor = await this.readNote(ref);
+    const anchorKey = linkKey(ref);
+    const anchorBaseKey = linkKey(ref.split('/').pop() ?? ref);
+    const anchorTags = noteTags(anchor.frontmatter);
+    const anchorOut = new Set(
+      [...anchor.body.matchAll(WIKILINK)].map((m) => linkKey(m[1] ?? '')).filter(Boolean),
+    );
+
+    // Every other note, minus private/unsafe paths (never surface a _Private note as a node).
+    const all = (await this.walk()).filter((n) => n.path !== ref && isSafeVaultPath(n.path));
+
+    // Resolve outbound link targets by full-path key OR basename key.
+    const byKey = new Map<string, NoteRef>();
+    for (const n of all) {
+      byKey.set(linkKey(n.path), n);
+      byKey.set(linkKey(n.title), n);
+    }
+
+    const found = new Map<string, { ref: NoteRef; reasons: Set<string> }>();
+    const mark = (n: NoteRef, reason: string): void => {
+      const r = found.get(n.path) ?? { ref: n, reasons: new Set<string>() };
+      r.reasons.add(reason);
+      found.set(n.path, r);
+    };
+
+    for (const key of anchorOut) {
+      const target = byKey.get(key);
+      if (target) mark(target, 'outbound-link');
+    }
+
+    // Backlinks + shared-tags both need each note's body/frontmatter — one read pass, in parallel.
+    await Promise.all(
+      all.map(async (n) => {
+        let note: NoteContent;
+        try {
+          note = await this.readNote(n.path);
+        } catch {
+          return; // unreadable — skip rather than fail the whole lookup
+        }
+        const out = new Set([...note.body.matchAll(WIKILINK)].map((m) => linkKey(m[1] ?? '')));
+        if (out.has(anchorKey) || out.has(anchorBaseKey)) mark(n, 'backlink');
+        const shared = noteTags(note.frontmatter).filter((t) => anchorTags.includes(t));
+        if (shared.length) mark(n, `shared-tag:${shared.join(',')}`);
+      }),
+    );
+
+    return [...found.values()].slice(0, limit).map(({ ref: n, reasons }) => ({
+      source: this.id,
+      title: n.title,
+      excerpt: [...reasons].join('; '),
+      uri: n.path,
+      meta: { path: n.path, relation: [...reasons] },
+    }));
   }
 
   // ── Tag-write tier ──────────────────────────────────────────────────────────

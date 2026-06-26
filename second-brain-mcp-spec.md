@@ -80,7 +80,7 @@ appears the moment the first note lands there.
 **Knowledge (read)**
 - `search_knowledge(query, topic?)` — the headline tool. Resolves topic → sources, fans out to vault + Paperless + GitHub, returns ranked, cited results.
 - `get_note(path)` / `list_notes(topic)`
-- `get_related(path)` — follows `[[links]]` and shared tags (curated subgraph traversal).
+- `get_related(ref, source?)` — resources related to a note/document via each source's native signal: the vault by `[[wikilinks]]` + backlinks + shared tags, Paperless by shared correspondent/type/tags (GitHub no-ops). Dispatches on the `Relatable` capability; gated + secret-scanned; also returns the anchor `tags` for cross-source glue via `search_documents`/`search_knowledge`.
 - `search_documents(query, filters)` / `get_document(id)` — Paperless.
 
 **Write (full r/w, conventions enforced)**

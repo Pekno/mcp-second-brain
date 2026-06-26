@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { PaperlessAdapter } from '../src/adapters/paperless.js';
 import { GitHubAdapter } from '../src/adapters/github.js';
+import { isRelatable } from '../src/adapters/types.js';
 import type { FetchLike } from '../src/adapters/obsidian.js';
 
 interface Rec {
@@ -114,6 +115,41 @@ describe('PaperlessAdapter', () => {
     expect(calls.some((c) => c.method === 'POST')).toBe(false); // reused, not recreated
   });
 
+  it('relations: merges siblings by correspondent / type / shared tags and excludes the anchor itself', async () => {
+    const { fetchImpl } = spy((rec) => {
+      if (rec.url.endsWith('/documents/42/'))
+        return new Response(JSON.stringify({ id: 42, title: 'Anchor', created: '2026-04-01', correspondent: 3, document_type: 5, tags: [9, 10] }), { status: 200 });
+      if (rec.url.includes('correspondent__id=3'))
+        return new Response(JSON.stringify({ results: [{ id: 43, title: 'Same sender', created: '2026-03-01' }, { id: 42, title: 'Anchor', created: '2026-04-01' }] }), { status: 200 });
+      if (rec.url.includes('document_type__id=5'))
+        return new Response(JSON.stringify({ results: [{ id: 44, title: 'Same type', created: '2026-02-01' }] }), { status: 200 });
+      if (decodeURIComponent(rec.url).includes('tags__id__in=9,10'))
+        return new Response(JSON.stringify({ results: [{ id: 43, title: 'Same sender', created: '2026-03-01' }, { id: 45, title: 'Shared tag', created: '2026-01-01' }] }), { status: 200 });
+      return new Response(JSON.stringify({ results: [] }), { status: 200 });
+    });
+    const adapter = new PaperlessAdapter({ baseUrl: 'http://p:30070', token: 't', publicUrl: 'https://p.example.com', fetchImpl });
+
+    const hits = await adapter.relations('42', 20);
+    const byId = new Map(hits.map((h) => [h.meta?.id as number, h.meta?.relation as string[]]));
+
+    expect(hits.map((h) => h.meta?.id)).toEqual([43, 44, 45]); // newest-first, anchor (42) excluded
+    expect(byId.get(43)).toEqual(expect.arrayContaining(['same-correspondent', 'shared-tag']));
+    expect(byId.get(44)).toEqual(['same-type']);
+    expect(byId.get(45)).toEqual(['shared-tag']);
+    expect(hits[0]?.uri).toBe('https://p.example.com/documents/43');
+  });
+
+  it('relations: rejects a non-numeric document ref', async () => {
+    const { fetchImpl } = spy(() => new Response('{}', { status: 200 }));
+    const adapter = new PaperlessAdapter({ baseUrl: 'http://p:30070', token: 't', fetchImpl });
+    await expect(adapter.relations('not-a-number', 20)).rejects.toThrow(/numeric document id/);
+  });
+
+  it('is Relatable (exposes a relations capability)', () => {
+    const adapter = new PaperlessAdapter({ baseUrl: 'http://p:30070', token: 't', fetchImpl: spy(() => new Response('{}')).fetchImpl });
+    expect(isRelatable(adapter)).toBe(true);
+  });
+
   it('tagResource resolves tag ids and adds them via bulk_edit modify_tags (additive)', async () => {
     const { fetchImpl, calls } = spy((rec) => {
       if (rec.url.includes('/tags/?')) return tagsResponse([{ id: 5, name: 'finance' }]);
@@ -154,6 +190,11 @@ describe('GitHubAdapter', () => {
     expect(calls[0]?.auth).toBe('Bearer pat');
     expect(hits.some((h) => h.meta?.kind === 'readme')).toBe(true);
     expect(hits.some((h) => h.meta?.kind === 'code' && h.uri.includes('src/a.ts'))).toBe(true);
+  });
+
+  it('is NOT Relatable — its real graph is code (owned by a separate code-graph tool), so get_related no-ops', () => {
+    const adapter = new GitHubAdapter({ token: 'pat', owner: 'me', fetchImpl: spy(() => new Response('{}')).fetchImpl });
+    expect(isRelatable(adapter)).toBe(false);
   });
 
   it('surfaces a repo placeholder (with status) instead of vanishing when the README 404s', async () => {
