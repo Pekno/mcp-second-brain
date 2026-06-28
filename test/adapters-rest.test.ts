@@ -1,13 +1,15 @@
 import { describe, it, expect } from 'vitest';
 import { PaperlessAdapter } from '../src/adapters/paperless.js';
 import { GitHubAdapter } from '../src/adapters/github.js';
-import { isRelatable } from '../src/adapters/types.js';
+import { ImmichAdapter } from '../src/adapters/immich.js';
+import { isRelatable, isSearchable, isTaggable } from '../src/adapters/types.js';
 import type { FetchLike } from '../src/adapters/obsidian.js';
 
 interface Rec {
   url: string;
   method: string;
   auth?: string;
+  apiKey?: string;
   body?: string;
 }
 
@@ -19,6 +21,7 @@ function spy(routes: (rec: Rec) => Response): { fetchImpl: FetchLike; calls: Rec
       url,
       method: (init?.method ?? 'GET').toUpperCase(),
       auth: headers.Authorization,
+      apiKey: headers['x-api-key'],
       body: init?.body as string | undefined,
     };
     calls.push(rec);
@@ -163,6 +166,90 @@ describe('PaperlessAdapter', () => {
     expect(bulk?.body).toContain('"documents":[42]');
     expect(bulk?.body).toContain('"method":"modify_tags"');
     expect(bulk?.body).toContain('"add_tags":[5]');
+  });
+});
+
+describe('ImmichAdapter', () => {
+  const assets = (items: unknown[]) =>
+    new Response(JSON.stringify({ assets: { items } }), { status: 200 });
+
+  it('routed search: resolves people/album/tag NAMES to ids, uses smart search with x-api-key, maps hits', async () => {
+    const { fetchImpl, calls } = spy((rec) => {
+      if (rec.url.includes('/search/person')) return new Response(JSON.stringify([{ id: 'p1', name: 'Alex' }]), { status: 200 });
+      if (rec.url.endsWith('/albums')) return new Response(JSON.stringify([{ id: 'a1', albumName: 'Japan 2024' }, { id: 'a2', albumName: 'Other' }]), { status: 200 });
+      if (rec.url.endsWith('/tags')) return new Response(JSON.stringify([{ id: 't1', value: 'trips/japan' }, { id: 't2', value: 'work' }]), { status: 200 });
+      if (rec.url.includes('/search/smart'))
+        return assets([
+          { id: 'i1', originalFileName: 'IMG_1.jpg', type: 'IMAGE', fileCreatedAt: '2024-03-02T10:00:00Z', exifInfo: { dateTimeOriginal: '2024-03-02T10:00:00Z', city: 'Tokyo', country: 'Japan', description: 'temple at dawn' }, people: [{ id: 'p1', name: 'Alex' }] },
+        ]);
+      return new Response('{}', { status: 200 });
+    });
+    const adapter = new ImmichAdapter({ baseUrl: 'http://immich:2283', apiKey: 'key', publicUrl: 'https://photos.example.com', fetchImpl });
+
+    const hits = await adapter.search('temple', { people: ['Alex'], albums: ['Japan 2024'], tags: ['trips'] }, 10);
+
+    const smart = calls.find((c) => c.url.includes('/search/smart'));
+    expect(smart?.apiKey).toBe('key');
+    expect(smart?.method).toBe('POST');
+    expect(smart?.body).toContain('"query":"temple"');
+    expect(smart?.body).toContain('"personIds":["p1"]');
+    expect(smart?.body).toContain('"albumIds":["a1"]'); // 'Other' (a2) excluded
+    expect(smart?.body).toContain('"tagIds":["t1"]'); // 'trips' pulls trips/japan via hierarchy, not 'work'
+    expect(hits[0]?.uri).toBe('https://photos.example.com/photos/i1');
+    expect(hits[0]?.excerpt).toBe('temple at dawn');
+    expect(hits[0]?.meta?.city).toBe('Tokyo');
+    expect(hits[0]?.meta?.people).toEqual(['Alex']);
+    expect(hits[0]?.score).toBeGreaterThan(0);
+  });
+
+  it('routed search: a specified filter that resolves to nothing returns [] (never the whole library)', async () => {
+    const { fetchImpl, calls } = spy((rec) => {
+      if (rec.url.includes('/search/person')) return new Response(JSON.stringify([]), { status: 200 });
+      return new Response('{}', { status: 200 });
+    });
+    const adapter = new ImmichAdapter({ baseUrl: 'http://immich:2283', apiKey: 'key', fetchImpl });
+    const hits = await adapter.search('temple', { people: ['Ghost'] }, 10);
+    expect(hits).toEqual([]);
+    expect(calls.some((c) => c.url.includes('/search/'))).toBe(true); // person lookup happened
+    expect(calls.some((c) => c.url.includes('/search/smart') || c.url.includes('/search/metadata'))).toBe(false);
+  });
+
+  it('searchPhotos: resolves person names to personIds and reports matched_people; no query → metadata search', async () => {
+    const { fetchImpl, calls } = spy((rec) => {
+      if (rec.url.includes('/search/person')) return new Response(JSON.stringify([{ id: 'p9', name: 'Alex' }]), { status: 200 });
+      if (rec.url.includes('/search/metadata')) return assets([{ id: 'i2', originalFileName: 'b.jpg', type: 'IMAGE', fileCreatedAt: '2023-06-01T00:00:00Z', exifInfo: {} }]);
+      return new Response('{}', { status: 200 });
+    });
+    const adapter = new ImmichAdapter({ baseUrl: 'http://immich:2283', apiKey: 'key', fetchImpl });
+
+    const { hits, matchedPeople } = await adapter.searchPhotos({ people: ['Alex'], takenAfter: '2023-01-01' }, 10);
+
+    const meta = calls.find((c) => c.url.includes('/search/metadata'));
+    expect(meta?.body).toContain('"personIds":["p9"]');
+    expect(meta?.body).toContain('"takenAfter":"2023-01-01"');
+    expect(matchedPeople).toEqual([{ id: 'p9', name: 'Alex' }]);
+    expect(hits[0]?.meta?.id).toBe('i2');
+  });
+
+  it('tagResource: reuses an existing tag by normalized path and attaches it additively via PUT /tags/assets', async () => {
+    const { fetchImpl, calls } = spy((rec) => {
+      if (rec.url.endsWith('/tags') && rec.method === 'GET') return new Response(JSON.stringify([{ id: 'tg', value: 'Trips/Japan' }]), { status: 200 });
+      return new Response('{}', { status: 200 });
+    });
+    const adapter = new ImmichAdapter({ baseUrl: 'http://immich:2283', apiKey: 'key', fetchImpl });
+    await adapter.tagResource('asset-uuid', ['trips/japan']); // canonical form of existing 'Trips/Japan'
+
+    expect(calls.some((c) => c.url.endsWith('/tags') && c.method === 'PUT')).toBe(false); // reused, not created
+    const attach = calls.find((c) => c.url.endsWith('/tags/assets'));
+    expect(attach?.method).toBe('PUT');
+    expect(attach?.body).toContain('"tagIds":["tg"]');
+    expect(attach?.body).toContain('"assetIds":["asset-uuid"]');
+  });
+
+  it('exposes Searchable + Taggable capabilities', () => {
+    const adapter = new ImmichAdapter({ baseUrl: 'http://immich:2283', apiKey: 'key', fetchImpl: spy(() => new Response('{}')).fetchImpl });
+    expect(isSearchable(adapter)).toBe(true);
+    expect(isTaggable(adapter)).toBe(true);
   });
 });
 

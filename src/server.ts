@@ -5,6 +5,7 @@ import { AdapterRegistry } from './adapters/registry.js';
 import { ObsidianAdapter } from './adapters/obsidian.js';
 import { PaperlessAdapter } from './adapters/paperless.js';
 import { GitHubAdapter } from './adapters/github.js';
+import { ImmichAdapter } from './adapters/immich.js';
 import { TopicStore } from './taxonomy/store.js';
 import { isoNow, type ServerContext } from './context.js';
 import { noteTools } from './tools/notes.js';
@@ -44,6 +45,15 @@ export function buildContext(loaded: LoadedConfig): ServerContext {
   }
   if (available.github) {
     registry.register(new GitHubAdapter({ token: config.GITHUB_PAT!, owner: config.GITHUB_OWNER }));
+  }
+  if (available.immich) {
+    registry.register(
+      new ImmichAdapter({
+        baseUrl: config.IMMICH_API_URL!,
+        apiKey: config.IMMICH_API_KEY!,
+        publicUrl: config.IMMICH_PUBLIC_URL,
+      }),
+    );
   }
 
   const store = new TopicStore(join(config.DATA_DIR, 'topics.db'), registry);

@@ -6,6 +6,7 @@ import { searchKnowledge } from '../routing/engine.js';
 import { normalizeVaultPath, isSafeVaultPath, scanForSecrets } from '../security.js';
 import { isTagListable, isReadable, isExternalAdapter } from '../adapters/types.js';
 import { PaperlessAdapter } from '../adapters/paperless.js';
+import { ImmichAdapter } from '../adapters/immich.js';
 
 export const searchKnowledgeTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
   name: 'search_knowledge',
@@ -82,6 +83,68 @@ export const getDocumentTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
       }
       const doc = await adapter.getDocument(Number(args.id));
       return ok({ ...doc, content: scanForSecrets(doc.content).clean });
+    }),
+});
+
+export const searchPhotosTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
+  name: 'search_photos',
+  config: {
+    title: 'Search photos (Immich)',
+    description:
+      'Find photos by recognized people, place, date, and/or natural-language (CLIP) query. People ' +
+      'are matched by name via face recognition (e.g. `people:["Alex"]` → the person tagged Alex); ' +
+      '`matched_people` reports who resolved. Facial recognition is humans-only — for a pet or object, ' +
+      'pass a `query` describing it (e.g. read its note first, then query its description). Hits carry ' +
+      'timestamp + location in `meta`; the `uri` opens the photo in Immich.',
+    inputSchema: {
+      query: z.string().optional().describe('Natural-language/CLIP description, e.g. "beach sunset" or "grey tabby cat"'),
+      people: z.array(z.string()).optional().describe('Person names to match via face recognition'),
+      city: z.string().optional(),
+      country: z.string().optional(),
+      taken_after: z.string().optional().describe('ISO date; photos taken on/after'),
+      taken_before: z.string().optional().describe('ISO date; photos taken on/before'),
+      limit: z.number().int().positive().max(50).default(15),
+    },
+  },
+  handler: (args) =>
+    guard(async () => {
+      const adapter = ctx.registry.get('immich');
+      if (!(adapter instanceof ImmichAdapter)) {
+        return fail('adapter_unavailable', 'Immich adapter is not configured');
+      }
+      const { hits, matchedPeople } = await adapter.searchPhotos(
+        {
+          query: args.query ? String(args.query) : undefined,
+          people: args.people as string[] | undefined,
+          city: args.city ? String(args.city) : undefined,
+          country: args.country ? String(args.country) : undefined,
+          takenAfter: args.taken_after ? String(args.taken_after) : undefined,
+          takenBefore: args.taken_before ? String(args.taken_before) : undefined,
+        },
+        (args.limit as number | undefined) ?? 15,
+      );
+      const redacted = hits.map((h) => ({ ...h, excerpt: scanForSecrets(h.excerpt).clean }));
+      return ok({ hits: redacted, matched_people: matchedPeople });
+    }),
+});
+
+export const getPhotoTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
+  name: 'get_photo',
+  config: {
+    title: 'Get photo (Immich)',
+    description:
+      'Fetch one Immich photo: metadata (timestamp, location, recognized people, description) plus ' +
+      'view and thumbnail URLs. MCP cannot embed the image — open the `viewUrl` in Immich.',
+    inputSchema: { id: z.string() },
+  },
+  handler: (args) =>
+    guard(async () => {
+      const adapter = ctx.registry.get('immich');
+      if (!(adapter instanceof ImmichAdapter)) {
+        return fail('adapter_unavailable', 'Immich adapter is not configured');
+      }
+      const photo = await adapter.getPhoto(String(args.id));
+      return ok({ ...photo, description: scanForSecrets(photo.description).clean });
     }),
 });
 
@@ -191,6 +254,8 @@ export const searchTools: ToolFactory[] = [
   searchKnowledgeTool,
   searchDocumentsTool,
   getDocumentTool,
+  searchPhotosTool,
+  getPhotoTool,
   getRelatedTool,
   listTagsTool,
 ];

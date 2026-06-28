@@ -16,7 +16,7 @@ acceptance criteria). When behavior is ambiguous, the TDD wins.
 
 ```bash
 npm run typecheck   # tsc --noEmit, strict — run after any change
-npm test            # vitest run (89 tests)
+npm test            # vitest run (132 tests)
 npm run test:watch
 npm run build       # emits to dist/src/** and dist/test/**
 npm run dev         # tsx src/index.ts (no build)
@@ -46,8 +46,9 @@ adapter file plus one `register()` line.** Do not undo this.
 - Code branches on **capability**, via the structural guards (`isSearchable`, `isWritable`, …) and
   the registry's typed accessors (`registry.searchable()`, `registry.writable('obsidian')`, …).
   **Never** `switch` on an adapter `id` or `instanceof` a concrete adapter in routing/taxonomy logic.
-  (The tools `search_documents`/`get_document` use `instanceof PaperlessAdapter` deliberately because
-  they are Paperless-specific endpoints — that is the exception, not the pattern to copy.)
+  (The tools `search_documents`/`get_document` (`instanceof PaperlessAdapter`) and
+  `search_photos`/`get_photo` (`instanceof ImmichAdapter`) use `instanceof` deliberately because they
+  are source-specific endpoints — that is the exception, not the pattern to copy.)
 - A topic's per-source routing is a generic `sources` JSON map keyed by adapter id. Each routable
   adapter exposes a `routeSchema`; [`TopicStore.validateSources`](src/taxonomy/store.ts) validates
   `sources[id]` against it. The store must stay ignorant of any specific service.
@@ -143,8 +144,10 @@ These are tested in [`test/security.test.ts`](test/security.test.ts) and
 
 ## Scope boundaries (v1)
 
-In scope: Obsidian read/write, Paperless + GitHub **read/gather**, the **tag-write tier** (Paperless:
-create + additively attach tags via `tag_resource`; Obsidian note tags), taxonomy with sub-topic
+In scope: Obsidian read/write, Paperless + GitHub + Immich **read/gather** (Immich: photo search by
+recognized people / place / time + CLIP smart search via `search_photos`/`get_photo`), the
+**tag-write tier** (Paperless + Immich: create + additively attach tags via `tag_resource`; Obsidian
+note tags), taxonomy with sub-topic
 hierarchy, routed search, per-topic (layered) personas, conventions, security, the **http transport**
 ([`src/http.ts`](src/http.ts)) and a **read-only web dashboard** (`/ui`). Out of scope (use dedicated
 MCPs alongside, or a later milestone): broader GitHub / Paperless **write** (content edit, delete,

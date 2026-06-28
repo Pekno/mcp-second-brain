@@ -42,6 +42,11 @@ const schema = z.object({
   GITHUB_OWNER: z.string().optional(),
   LOCAL_REPOS_ROOT: z.string().optional(),
 
+  // immich — self-hosted photo server; auth is the Local API key (x-api-key)
+  IMMICH_API_URL: z.string().url().optional(),
+  IMMICH_API_KEY: z.string().optional(),
+  IMMICH_PUBLIC_URL: z.string().url().optional(),
+
   // storage
   DATA_DIR: z.string().default('./data'),
   VAULT_PRIVATE_PREFIX: z.string().default('_Private/'),
@@ -56,6 +61,7 @@ export interface AdapterAvailability {
   obsidian: boolean;
   paperless: boolean;
   github: boolean;
+  immich: boolean;
 }
 
 export interface LoadedConfig {
@@ -91,6 +97,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): LoadedConfig {
     obsidian: Boolean(config.OBSIDIAN_API_URL && config.OBSIDIAN_API_KEY),
     paperless: Boolean(config.PAPERLESS_URL && config.PAPERLESS_TOKEN),
     github: Boolean(config.GITHUB_PAT && config.GITHUB_OWNER),
+    immich: Boolean(config.IMMICH_API_URL && config.IMMICH_API_KEY),
   };
 
   return { config, available };

@@ -1,0 +1,377 @@
+import { z } from 'zod';
+import type {
+  KnowledgeHit,
+  HealthStatus,
+  Searchable,
+  Taggable,
+  TagListable,
+} from './types.js';
+import type { FetchLike } from './obsidian.js';
+import { normalizeTag, tagMatches } from '../tags.js';
+
+/**
+ * Per-source slice of a topic record for Immich routing. Holds NAMES (people, albums, tags, places);
+ * the adapter resolves them to Immich ids at search time. `/` in a tag is hierarchy (a route tag
+ * `trips` pulls in `trips/*`), matched via `tagMatches`, exactly like Paperless.
+ */
+export const immichRouteSchema = z
+  .object({
+    albums: z.array(z.string()).optional(),
+    people: z.array(z.string()).optional(),
+    tags: z.array(z.string()).optional(),
+    cities: z.array(z.string()).optional(),
+    countries: z.array(z.string()).optional(),
+    takenAfter: z.string().optional(), // ISO date/datetime
+    takenBefore: z.string().optional(),
+  })
+  .strict();
+export type ImmichRoute = z.infer<typeof immichRouteSchema>;
+
+export interface ImmichAdapterOptions {
+  baseUrl: string;
+  apiKey: string;
+  /** Base used to build human-facing citation/view URLs (proxy). Defaults to baseUrl. */
+  publicUrl?: string;
+  fetchImpl?: FetchLike;
+}
+
+interface ImmichExif {
+  dateTimeOriginal?: string | null;
+  city?: string | null;
+  country?: string | null;
+  state?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  description?: string | null;
+}
+interface ImmichAsset {
+  id: string;
+  originalFileName?: string;
+  type?: string;
+  fileCreatedAt?: string;
+  localDateTime?: string;
+  exifInfo?: ImmichExif;
+  people?: { id: string; name: string }[];
+}
+interface ImmichTag {
+  id: string;
+  name?: string;
+  /** Full hierarchical path (`trips/japan`); falls back to `name` on older servers. */
+  value?: string;
+}
+interface ImmichPerson {
+  id: string;
+  name: string;
+}
+
+/** Filters shared by /search/smart and /search/metadata (Immich resolves these to its own ids). */
+interface ImmichFilters {
+  personIds?: string[];
+  albumIds?: string[];
+  tagIds?: string[];
+  city?: string;
+  country?: string;
+  takenAfter?: string;
+  takenBefore?: string;
+}
+
+/** Inputs to a search, before name→id resolution (route slice or the dedicated tool's flat params). */
+interface SearchInput {
+  people?: string[];
+  albums?: string[];
+  tags?: string[];
+  cities?: string[];
+  countries?: string[];
+  city?: string;
+  country?: string;
+  takenAfter?: string;
+  takenBefore?: string;
+}
+
+const normName = (s: string): string => s.trim().toLowerCase();
+
+/**
+ * Immich REST adapter — gather (photo search by people/place/time + CLIP smart search) plus the
+ * tag-write tier (create/attach tags additively). Endpoints follow https://api.immich.app; auth is
+ * the `x-api-key` header. Facial recognition is humans-only on Immich, so non-person subjects (a pet)
+ * are found via smart/CLIP `query`, not `personIds`.
+ */
+export class ImmichAdapter implements Searchable, Taggable, TagListable {
+  readonly id = 'immich';
+  readonly external = true; // off-box; gates high-sensitivity topics (photos of people are sensitive)
+  readonly routeSchema = immichRouteSchema;
+
+  private readonly baseUrl: string;
+  private readonly apiBase: string;
+  private readonly apiKey: string;
+  private readonly publicUrl: string;
+  private readonly fetchImpl: FetchLike;
+
+  constructor(opts: ImmichAdapterOptions) {
+    this.baseUrl = opts.baseUrl.replace(/\/+$/, '');
+    this.apiBase = `${this.baseUrl}/api`;
+    this.apiKey = opts.apiKey;
+    this.publicUrl = (opts.publicUrl ?? this.baseUrl).replace(/\/+$/, '');
+    this.fetchImpl =
+      opts.fetchImpl ??
+      ((url, init) => fetch(url, init as RequestInit) as unknown as Promise<Response>);
+  }
+
+  private async request(path: string, init: RequestInit = {}): Promise<Response> {
+    return this.fetchImpl(`${this.apiBase}${path}`, {
+      ...init,
+      headers: {
+        'x-api-key': this.apiKey,
+        ...(init.headers as Record<string, string> | undefined),
+      },
+    });
+  }
+
+  async healthcheck(): Promise<HealthStatus> {
+    try {
+      const res = await this.request('/server/ping');
+      return res.ok ? { ok: true } : { ok: false, detail: `HTTP ${res.status}` };
+    } catch (e) {
+      return { ok: false, detail: (e as Error).message };
+    }
+  }
+
+  // ── Gather ────────────────────────────────────────────────────────────────────
+  /** Routed search: resolve the topic's route slice to ids, then run smart/metadata search. */
+  async search(query: string, route: unknown, limit: number): Promise<KnowledgeHit[]> {
+    const r = immichRouteSchema.parse(route ?? {});
+    const { filters, emptyMatch } = await this.buildFilters(r);
+    // A specified filter matched nothing (e.g. a route person/album/tag that doesn't exist) → return
+    // nothing rather than letting an empty filter fall back to the whole library (mirrors Paperless).
+    if (emptyMatch) return [];
+    return this.runSearch(String(query ?? ''), filters, limit);
+  }
+
+  /**
+   * Explicit-param search for the dedicated `search_photos` tool. Resolves person NAMES on the fly
+   * ("Alex" → personId via /search/person) and reports the matches so the caller can say which
+   * people were found.
+   */
+  async searchPhotos(
+    params: SearchInput & { query?: string },
+    limit: number,
+  ): Promise<{ hits: KnowledgeHit[]; matchedPeople: ImmichPerson[] }> {
+    const { filters, matchedPeople, emptyMatch } = await this.buildFilters(params);
+    if (emptyMatch) return { hits: [], matchedPeople };
+    const hits = await this.runSearch(params.query ?? '', filters, limit);
+    return { hits, matchedPeople };
+  }
+
+  async getPhoto(id: string): Promise<{
+    id: string;
+    fileName: string;
+    type: string;
+    takenAt: string;
+    city?: string;
+    country?: string;
+    state?: string;
+    latitude?: number;
+    longitude?: number;
+    description: string;
+    people: string[];
+    viewUrl: string;
+    thumbnailUrl: string;
+  }> {
+    const res = await this.request(`/assets/${encodeURIComponent(id)}`);
+    if (res.status === 400 || res.status === 404) throw new Error(`Asset ${id} not found`);
+    if (!res.ok) throw new Error(`Immich get failed (${res.status})`);
+    const a = (await res.json()) as ImmichAsset;
+    const ex = a.exifInfo ?? {};
+    return {
+      id: a.id,
+      fileName: a.originalFileName ?? a.id,
+      type: a.type ?? 'IMAGE',
+      takenAt: ex.dateTimeOriginal ?? a.localDateTime ?? a.fileCreatedAt ?? '',
+      city: ex.city ?? undefined,
+      country: ex.country ?? undefined,
+      state: ex.state ?? undefined,
+      latitude: ex.latitude ?? undefined,
+      longitude: ex.longitude ?? undefined,
+      description: ex.description ?? '',
+      people: (a.people ?? []).map((p) => p.name),
+      viewUrl: `${this.publicUrl}/photos/${a.id}`,
+      // ponytail: TODO embedding/thumbnail proxy — return the URL, the client opens Immich.
+      thumbnailUrl: `${this.apiBase}/assets/${a.id}/thumbnail`,
+    };
+  }
+
+  /** Resolve all name-based inputs to Immich ids. `emptyMatch` flags a specified filter that found nothing. */
+  private async buildFilters(
+    input: SearchInput,
+  ): Promise<{ filters: ImmichFilters; matchedPeople: ImmichPerson[]; emptyMatch: boolean }> {
+    const filters: ImmichFilters = {};
+    let matchedPeople: ImmichPerson[] = [];
+    let emptyMatch = false;
+
+    if (input.people?.length) {
+      matchedPeople = await this.resolvePeople(input.people);
+      if (matchedPeople.length === 0) emptyMatch = true;
+      else filters.personIds = matchedPeople.map((p) => p.id);
+    }
+    if (input.albums?.length) {
+      const ids = await this.resolveAlbumIds(input.albums);
+      if (ids.length === 0) emptyMatch = true;
+      else filters.albumIds = ids;
+    }
+    if (input.tags?.length) {
+      const ids = await this.resolveTagIds(input.tags);
+      if (ids.length === 0) emptyMatch = true;
+      else filters.tagIds = ids;
+    }
+    // Immich takes a single city/country per request. ponytail: use the first — a topic rarely spans
+    // many places; loop per-place and merge if that ever stops being true.
+    const city = input.city ?? input.cities?.[0];
+    const country = input.country ?? input.countries?.[0];
+    if (city) filters.city = city;
+    if (country) filters.country = country;
+    if (input.takenAfter) filters.takenAfter = input.takenAfter;
+    if (input.takenBefore) filters.takenBefore = input.takenBefore;
+
+    return { filters, matchedPeople, emptyMatch };
+  }
+
+  /** A non-empty `query` → CLIP smart search; filters-only → metadata search. */
+  private async runSearch(
+    query: string,
+    filters: ImmichFilters,
+    limit: number,
+  ): Promise<KnowledgeHit[]> {
+    const body: Record<string, unknown> = { ...filters, size: limit, withExif: true };
+    if (query) body.query = query;
+    const res = await this.request(query ? '/search/smart' : '/search/metadata', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) throw new Error(`Immich search failed (${res.status})`);
+    const data = (await res.json()) as { assets?: { items?: ImmichAsset[] } };
+    const items = data.assets?.items ?? [];
+    return items.slice(0, limit).map((a, i) => this.toHit(a, i, limit));
+  }
+
+  private toHit(a: ImmichAsset, i: number, limit: number): KnowledgeHit {
+    const ex = a.exifInfo ?? {};
+    const takenAt = ex.dateTimeOriginal ?? a.localDateTime ?? a.fileCreatedAt ?? '';
+    const place = [ex.city, ex.country].filter(Boolean).join(', ');
+    const datePart = takenAt ? takenAt.slice(0, 10) : '';
+    const excerpt =
+      (ex.description ?? '').trim() ||
+      `📷 ${[place, datePart].filter(Boolean).join(' · ')}`.trim() ||
+      '(photo)';
+    return {
+      source: this.id,
+      title: a.originalFileName ?? a.id,
+      excerpt,
+      uri: `${this.publicUrl}/photos/${a.id}`,
+      // Smart search has no numeric score; preserve its relevance order as a rank-based score so
+      // photos interleave sanely against other sources in the merged search_knowledge bundle.
+      score: 1 - i / Math.max(limit, 1),
+      meta: {
+        id: a.id,
+        type: a.type,
+        takenAt,
+        city: ex.city ?? undefined,
+        country: ex.country ?? undefined,
+        state: ex.state ?? undefined,
+        latitude: ex.latitude ?? undefined,
+        longitude: ex.longitude ?? undefined,
+        people: (a.people ?? []).map((p) => p.name),
+      },
+    };
+  }
+
+  /** Map person names to Immich people via face recognition (/search/person?name=). Deduped by id. */
+  private async resolvePeople(names: string[]): Promise<ImmichPerson[]> {
+    const found: ImmichPerson[] = [];
+    for (const name of names) {
+      const res = await this.request(
+        `/search/person?name=${encodeURIComponent(name)}&withHidden=false`,
+      );
+      if (!res.ok) continue;
+      const people = (await res.json()) as ImmichPerson[];
+      found.push(...people);
+    }
+    return [...new Map(found.map((p) => [p.id, p])).values()];
+  }
+
+  private async resolveAlbumIds(names: string[]): Promise<string[]> {
+    const res = await this.request('/albums');
+    if (!res.ok) throw new Error(`Immich list albums failed (${res.status})`);
+    const albums = (await res.json()) as { id: string; albumName?: string }[];
+    const wanted = names.map(normName);
+    return albums.filter((a) => wanted.includes(normName(a.albumName ?? ''))).map((a) => a.id);
+  }
+
+  /** Route tag NAMES → tag ids, with `/` hierarchy (a route tag `trips` pulls in `trips/*`). */
+  private async resolveTagIds(names: string[]): Promise<string[]> {
+    const all = await this.fetchTags();
+    return all
+      .filter((t) => names.some((n) => tagMatches(n, t.value ?? t.name ?? '')))
+      .map((t) => t.id);
+  }
+
+  // ── Tag-write tier ──────────────────────────────────────────────────────────────
+  private async fetchTags(): Promise<ImmichTag[]> {
+    const res = await this.request('/tags');
+    if (!res.ok) throw new Error(`Immich list tags failed (${res.status})`);
+    // ponytail: one call — Immich /tags returns the full vocabulary. TODO paginate if a library outgrows it.
+    return (await res.json()) as ImmichTag[];
+  }
+
+  /** The existing tag vocabulary (full hierarchical paths), so callers reuse names instead of inventing them. */
+  async listTags(): Promise<string[]> {
+    return (await this.fetchTags()).map((t) => t.value ?? t.name ?? '').filter(Boolean);
+  }
+
+  /**
+   * Resolve a tag to its Immich id, reusing an existing tag by NORMALIZED path (never renaming —
+   * tag-write tier), else upserting it. Immich's `PUT /tags` upsert creates the `/` hierarchy.
+   * Verify the upsert payload against https://api.immich.app when wiring a live instance.
+   */
+  private async resolveTagId(name: string): Promise<string> {
+    const norm = normalizeTag(name);
+    const existing = (await this.fetchTags()).find(
+      (t) => normalizeTag(t.value ?? t.name ?? '') === norm,
+    );
+    if (existing) return existing.id;
+    const res = await this.request('/tags', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tags: [norm] }),
+    });
+    if (res.ok) {
+      const created = (await res.json()) as ImmichTag[];
+      const match = created.find((t) => normalizeTag(t.value ?? t.name ?? '') === norm);
+      if (match) return match.id;
+    }
+    // Lost a create race or odd response — re-fetch and match by normalized path.
+    const retry = (await this.fetchTags()).find(
+      (t) => normalizeTag(t.value ?? t.name ?? '') === norm,
+    );
+    if (retry) return retry.id;
+    throw new Error(`Immich create tag failed (${res.status})`);
+  }
+
+  async ensureTag(name: string): Promise<void> {
+    await this.resolveTagId(name);
+  }
+
+  /**
+   * Additively attach tags to an asset (tag-write tier). `PUT /tags/assets` bulk-tags without
+   * clobbering the asset's other tags — verify the payload against https://api.immich.app live.
+   */
+  async tagResource(ref: string, tags: string[]): Promise<void> {
+    const ids = await Promise.all(tags.map((t) => this.resolveTagId(t)));
+    const res = await this.request('/tags/assets', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tagIds: ids, assetIds: [ref] }),
+    });
+    if (!res.ok) throw new Error(`Immich tag asset failed (${res.status})`);
+  }
+}
