@@ -5,6 +5,7 @@ import type {
   Searchable,
   Taggable,
   TagListable,
+  Relatable,
 } from './types.js';
 import type { FetchLike } from './obsidian.js';
 import { normalizeTag, tagMatches } from '../tags.js';
@@ -96,7 +97,7 @@ const normName = (s: string): string => s.trim().toLowerCase();
  * the `x-api-key` header. Facial recognition is humans-only on Immich, so non-person subjects (a pet)
  * are found via smart/CLIP `query`, not `personIds`.
  */
-export class ImmichAdapter implements Searchable, Taggable, TagListable {
+export class ImmichAdapter implements Searchable, Taggable, TagListable, Relatable {
   readonly id = 'immich';
   readonly external = true; // off-box; gates high-sensitivity topics (photos of people are sensitive)
   readonly routeSchema = immichRouteSchema;
@@ -195,9 +196,24 @@ export class ImmichAdapter implements Searchable, Taggable, TagListable {
       description: ex.description ?? '',
       people: (a.people ?? []).map((p) => p.name),
       viewUrl: `${this.publicUrl}/photos/${a.id}`,
-      // ponytail: TODO embedding/thumbnail proxy — return the URL, the client opens Immich.
       thumbnailUrl: `${this.apiBase}/assets/${a.id}/thumbnail`,
     };
+  }
+
+  /**
+   * Fetch a photo's thumbnail bytes, base64-encoded, so a tool can return it as an inline MCP image
+   * block. `size`: `thumbnail` (small) or `preview` (larger, default — nicer to actually look at).
+   * Verify the endpoint against https://api.immich.app when wiring a live instance.
+   */
+  async getThumbnail(
+    id: string,
+    size: 'preview' | 'thumbnail' = 'preview',
+  ): Promise<{ data: string; mimeType: string }> {
+    const res = await this.request(`/assets/${encodeURIComponent(id)}/thumbnail?size=${size}`);
+    if (!res.ok) throw new Error(`Immich thumbnail failed (${res.status})`);
+    const mimeType = res.headers.get('content-type') ?? 'image/jpeg';
+    const data = Buffer.from(await res.arrayBuffer()).toString('base64');
+    return { data, mimeType };
   }
 
   /** Resolve all name-based inputs to Immich ids. `emptyMatch` flags a specified filter that found nothing. */
@@ -241,6 +257,16 @@ export class ImmichAdapter implements Searchable, Taggable, TagListable {
     filters: ImmichFilters,
     limit: number,
   ): Promise<KnowledgeHit[]> {
+    const items = await this.fetchAssets(query, filters, limit);
+    return items.slice(0, limit).map((a, i) => this.toHit(a, { score: 1 - i / Math.max(limit, 1) }));
+  }
+
+  /** Raw asset fetch behind both search and relations. Smart (with `query`) vs metadata search. */
+  private async fetchAssets(
+    query: string,
+    filters: ImmichFilters,
+    limit: number,
+  ): Promise<ImmichAsset[]> {
     const body: Record<string, unknown> = { ...filters, size: limit, withExif: true };
     if (query) body.query = query;
     const res = await this.request(query ? '/search/smart' : '/search/metadata', {
@@ -250,18 +276,23 @@ export class ImmichAdapter implements Searchable, Taggable, TagListable {
     });
     if (!res.ok) throw new Error(`Immich search failed (${res.status})`);
     const data = (await res.json()) as { assets?: { items?: ImmichAsset[] } };
-    const items = data.assets?.items ?? [];
-    return items.slice(0, limit).map((a, i) => this.toHit(a, i, limit));
+    return data.assets?.items ?? [];
   }
 
-  private toHit(a: ImmichAsset, i: number, limit: number): KnowledgeHit {
+  private static takenOf(a: ImmichAsset): string {
     const ex = a.exifInfo ?? {};
-    const takenAt = ex.dateTimeOriginal ?? a.localDateTime ?? a.fileCreatedAt ?? '';
+    return ex.dateTimeOriginal ?? a.localDateTime ?? a.fileCreatedAt ?? '';
+  }
+
+  private toHit(a: ImmichAsset, opts: { score?: number; relation?: string[] } = {}): KnowledgeHit {
+    const ex = a.exifInfo ?? {};
+    const takenAt = ImmichAdapter.takenOf(a);
     const place = [ex.city, ex.country].filter(Boolean).join(', ');
     const datePart = takenAt ? takenAt.slice(0, 10) : '';
     const excerpt =
       (ex.description ?? '').trim() ||
       `📷 ${[place, datePart].filter(Boolean).join(' · ')}`.trim() ||
+      opts.relation?.join('; ') ||
       '(photo)';
     return {
       source: this.id,
@@ -270,7 +301,7 @@ export class ImmichAdapter implements Searchable, Taggable, TagListable {
       uri: `${this.publicUrl}/photos/${a.id}`,
       // Smart search has no numeric score; preserve its relevance order as a rank-based score so
       // photos interleave sanely against other sources in the merged search_knowledge bundle.
-      score: 1 - i / Math.max(limit, 1),
+      ...(opts.score !== undefined ? { score: opts.score } : {}),
       meta: {
         id: a.id,
         type: a.type,
@@ -281,8 +312,66 @@ export class ImmichAdapter implements Searchable, Taggable, TagListable {
         latitude: ex.latitude ?? undefined,
         longitude: ex.longitude ?? undefined,
         people: (a.people ?? []).map((p) => p.name),
+        ...(opts.relation ? { relation: opts.relation } : {}),
       },
     };
+  }
+
+  // ── Relationship-traversal tier ───────────────────────────────────────────────
+  /**
+   * Photos related to asset `ref` by Immich's native facets: a shared recognized person, the same
+   * place (city), or the same calendar day. Immich ANDs filters within one query, so OR-across-facets
+   * is separate metadata queries merged; `meta.relation` names which facet(s) matched. Facial
+   * recognition is humans-only, so a pet has no person facet — it still relates by place/day.
+   * ponytail: 1-3 search calls per lookup, like Paperless relations.
+   */
+  async relations(ref: string, limit: number): Promise<KnowledgeHit[]> {
+    const res = await this.request(`/assets/${encodeURIComponent(ref)}`);
+    if (res.status === 400 || res.status === 404) throw new Error(`Asset ${ref} not found`);
+    if (!res.ok) throw new Error(`Immich get failed (${res.status})`);
+    const anchor = (await res.json()) as ImmichAsset;
+    const ex = anchor.exifInfo ?? {};
+
+    const found = new Map<string, { asset: ImmichAsset; reasons: Set<string> }>();
+    const merge = (assets: ImmichAsset[], reason: string): void => {
+      for (const a of assets) {
+        if (a.id === ref) continue; // never relate a photo to itself
+        const r = found.get(a.id) ?? { asset: a, reasons: new Set<string>() };
+        r.reasons.add(reason);
+        found.set(a.id, r);
+      }
+    };
+
+    const tasks: Promise<void>[] = [];
+    const people = anchor.people ?? [];
+    if (people.length) {
+      const reason = people.length === 1 ? `same-person:${people[0]!.name}` : 'same-person';
+      tasks.push(
+        this.fetchAssets('', { personIds: people.map((p) => p.id) }, limit).then((a) => merge(a, reason)),
+      );
+    }
+    if (ex.city) {
+      tasks.push(
+        this.fetchAssets('', { city: ex.city, country: ex.country ?? undefined }, limit).then((a) =>
+          merge(a, `same-place:${ex.city}`),
+        ),
+      );
+    }
+    const takenAt = ImmichAdapter.takenOf(anchor);
+    if (takenAt) {
+      const day = takenAt.slice(0, 10);
+      tasks.push(
+        this.fetchAssets('', { takenAfter: `${day}T00:00:00.000Z`, takenBefore: `${day}T23:59:59.999Z` }, limit).then(
+          (a) => merge(a, `same-day:${day}`),
+        ),
+      );
+    }
+    await Promise.all(tasks);
+
+    return [...found.values()]
+      .sort((a, b) => (ImmichAdapter.takenOf(a.asset) < ImmichAdapter.takenOf(b.asset) ? 1 : -1)) // newest first
+      .slice(0, limit)
+      .map(({ asset, reasons }) => this.toHit(asset, { relation: [...reasons] }));
   }
 
   /** Map person names to Immich people via face recognition (/search/person?name=). Deduped by id. */

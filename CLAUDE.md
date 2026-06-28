@@ -16,7 +16,7 @@ acceptance criteria). When behavior is ambiguous, the TDD wins.
 
 ```bash
 npm run typecheck   # tsc --noEmit, strict — run after any change
-npm test            # vitest run (132 tests)
+npm test            # vitest run (134 tests)
 npm run test:watch
 npm run build       # emits to dist/src/** and dist/test/**
 npm run dev         # tsx src/index.ts (no build)
@@ -40,7 +40,8 @@ adapter file plus one `register()` line.** Do not undo this.
   adapter's allowed mutations are exactly the capabilities it implements — e.g. Paperless is gather +
   tag-write, so there is no code path for it to edit or delete a document. `Relatable` is the
   relationship-traversal slice of gather: `relations(ref)` returns resources related to one (vault
-  `[[wikilinks]]`/backlinks/shared-tags; Paperless shared correspondent/type/tags). A source whose
+  `[[wikilinks]]`/backlinks/shared-tags; Paperless shared correspondent/type/tags; Immich shared
+  recognized person/place/day). A source whose
   graph is foreign to this corpus (GitHub — its graph is code) simply doesn't implement it, so
   `get_related` degrades to "no relations" instead of special-casing.
 - Code branches on **capability**, via the structural guards (`isSearchable`, `isWritable`, …) and

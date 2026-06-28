@@ -246,10 +246,64 @@ describe('ImmichAdapter', () => {
     expect(attach?.body).toContain('"assetIds":["asset-uuid"]');
   });
 
-  it('exposes Searchable + Taggable capabilities', () => {
+  it('getThumbnail returns base64 image bytes + mime type for inline rendering', async () => {
+    const bytes = new Uint8Array([1, 2, 3, 4]);
+    const { fetchImpl, calls } = spy(
+      () => new Response(bytes, { status: 200, headers: { 'content-type': 'image/webp' } }),
+    );
+    const adapter = new ImmichAdapter({ baseUrl: 'http://immich:2283', apiKey: 'key', fetchImpl });
+    const thumb = await adapter.getThumbnail('asset-uuid');
+    expect(calls[0]?.url).toContain('/assets/asset-uuid/thumbnail?size=preview');
+    expect(calls[0]?.apiKey).toBe('key');
+    expect(thumb.mimeType).toBe('image/webp');
+    expect(thumb.data).toBe(Buffer.from(bytes).toString('base64'));
+  });
+
+  it('relations: merges photos sharing a person / place / day, excludes the anchor, names the reason', async () => {
+    const { fetchImpl } = spy((rec) => {
+      if (rec.url.endsWith('/assets/anchor'))
+        return new Response(
+          JSON.stringify({
+            id: 'anchor',
+            exifInfo: { city: 'Tokyo', country: 'Japan', dateTimeOriginal: '2024-03-02T10:00:00Z' },
+            people: [{ id: 'p1', name: 'Alex' }],
+          }),
+          { status: 200 },
+        );
+      if (rec.url.includes('/search/metadata')) {
+        const body = JSON.parse(rec.body ?? '{}') as { personIds?: string[]; city?: string; takenAfter?: string };
+        if (body.personIds)
+          return assets([
+            { id: 'ph1', originalFileName: 'p.jpg', fileCreatedAt: '2024-03-02T11:00:00Z' },
+            { id: 'anchor', originalFileName: 'a.jpg', fileCreatedAt: '2024-03-02T10:00:00Z' },
+          ]);
+        if (body.city === 'Tokyo') return assets([{ id: 'ph2', originalFileName: 'q.jpg', fileCreatedAt: '2024-03-01T10:00:00Z' }]);
+        if (body.takenAfter)
+          return assets([
+            { id: 'ph1', originalFileName: 'p.jpg', fileCreatedAt: '2024-03-02T11:00:00Z' },
+            { id: 'ph3', originalFileName: 'r.jpg', fileCreatedAt: '2024-03-02T08:00:00Z' },
+          ]);
+      }
+      return new Response('{}', { status: 200 });
+    });
+    const adapter = new ImmichAdapter({ baseUrl: 'http://immich:2283', apiKey: 'key', publicUrl: 'https://photos.example.com', fetchImpl });
+
+    const hits = await adapter.relations('anchor', 20);
+    const byId = new Map(hits.map((h) => [h.meta?.id as string, h.meta?.relation as string[]]));
+
+    expect(hits.some((h) => h.meta?.id === 'anchor')).toBe(false); // anchor excluded
+    expect(byId.get('ph1')).toEqual(expect.arrayContaining(['same-person:Alex', 'same-day:2024-03-02']));
+    expect(byId.get('ph2')).toEqual(['same-place:Tokyo']);
+    expect(byId.get('ph3')).toEqual(['same-day:2024-03-02']);
+    expect(hits[0]?.meta?.id).toBe('ph1'); // newest-first
+    expect(hits[0]?.uri).toBe('https://photos.example.com/photos/ph1');
+  });
+
+  it('exposes Searchable + Taggable + Relatable capabilities', () => {
     const adapter = new ImmichAdapter({ baseUrl: 'http://immich:2283', apiKey: 'key', fetchImpl: spy(() => new Response('{}')).fetchImpl });
     expect(isSearchable(adapter)).toBe(true);
     expect(isTaggable(adapter)).toBe(true);
+    expect(isRelatable(adapter)).toBe(true);
   });
 });
 

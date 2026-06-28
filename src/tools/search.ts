@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { ServerContext } from '../context.js';
 import type { ToolDef, ToolFactory } from './types.js';
-import { ok, fail, guard } from './types.js';
+import { ok, fail, guard, type ContentBlock } from './types.js';
 import { searchKnowledge } from '../routing/engine.js';
 import { normalizeVaultPath, isSafeVaultPath, scanForSecrets } from '../security.js';
 import { isTagListable, isReadable, isExternalAdapter } from '../adapters/types.js';
@@ -134,8 +134,12 @@ export const getPhotoTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
     title: 'Get photo (Immich)',
     description:
       'Fetch one Immich photo: metadata (timestamp, location, recognized people, description) plus ' +
-      'view and thumbnail URLs. MCP cannot embed the image — open the `viewUrl` in Immich.',
-    inputSchema: { id: z.string() },
+      'the thumbnail rendered inline as an image, and a `viewUrl` to open the full photo in Immich. ' +
+      'Set `include_image:false` to skip the inline image (metadata only) and save tokens.',
+    inputSchema: {
+      id: z.string(),
+      include_image: z.boolean().default(true).describe('Render the thumbnail inline; false = metadata only'),
+    },
   },
   handler: (args) =>
     guard(async () => {
@@ -144,7 +148,16 @@ export const getPhotoTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
         return fail('adapter_unavailable', 'Immich adapter is not configured');
       }
       const photo = await adapter.getPhoto(String(args.id));
-      return ok({ ...photo, description: scanForSecrets(photo.description).clean });
+      let image: ContentBlock[] = [];
+      if (args.include_image !== false) {
+        try {
+          const thumb = await adapter.getThumbnail(photo.id);
+          image = [{ type: 'image', data: thumb.data, mimeType: thumb.mimeType }];
+        } catch {
+          // Thumbnail unavailable — return metadata only rather than failing the whole call.
+        }
+      }
+      return ok({ ...photo, description: scanForSecrets(photo.description).clean }, image);
     }),
 });
 
@@ -153,13 +166,16 @@ export const getRelatedTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
   config: {
     title: 'Get related resources',
     description:
-      "Surface resources related to a note or document via each source's NATIVE relationships: the " +
-      'vault by [[wikilinks]] + backlinks + shared tags, Paperless by shared correspondent / document ' +
-      'type / tags. GitHub (any source with no relationship signal) returns nothing. Honors the ' +
-      'high-sensitivity gate and redacts secrets. Also returns the anchor `tags`, so you can glue ' +
-      'across sources by passing them to search_documents / search_knowledge.',
+      "Surface resources related to a note, document, or photo via each source's NATIVE relationships: " +
+      'the vault by [[wikilinks]] + backlinks + shared tags, Paperless by shared correspondent / ' +
+      'document type / tags, Immich by shared recognized person / place / day. GitHub (any source ' +
+      'with no relationship signal) returns nothing. Honors the high-sensitivity gate and redacts ' +
+      'secrets. Also returns the anchor `tags`, so you can glue across sources by passing them to ' +
+      'search_documents / search_knowledge.',
     inputSchema: {
-      ref: z.string().describe('Resource ref: an Obsidian note path, or a Paperless document id'),
+      ref: z
+        .string()
+        .describe('Resource ref: an Obsidian note path, a Paperless document id, or an Immich asset id'),
       source: z
         .string()
         .default('obsidian')

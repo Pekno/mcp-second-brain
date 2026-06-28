@@ -1,8 +1,13 @@
 import type { ZodRawShape } from 'zod';
 import type { ServerContext } from '../context.js';
 
+/** MCP tool-result content blocks. Image blocks carry base64 data and render inline in clients. */
+export type ContentBlock =
+  | { type: 'text'; text: string }
+  | { type: 'image'; data: string; mimeType: string };
+
 export interface ToolResult {
-  content: { type: 'text'; text: string }[];
+  content: ContentBlock[];
   isError?: boolean;
   structuredContent?: Record<string, unknown>;
 }
@@ -19,14 +24,17 @@ export interface ToolDef {
 
 export type ToolFactory = (ctx: ServerContext) => ToolDef;
 
-/** Wrap a JSON-serializable payload as a tool result (also exposed as structuredContent). */
-export function ok(payload: unknown): ToolResult {
+/**
+ * Wrap a JSON-serializable payload as a tool result (also exposed as structuredContent). Pass
+ * `extra` content blocks (e.g. an inline image) to render before the JSON.
+ */
+export function ok(payload: unknown, extra: ContentBlock[] = []): ToolResult {
   const structured =
     payload && typeof payload === 'object' && !Array.isArray(payload)
       ? (payload as Record<string, unknown>)
       : { result: payload };
   return {
-    content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }],
+    content: [...extra, { type: 'text', text: JSON.stringify(payload, null, 2) }],
     structuredContent: structured,
   };
 }
