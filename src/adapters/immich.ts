@@ -408,7 +408,7 @@ export class ImmichAdapter implements Searchable, Taggable, TagListable, Relatab
   private async fetchTags(): Promise<ImmichTag[]> {
     const res = await this.request('/tags');
     if (!res.ok) throw new Error(`Immich list tags failed (${res.status})`);
-    // ponytail: one call — Immich /tags returns the full vocabulary. TODO paginate if a library outgrows it.
+    // Immich GET /tags is unpaginated — it returns the full vocabulary as one array (same for /albums).
     return (await res.json()) as ImmichTag[];
   }
 
