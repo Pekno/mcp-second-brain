@@ -28,14 +28,16 @@ export type ToolFactory = (ctx: ServerContext) => ToolDef;
  * Wrap a JSON-serializable payload as a tool result (also exposed as structuredContent). Pass
  * `extra` content blocks (e.g. an inline image) to render before the JSON.
  */
-export function ok(payload: unknown, extra: ContentBlock[] = []): ToolResult {
-  const structured =
+export function ok(payload: unknown, extra: ContentBlock[] = [], structured = true): ToolResult {
+  const structuredContent =
     payload && typeof payload === 'object' && !Array.isArray(payload)
       ? (payload as Record<string, unknown>)
       : { result: payload };
   return {
     content: [...extra, { type: 'text', text: JSON.stringify(payload, null, 2) }],
-    structuredContent: structured,
+    // ponytail: structuredContent off when an image block is present — some clients (Claude Desktop)
+    // render structuredContent JSON *instead of* the content blocks, hiding the inline image.
+    ...(structured ? { structuredContent } : {}),
   };
 }
 

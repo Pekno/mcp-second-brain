@@ -36,6 +36,9 @@ services:
       GITHUB_PAT: ${GITHUB_PAT:-}
       GITHUB_OWNER: ${GITHUB_OWNER:-}
       LOCAL_REPOS_ROOT: ${LOCAL_REPOS_ROOT:-}
+      IMMICH_API_URL: ${IMMICH_API_URL:-}
+      IMMICH_API_KEY: ${IMMICH_API_KEY:-}
+      IMMICH_PUBLIC_URL: ${IMMICH_PUBLIC_URL:-}
     volumes:
       - ./data:/data # DATA_DIR — holds topics.db; must persist across restarts
     ports:

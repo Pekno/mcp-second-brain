@@ -157,7 +157,14 @@ export const getPhotoTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
           // Thumbnail unavailable — return metadata only rather than failing the whole call.
         }
       }
-      return ok({ ...photo, description: scanForSecrets(photo.description).clean }, image);
+      // Omit structuredContent when returning an inline image: clients that prefer structuredContent
+      // would render the JSON (with thumbnailUrl) and skip the image block. Metadata still rides in
+      // the text block, so the model loses nothing.
+      return ok(
+        { ...photo, description: scanForSecrets(photo.description).clean },
+        image,
+        image.length === 0,
+      );
     }),
 });
 
