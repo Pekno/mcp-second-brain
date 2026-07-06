@@ -12,6 +12,7 @@ import { noteTools } from './tools/notes.js';
 import { topicTools } from './tools/topics.js';
 import { searchTools } from './tools/search.js';
 import { resourceTools } from './tools/resources.js';
+import { agendaTools } from './tools/agenda.js';
 import { registerPrompts } from './prompts.js';
 import type { ToolFactory } from './tools/types.js';
 import { log } from './logging.js';
@@ -22,6 +23,7 @@ const TOOL_FACTORIES: ToolFactory[] = [
   ...topicTools,
   ...searchTools,
   ...resourceTools,
+  ...agendaTools,
 ];
 
 /** Build the registry from config, registering only adapters that are configured. */

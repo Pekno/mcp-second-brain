@@ -80,9 +80,10 @@ concrete adapter exists. Three mechanisms make that true.
 ### 1. Capabilities are interfaces an adapter opts into
 
 An adapter is just an object with a stable `id` that implements whichever capability interfaces it
-supports — `Searchable`, `Readable`, `Writable`, `Taggable`
+supports — `Searchable`, `Readable`, `Writable`, `Taggable`, `Relatable`, `Agendable`
 ([`src/adapters/types.ts`](src/adapters/types.ts)). These form three write tiers: **gather**
-(`Searchable`/`Readable`), **tag-write** (`Taggable` = `ensureTag` + additive `tagResource`), and
+(`Searchable`/`Readable`/`Relatable`/`Agendable` — all read-only), **tag-write** (`Taggable` =
+`ensureTag` + additive `tagResource`), and
 **full write** (`Writable`, vault only) — an adapter's allowed mutations are exactly the capabilities
 it implements. Each capability is a narrow interface, and the only way the rest of the code inspects
 an adapter is through **structural guards**, never `instanceof` or an `id` check:
@@ -246,19 +247,22 @@ src/
   conventions.ts      frontmatter build / parse / validate
   security.ts         path guard · secret scanner · sensitivity gate
   logging.ts          stderr JSON logger (never logs secrets)
+  agenda.ts           agenda collector (fan-out over Agendable) + factual digest formatting
+  scheduler.ts        daily ntfy digest timer + delayed per-item pushes (no-op without NTFY_URL)
   adapters/
     types.ts          capability interfaces + structural guards   ← the generic contract
     registry.ts       AdapterRegistry
-    obsidian.ts       Readable + Writable + Searchable + Taggable
+    obsidian.ts       Readable + Writable + Searchable + Taggable + Relatable + Agendable
     paperless.ts      Searchable + Taggable (gather + tag-write)
-    github.ts         Searchable
+    github.ts         Searchable + Agendable (open milestones with due_on)
+    immich.ts         Searchable + Taggable + TagListable + Relatable
   taxonomy/
     store.ts          SQLite CRUD + column migration; slug-path hierarchy (effective sensitivity / layered persona); validates sources per adapter (schema inlined)
     scaffold.ts       create_topic side effects: persona fallback, tag fan-out (transactional, rollback)
     migrate.ts        seed the known domains (rows only; never deletes vault files)
   routing/engine.ts   resolveTopics + searchKnowledge fan-out (+ in-band persona)
-  tools/              notes.ts · topics.ts · search.ts · resources.ts · types.ts (ToolDef + ok/fail/guard)
-test/                 12 specs, 89 tests
+  tools/              notes.ts · topics.ts · search.ts · resources.ts · agenda.ts · types.ts (ToolDef + ok/fail/guard)
+test/                 17 specs, 166 tests
 docker/               docker-compose.yml (M5 — brain-mcp only; bring your own Obsidian)
 ```
 
@@ -276,5 +280,7 @@ Coverage: conventions, security guard (traversal/`_Private`/secret patterns), re
 generic-adapter validation, taxonomy store + scaffold rollback + seeding + sub-topic hierarchy
 (lineage sensitivity / layered persona), routing fan-out / degradation / sensitivity gate, REST
 adapter request-shape + mapping (injected fetch), the note tools (frontmatter injection, `_Private`
-rejection, `move_note` confirm), and the web-UI builders (`buildGraph` gated edges + `topicResources`
-drill-down).
+rejection, `move_note` confirm), the web-UI builders (`buildGraph` gated edges + `topicResources`
+drill-down), and the agenda tier (extraction conventions, collector gates — `_Private` filter,
+high-sensitivity scope exclusion, topic lineage narrowing — digest formatting, ntfy scheduler, and
+the three agenda tools).

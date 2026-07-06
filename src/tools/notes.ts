@@ -8,7 +8,7 @@ import { scanForSecrets } from '../security.js';
 import { normalizeTag } from '../tags.js';
 
 /** Resolve the Obsidian writable/readable adapter or throw a structured-ish error. */
-function obsidian(ctx: ServerContext) {
+export function obsidian(ctx: ServerContext) {
   const read = ctx.registry.readable('obsidian');
   const write = ctx.registry.writable('obsidian');
   if (!read || !write) {

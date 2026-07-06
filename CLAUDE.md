@@ -16,7 +16,7 @@ acceptance criteria). When behavior is ambiguous, the TDD wins.
 
 ```bash
 npm run typecheck   # tsc --noEmit, strict — run after any change
-npm test            # vitest run (134 tests)
+npm test            # vitest run (166 tests)
 npm run test:watch
 npm run build       # emits to dist/src/** and dist/test/**
 npm run dev         # tsx src/index.ts (no build)
@@ -34,8 +34,8 @@ This is the project's headline design constraint. **Adding a new source must tou
 adapter file plus one `register()` line.** Do not undo this.
 
 - Capabilities are interfaces in [`src/adapters/types.ts`](src/adapters/types.ts): `Searchable`,
-  `Readable`, `Writable`, `Taggable`, `Relatable`. An adapter implements whichever it supports. They
-  form three write tiers: **gather** (`Searchable`/`Readable`/`Relatable` — all read-only) · **tag-write**
+  `Readable`, `Writable`, `Taggable`, `Relatable`, `Agendable`. An adapter implements whichever it
+  supports. They form three write tiers: **gather** (`Searchable`/`Readable`/`Relatable`/`Agendable` — all read-only) · **tag-write**
   (`Taggable` = `ensureTag` + additive `tagResource`) · **full write** (`Writable`, vault only). An
   adapter's allowed mutations are exactly the capabilities it implements — e.g. Paperless is gather +
   tag-write, so there is no code path for it to edit or delete a document. `Relatable` is the
@@ -43,7 +43,17 @@ adapter file plus one `register()` line.** Do not undo this.
   `[[wikilinks]]`/backlinks/shared-tags; Paperless shared correspondent/type/tags; Immich shared
   recognized person/place/day). A source whose
   graph is foreign to this corpus (GitHub — its graph is code) simply doesn't implement it, so
-  `get_related` degrades to "no relations" instead of special-casing.
+  `get_related` degrades to "no relations" instead of special-casing. `Agendable` is the **time**
+  slice of gather: `agenda(scopes)` returns dated items in the source's own terms (vault:
+  `due:`/`remind:` frontmatter + unchecked `- [ ] … 📅 date` task lines, date optionally
+  `YYYY-MM-DD HH:MM` — a timed item also gets an individual delayed ntfy push on its day, scheduled
+  at digest time via ntfy's native `Delay` header; extraction convention in
+  [`src/conventions.ts`](src/conventions.ts); GitHub: open milestones with `due_on`). The collector
+  ([`src/agenda.ts`](src/agenda.ts)) fans out over `registry.agendable()` and hands each adapter the
+  `{topic, route}` scopes of the topics that route it — an adapter may ignore them (the vault
+  self-declares topics via `domain` frontmatter) or consume them (GitHub's `route.repos`); topics
+  whose `effectiveSensitivity` is `high` are never passed as scopes to an external adapter. A source
+  with no time dimension (Paperless, Immich) simply doesn't implement it.
 - Code branches on **capability**, via the structural guards (`isSearchable`, `isWritable`, …) and
   the registry's typed accessors (`registry.searchable()`, `registry.writable('obsidian')`, …).
   **Never** `switch` on an adapter `id` or `instanceof` a concrete adapter in routing/taxonomy logic.
@@ -149,8 +159,13 @@ In scope: Obsidian read/write, Paperless + GitHub + Immich **read/gather** (Immi
 recognized people / place / time + CLIP smart search via `search_photos`/`get_photo`), the
 **tag-write tier** (Paperless + Immich: create + additively attach tags via `tag_resource`; Obsidian
 note tags), taxonomy with sub-topic
-hierarchy, routed search, per-topic (layered) personas, conventions, security, the **http transport**
+hierarchy, routed search, per-topic (layered) personas, conventions, security, the **agenda tier**
+(`Agendable` capability on Obsidian + GitHub, tools `get_agenda`/`create_reminder`/`complete_task`,
+the `daily_briefing` prompt, and an in-process daily **ntfy digest** — [`src/scheduler.ts`](src/scheduler.ts),
+no-op unless `NTFY_URL` is set), the **http transport**
 ([`src/http.ts`](src/http.ts)) and a **read-only web dashboard** (`/ui`). Out of scope (use dedicated
 MCPs alongside, or a later milestone): broader GitHub / Paperless **write** (content edit, delete,
-metadata beyond tags), semantic/embedding search, multi-user, and **any write path from the web UI**
+metadata beyond tags), semantic/embedding search, multi-user, recurring reminders / CalDAV sync,
+LLM calls from the server (the digest is factual formatting; agentic enrichment lives in external
+runtimes firing `daily_briefing`), and **any write path from the web UI**
 (it stays read-only). Don't add these without confirming — they're deliberate non-goals (TDD §14).

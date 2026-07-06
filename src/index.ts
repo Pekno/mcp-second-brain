@@ -3,6 +3,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { loadConfig } from './config.js';
 import { buildContext, createServer } from './server.js';
 import { startHttpServer } from './http.js';
+import { startScheduler } from './scheduler.js';
 import { log } from './logging.js';
 
 async function main(): Promise<void> {
@@ -10,6 +11,7 @@ async function main(): Promise<void> {
   const ctx = buildContext(loaded);
   // Topics are created only through the agent (`create_topic`); their Obsidian folders are created
   // lazily by the first note written into them. No startup seeding.
+  startScheduler(ctx); // daily ntfy digest — no-op unless NTFY_URL is set
 
   if (loaded.config.MCP_TRANSPORT === 'stdio') {
     const server = createServer(ctx);

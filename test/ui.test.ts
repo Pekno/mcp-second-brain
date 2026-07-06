@@ -2,9 +2,17 @@ import { describe, it, expect } from 'vitest';
 import { z } from 'zod';
 import { AdapterRegistry } from '../src/adapters/registry.js';
 import { TopicStore } from '../src/taxonomy/store.js';
-import { buildGraph, topicResources } from '../src/ui.js';
+import { buildGraph, topicResources, agendaView } from '../src/ui.js';
 import type { ServerContext } from '../src/context.js';
-import type { KnowledgeHit, NoteContent, NoteRef, Readable, Searchable } from '../src/adapters/types.js';
+import type {
+  Agendable,
+  AgendaEntry,
+  KnowledgeHit,
+  NoteContent,
+  NoteRef,
+  Readable,
+  Searchable,
+} from '../src/adapters/types.js';
 import { loadConfig } from '../src/config.js';
 
 class StubSource implements Searchable {
@@ -183,6 +191,37 @@ describe('topicResources — drill-down', () => {
     const obs = res.sources.find((s) => s.adapterId === 'obsidian');
     expect(obs?.warning).toMatch(/traversal/);
     expect(obs?.items).toBeUndefined(); // never listed the folder
+  });
+
+  it('serves the agenda feed with day math, horizon, and redacted text (invariant #2)', async () => {
+    class StubAgendable implements Agendable {
+      readonly external = false;
+      readonly routeSchema = z.record(z.unknown());
+      constructor(
+        readonly id: string,
+        private readonly entries: AgendaEntry[],
+      ) {}
+      async healthcheck() {
+        return { ok: true };
+      }
+      async agenda(): Promise<AgendaEntry[]> {
+        return this.entries;
+      }
+    }
+    const entries: AgendaEntry[] = [
+      { title: 'n', text: 'renew key AKIAIOSFODNN7EXAMPLE', kind: 'due', date: '2026-06-14', uri: 'House/a.md', domain: ['house'] },
+      { title: 'n', text: 'far away', kind: 'due', date: '2026-12-01', uri: 'House/b.md', domain: ['house'] },
+    ];
+    const { ctx, store } = ctxWith([new StubAgendable('obsidian', entries) as unknown as Searchable]);
+    store.createTopic({ slug: 'house', label: 'House', sources: { obsidian: {} } as never } as never, 'now');
+
+    // Midday UTC so localYMD is timezone-stable (same trick as agenda.test.ts).
+    const view = await agendaView({ ...ctx, now: () => '2026-06-13T12:00:00.000Z' });
+    expect(view.today).toBe('2026-06-13');
+    expect(view.horizonDays).toBe(7);
+    expect(view.items).toHaveLength(1); // beyond-horizon item dropped
+    expect(view.items[0]?.daysUntil).toBe(1);
+    expect(view.items[0]?.text).toContain('[REDACTED:aws_access_key]');
   });
 
   it('never queries an external source for a high-sensitivity topic', async () => {

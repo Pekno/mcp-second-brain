@@ -39,6 +39,12 @@ services:
       IMMICH_API_URL: ${IMMICH_API_URL:-}
       IMMICH_API_KEY: ${IMMICH_API_KEY:-}
       IMMICH_PUBLIC_URL: ${IMMICH_PUBLIC_URL:-}
+      # Daily ntfy digest (scheduler is a no-op when NTFY_URL is empty). DIGEST_TIME is
+      # container-LOCAL time — TZ below keeps 07:30 meaning 07:30 at home, not UTC.
+      NTFY_URL: ${NTFY_URL:-}
+      NTFY_TOKEN: ${NTFY_TOKEN:-}
+      DIGEST_TIME: ${DIGEST_TIME:-}
+      TZ: ${TZ:-Europe/Paris}
     volumes:
       - ./data:/data # DATA_DIR — holds topics.db; must persist across restarts
     ports:

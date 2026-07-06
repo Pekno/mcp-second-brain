@@ -1,5 +1,12 @@
 import { z } from 'zod';
-import type { KnowledgeHit, HealthStatus, Searchable } from './types.js';
+import type {
+  KnowledgeHit,
+  HealthStatus,
+  Searchable,
+  Agendable,
+  AgendaEntry,
+  AgendaScope,
+} from './types.js';
 import type { FetchLike } from './obsidian.js';
 
 /** Per-source slice of a topic record for GitHub routing. */
@@ -28,7 +35,7 @@ interface CodeSearchItem {
  * GitHub REST adapter (read/gather). Resolves a topic's repo list, code-searches
  * each repo and surfaces READMEs. Endpoints follow https://docs.github.com/en/rest.
  */
-export class GitHubAdapter implements Searchable {
+export class GitHubAdapter implements Searchable, Agendable {
   readonly id = 'github';
   readonly external = true;
   readonly routeSchema = githubRouteSchema;
@@ -101,6 +108,54 @@ export class GitHubAdapter implements Searchable {
       uri: data.html_url ?? `https://github.com/${repo}`,
       meta: { repo, kind: 'readme' },
     };
+  }
+
+  // ── Agenda tier ─────────────────────────────────────────────────────────────
+  /**
+   * GitHub's native time dimension: OPEN milestones with a `due_on` date, from the repos each
+   * scope's topic routes (`route.repos`). The entry's `domain` is the scope's topic — GitHub
+   * data carries no vault `domain`, the routing map IS its topic linkage.
+   *
+   * ponytail: no pagination (100 open milestones per repo is beyond personal scale) and no
+   *   issue enumeration — issues have no native due date; they inherit their milestone's,
+   *   and the milestone URL lists them.
+   */
+  async agenda(scopes: AgendaScope[]): Promise<AgendaEntry[]> {
+    interface Milestone {
+      title: string;
+      description?: string | null;
+      due_on?: string | null;
+      html_url: string;
+      open_issues?: number;
+    }
+    const entries: AgendaEntry[] = [];
+    // A repo routed by several topics is fetched once; its entries carry every routing topic.
+    const repoTopics = new Map<string, string[]>();
+    for (const scope of scopes) {
+      const { repos } = githubRouteSchema.parse(scope.route ?? { repos: [] });
+      for (const r of repos) {
+        const repo = this.fullName(r);
+        repoTopics.set(repo, [...(repoTopics.get(repo) ?? []), scope.topic]);
+      }
+    }
+    for (const [repo, topics] of repoTopics) {
+      const res = await this.request(`/repos/${repo}/milestones?state=open&per_page=100`);
+      if (!res.ok) continue; // repo unreachable — degrade like search does, don't fail the agenda
+      const milestones = (await res.json()) as Milestone[];
+      for (const m of milestones) {
+        if (!m.due_on) continue; // undated milestone — not an agenda item
+        entries.push({
+          title: `${repo}: ${m.title}`,
+          text: m.title,
+          kind: 'milestone',
+          date: m.due_on.slice(0, 10),
+          uri: m.html_url,
+          domain: topics,
+          meta: { repo, open_issues: m.open_issues ?? 0 },
+        });
+      }
+    }
+    return entries;
   }
 
   async search(query: string, route: unknown, limit: number): Promise<KnowledgeHit[]> {

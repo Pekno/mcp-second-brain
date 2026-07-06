@@ -47,6 +47,15 @@ const schema = z.object({
   IMMICH_API_KEY: z.string().optional(),
   IMMICH_PUBLIC_URL: z.string().url().optional(),
 
+  // daily digest — POST a factual agenda digest to a ntfy topic every day at DIGEST_TIME
+  // (container-local time). The scheduler is a no-op unless NTFY_URL is set.
+  NTFY_URL: z.string().url().optional(), // full topic URL, e.g. https://ntfy.example.com/brain
+  NTFY_TOKEN: z.string().optional(), // ntfy access token, if the topic is protected
+  DIGEST_TIME: z
+    .string()
+    .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'DIGEST_TIME must be HH:MM')
+    .default('07:30'),
+
   // storage
   DATA_DIR: z.string().default('./data'),
   VAULT_PRIVATE_PREFIX: z.string().default('_Private/'),

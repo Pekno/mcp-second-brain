@@ -10,8 +10,11 @@ import {
   type Searchable,
   type Taggable,
   type Relatable,
+  type Agendable,
+  type AgendaEntry,
+  type AgendaScope,
 } from './types.js';
-import { parseNote, serializeNote } from '../conventions.js';
+import { parseNote, serializeNote, extractAgendaItems } from '../conventions.js';
 import { isSafeVaultPath } from '../security.js';
 
 /** Wikilink target extractor: `[[Note]]`, `[[dir/Note|alias]]`, `[[Note#heading]]` → the target part. */
@@ -68,7 +71,9 @@ interface SimpleSearchMatch {
  * sync node. Implements read + write + search capabilities. Endpoints follow the
  * plugin's OpenAPI spec (coddingtonbear/obsidian-local-rest-api).
  */
-export class ObsidianAdapter implements Readable, Writable, Searchable, Taggable, Relatable {
+export class ObsidianAdapter
+  implements Readable, Writable, Searchable, Taggable, Relatable, Agendable
+{
   readonly id = 'obsidian';
   readonly external = false; // local vault — never gated for high-sensitivity topics
   readonly routeSchema = obsidianRouteSchema;
@@ -331,6 +336,40 @@ export class ObsidianAdapter implements Readable, Writable, Searchable, Taggable
       uri: n.path,
       meta: { path: n.path, relation: [...reasons] },
     }));
+  }
+
+  // ── Agenda tier ───────────────────────────────────────────────────────────────
+  /**
+   * Every dated item in the vault: frontmatter `due:`/`remind:` + unchecked `📅` task lines
+   * (extraction convention lives in conventions.ts). Scopes are IGNORED — vault notes
+   * self-declare their topics via `domain` frontmatter, which is richer than per-topic folder
+   * routing (it covers inbox notes and multi-topic notes).
+   *
+   * ponytail: walk() + one read per note = O(N) REST calls, the same tradeoff relations()
+   *   takes — fine for a personal vault scanned once a day. JsonLogic /search/ if it hurts.
+   */
+  async agenda(_scopes: AgendaScope[]): Promise<AgendaEntry[]> {
+    const notes = (await this.walk()).filter((n) => isSafeVaultPath(n.path));
+    const entries: AgendaEntry[] = [];
+    await Promise.all(
+      notes.map(async (n) => {
+        let note: NoteContent;
+        try {
+          note = await this.readNote(n.path);
+        } catch {
+          return; // unreadable — skip rather than fail the whole agenda
+        }
+        const items = extractAgendaItems(note.frontmatter, note.body, n.title);
+        if (items.length === 0) return;
+        const domain = Array.isArray(note.frontmatter.domain)
+          ? (note.frontmatter.domain as unknown[]).map(String)
+          : [];
+        for (const item of items) {
+          entries.push({ ...item, title: n.title, uri: n.path, domain });
+        }
+      }),
+    );
+    return entries;
   }
 
   // ── Tag-write tier ──────────────────────────────────────────────────────────

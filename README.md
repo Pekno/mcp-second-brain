@@ -1,13 +1,14 @@
 # Second Brain MCP
 
 A single MCP server — **the brain** — that is the only interface an AI agent (Cowork, Claude Code,
-claude.ai) uses to read, search, and write a personal knowledge base spanning three systems:
+claude.ai) uses to read, search, and write a personal knowledge base spanning four systems:
 
 | System | Role | Access |
 |---|---|---|
-| **Obsidian vault** | notes — full read/write | Local REST API plugin on a headless sync node |
-| **Paperless-ngx** | documents — read/gather | Paperless REST API |
-| **GitHub** | repos — read/gather | GitHub REST API |
+| **Obsidian vault** | notes — full read/write, reminders | Local REST API plugin on a headless sync node |
+| **Paperless-ngx** | documents — read/gather + tag-write | Paperless REST API |
+| **GitHub** | repos — read/gather, milestone deadlines | GitHub REST API |
+| **Immich** | photos — read/gather + tag-write | Immich REST API |
 
 The brain owns a **topic taxonomy** that routes a query to the right sources, enforces note
 conventions on every write, and applies hard security gates — so consistency and privacy live in
@@ -98,6 +99,23 @@ documents and GitHub content. Your own Obsidian edits propagate back the same wa
 Every answer the agent writes becomes source material for future answers — the vault compounds over
 time without any manual curation step.
 
+### Agenda & daily digest
+
+The brain has a **time dimension**: reminders live *in* the notes (the note is the reference — no
+separate task store). Frontmatter `due:` / `remind:` (`YYYY-MM-DD`, optionally `HH:MM`) makes the
+whole note a deadline; an unchecked Obsidian-Tasks line `- [ ] paint the room 📅 2026-07-12` is a
+milestone inside one. GitHub contributes its own deadlines (open milestones with a due date).
+
+- `get_agenda` returns overdue / today / upcoming across every time-aware source, each item citing
+  its origin; `create_reminder` and `complete_task` write and close them through the vault.
+- An in-process scheduler ([`src/scheduler.ts`](src/scheduler.ts)) POSTs a **factual daily digest**
+  (no LLM involved) to a self-hosted [ntfy](https://ntfy.sh) topic at `DIGEST_TIME` (default 07:30).
+  Timed items also get an individual push at their `HH:MM`, scheduled via ntfy's native delayed
+  delivery. High-sensitivity items never leave the box; the digest body is secret-scanned.
+- The MCP prompt **`daily_briefing`** ships the same agenda plus enrichment instructions, so any
+  LLM runtime (a Claude cloud routine, a local CLI cron, ChatGPT) can produce an identical
+  note-aware briefing — the business logic stays versioned server-side.
+
 ---
 
 ## Pluggable by design
@@ -105,8 +123,8 @@ time without any manual curation step.
 Sources plug in behind a **capability-based adapter registry**, not a hardcoded list — so adding a
 fourth or fifth API touches **one new adapter file plus one `register()` line**, with no DB
 migration, routing edit, or taxonomy-tool change. Routing, taxonomy, and tools branch on capability
-(`Searchable`, `Readable`, `Writable`, `Taggable`) via structural guards, never on a concrete class
-or `id`.
+(`Searchable`, `Readable`, `Writable`, `Taggable`, `Relatable`, `Agendable`) via structural guards,
+never on a concrete class or `id`.
 
 Why this holds, with the source that enforces it, is in
 [`DEVELOPER.md`](DEVELOPER.md#the-adapter-model--why-its-capability-based); the step-by-step guide to
@@ -114,17 +132,28 @@ adding one is in [`docs/adding-an-adapter.md`](docs/adding-an-adapter.md).
 
 ---
 
-## Tool surface (17 tools)
+## Tool surface (23 tools)
 
 **Knowledge (read)**
 - `search_knowledge({ query, topic?, limit? })` — the headline tool. Resolves topic → sources, fans
   out in parallel, returns ranked **cited** hits + a `routed_to` map **and the topic `persona`**. A
   down source degrades.
-- `get_note({ path })` · `list_notes({ topic })` · `get_related({ path })` (wikilinks + shared domain)
+- `get_note({ path })` · `list_notes({ topic })` · `get_related({ ref, source? })` (each source's
+  native relationships: wikilinks/backlinks/shared tags, shared correspondent/type, shared person/place/day)
 - `scan_vault({ folder?, include_frontmatter?, limit? })` — recursively enumerate notes (default: the
   inbox; `""` = whole vault) to drive reorganization: pair with `search_knowledge` to find candidates,
   then `tag_resource` / `move_note` to reclassify. `_Private/` is filtered out.
 - `search_documents({ query, tag?, doc_type?, correspondent? })` · `get_document({ id })`
+- `search_photos({ query?, people?, city?, taken_after?, … })` · `get_photo({ id })` (inline thumbnail)
+- `list_tags` — the existing tag vocabulary of every tag-write source, to reuse instead of invent
+
+**Agenda (time dimension)**
+- `get_agenda({ days?, topic? })` — overdue / today / upcoming across the vault (`due:`/`remind:`
+  frontmatter, `- [ ] … 📅 date` tasks) and GitHub (open milestones), each item citing its source.
+- `create_reminder({ text, date, time?, note_path? | topic? })` — attach a dated task line to the
+  note that holds the context, or create a standalone `due:` note in the topic folder.
+- `complete_task({ note_path, text?, date? })` — surgically check one task box, or mark the whole
+  note `status: done`.
 
 **Write (full r/w, conventions auto-applied)**
 - `create_note({ topic, title, body, type?, tags?, extra_frontmatter? })` — server injects
@@ -174,7 +203,7 @@ Requirements: Node.js ≥ 20 (developed on 24). Native module `better-sqlite3` b
 ```bash
 cp .env.example .env      # fill in the adapters you have credentials for
 npm install
-npm test                  # 89 tests
+npm test                  # 166 tests
 npm run build
 npm start                 # stdio transport (default)
 ```
@@ -193,6 +222,8 @@ into `DATA_DIR/topics.db`; each topic's source slices are pruned to the adapters
 | Obsidian | `OBSIDIAN_API_KEY`, `OBSIDIAN_API_URL` (your Obsidian's Local REST API) |
 | Paperless | `PAPERLESS_URL`, `PAPERLESS_TOKEN`, `PAPERLESS_PUBLIC_URL` |
 | GitHub | `GITHUB_PAT`, `GITHUB_OWNER`, `LOCAL_REPOS_ROOT` |
+| Immich | `IMMICH_API_URL`, `IMMICH_API_KEY`, `IMMICH_PUBLIC_URL` |
+| Daily digest | `NTFY_URL` (full ntfy topic URL; unset = scheduler off), `NTFY_TOKEN`, `DIGEST_TIME` (default `07:30`, container-local) |
 | Storage | `DATA_DIR` (holds `topics.db`), `VAULT_PRIVATE_PREFIX` |
 
 An adapter is constructed only when its required keys are present

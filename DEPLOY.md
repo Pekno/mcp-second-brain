@@ -102,7 +102,10 @@ OBSIDIAN_API_URL=http://<host>:27123             # your Obsidian's Local REST AP
 OBSIDIAN_API_KEY=<key from the plugin>           # the key shown in the plugin's settings
 # UI_ALLOW_CIDR=192.168.1.0/24  + TRUST_PROXY=true   # tokenless /ui from your LAN (optional)
 # BRAIN_MCP_IMAGE=ghcr.io/<owner>/second-brain-mcp:latest   # override if your namespace differs
-# + PAPERLESS_* / GITHUB_* for the adapters you use
+# + PAPERLESS_* / GITHUB_* / IMMICH_* for the adapters you use
+# NTFY_URL=http://<nas>:<port>/<topic>             # daily agenda digest (optional; unset = off)
+# NTFY_TOKEN=tk_…                                  # if the ntfy topic requires auth (deny-all)
+# DIGEST_TIME=07:30                                # container-local; compose sets TZ=Europe/Paris
 ```
 
 `MCP_HTTP_PORT` and `DATA_DIR=/data` are already set by the compose file — don't duplicate them.

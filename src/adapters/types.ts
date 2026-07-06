@@ -126,6 +126,46 @@ export interface Relatable extends Adapter {
   relations(ref: string, limit: number): Promise<KnowledgeHit[]>;
 }
 
+/** One topic's routing slice handed to `Agendable.agenda` — `route` is `topic.sources[adapter.id]`. */
+export interface AgendaScope {
+  /** topic slug — becomes the `domain` of entries produced from this scope */
+  topic: string;
+  /** the adapter's own route slice, validated against its `routeSchema` by the adapter */
+  route: unknown;
+}
+
+/** A dated item surfaced by an `Agendable` source. Dates are plain `YYYY-MM-DD`. */
+export interface AgendaEntry {
+  title: string;
+  /** the actionable text (task text, milestone name, or the note title for frontmatter items) */
+  text: string;
+  kind: 'due' | 'remind' | 'task' | 'milestone';
+  /** YYYY-MM-DD */
+  date: string;
+  /** optional HH:MM, local time — the digest scheduler turns it into a delayed per-item push */
+  time?: string;
+  /** citation: vault path, or an external URL — same convention as `KnowledgeHit.uri` */
+  uri: string;
+  /** topic slugs this entry belongs to (vault: frontmatter `domain`; others: the scope's topic) */
+  domain: string[];
+  meta?: Record<string, unknown>;
+}
+
+/**
+ * Capability: the **time dimension** of the gather tier — surface this source's dated items
+ * (deadlines, reminders, milestones) in its OWN native terms: the vault via `due:`/`remind:`
+ * frontmatter + `- [ ] … 📅 date` task lines, GitHub via open milestones with `due_on`. Read-only
+ * and fan-out-shaped like `Searchable`; a source with no time dimension (Immich) simply does NOT
+ * implement it — the agenda degrades to "no items from that source" rather than special-casing.
+ *
+ * The collector calls `agenda` ONCE per adapter with the scopes of every topic that routes it.
+ * An adapter may ignore the scopes when its data self-declares topics (the vault's `domain`
+ * frontmatter) or consume them to know what to scan (GitHub's `route.repos`).
+ */
+export interface Agendable extends Adapter {
+  agenda(scopes: AgendaScope[]): Promise<AgendaEntry[]>;
+}
+
 // ── Structural capability guards — branch on capability, never on id ──────────
 /** Fail-safe external check: an adapter is external unless it explicitly declares `external: false`. */
 export const isExternalAdapter = (a: Adapter): boolean => a.external ?? true;
@@ -143,3 +183,5 @@ export const isTagListable = (a: Adapter): a is TagListable =>
   typeof (a as TagListable).listTags === 'function';
 export const isRelatable = (a: Adapter): a is Relatable =>
   typeof (a as Relatable).relations === 'function';
+export const isAgendable = (a: Adapter): a is Agendable =>
+  typeof (a as Agendable).agenda === 'function';

@@ -2,7 +2,7 @@ import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { ServerContext } from './context.js';
 import { createServer } from './server.js';
-import { buildGraph, topicResources, UI_HTML, UI_DENIED_HTML } from './ui.js';
+import { buildGraph, topicResources, agendaView, UI_HTML, UI_DENIED_HTML } from './ui.js';
 import { createVerifier, type TokenVerifier } from './oauth.js';
 import { createUiGate, type UiGate } from './ipallow.js';
 import { log } from './logging.js';
@@ -126,6 +126,10 @@ async function handle(
       }
       if (path === '/ui/api/graph') {
         sendJson(res, 200, buildGraph(ctx));
+        return;
+      }
+      if (path === '/ui/api/agenda') {
+        sendJson(res, 200, await agendaView(ctx));
         return;
       }
       const prefix = '/ui/api/topic/';

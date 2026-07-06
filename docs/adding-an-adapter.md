@@ -23,6 +23,8 @@ then **opts into capabilities** by implementing their interfaces:
 | Read notes | `Readable` | `readNote`, `listFolder`, `walk` | note tools, `get_related`, `scan_vault` |
 | Write notes | `Writable` | `createNote`, `updateNote`, `appendNote`, `moveNote`, `deleteNote`, `exists` + `routeSchema` | write tools, scaffolding |
 | Create tags | `Taggable` | `ensureTag` | topic scaffolding |
+| Relations | `Relatable` | `relations(ref, limit)` | `get_related` |
+| Agenda | `Agendable` | `agenda(scopes)` — dated items (deadlines, milestones) in the source's own terms | `get_agenda`, `daily_briefing` prompt, ntfy digest scheduler |
 
 Most new "API tools like GitHub" are **gather** sources, so they implement **`Searchable`** and that's
 it. Routing, taxonomy, tools, and the `sources` schema all pick it up through the

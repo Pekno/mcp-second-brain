@@ -6,11 +6,13 @@ import {
   type Writable,
   type Taggable,
   type Relatable,
+  type Agendable,
   isSearchable,
   isReadable,
   isWritable,
   isTaggable,
   isRelatable,
+  isAgendable,
   isRoutable,
 } from './types.js';
 
@@ -44,6 +46,11 @@ export class AdapterRegistry {
   /** Every adapter that can answer `search_knowledge`. The routing engine iterates this. */
   searchable(): Searchable[] {
     return this.all().filter(isSearchable);
+  }
+
+  /** Every adapter with a time dimension. The agenda collector fans out over this. */
+  agendable(): Agendable[] {
+    return this.all().filter(isAgendable);
   }
 
   readable(id: string): Readable | undefined {

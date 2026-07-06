@@ -2,6 +2,7 @@ import type { ServerContext } from './context.js';
 import { isExternalAdapter, isSearchable, type KnowledgeHit } from './adapters/types.js';
 import { parentSlug } from './taxonomy/store.js';
 import { normalizeVaultPath, scanForSecrets } from './security.js';
+import { collectAgenda, localYMD, DIGEST_HORIZON_DAYS, type AgendaItem } from './agenda.js';
 
 /**
  * Read-only web dashboard for the taxonomy. Two pure-ish builders feed the JSON endpoints in
@@ -203,6 +204,34 @@ export async function topicResources(
   };
 }
 
+export interface AgendaView {
+  today: string;
+  horizonDays: number;
+  items: AgendaItem[];
+  warnings: string[];
+}
+
+/**
+ * Agenda feed for the dashboard — the same collection the `get_agenda` tool serves, same horizon
+ * as the digest. `high` items stay in: unlike the ntfy sink the UI sits behind the /mcp gate, and
+ * the dashboard already surfaces high topics' vault content (they render with the 🔒 badge).
+ * Text/title are redacted before leaving (invariant #2), mirroring get_agenda.
+ */
+export async function agendaView(ctx: ServerContext): Promise<AgendaView> {
+  const today = localYMD(ctx.now());
+  const { items, warnings } = await collectAgenda(ctx, today, DIGEST_HORIZON_DAYS);
+  return {
+    today,
+    horizonDays: DIGEST_HORIZON_DAYS,
+    items: items.map((i) => ({
+      ...i,
+      text: scanForSecrets(i.text).clean,
+      title: scanForSecrets(i.title).clean,
+    })),
+    warnings,
+  };
+}
+
 // The page. Self-contained vanilla JS — a canvas force-directed graph (no CDN, no npm dep, no build
 // step), ported from the Brain Graph design handoff. The inner script avoids backtick template
 // literals and ${} so it nests cleanly inside this template literal; JS-built markup never embeds a
@@ -287,7 +316,7 @@ export const UI_HTML = `<!doctype html>
 
 <script>
 (function () {
-  var GRAPH = '/ui/api/graph', TOPIC = '/ui/api/topic/';
+  var GRAPH = '/ui/api/graph', TOPIC = '/ui/api/topic/', AGENDA = '/ui/api/agenda';
   var ACCENT = '#38d6c6';          // Teal accent (topic nodes)
   var PULSES = true, CALM = false;  // motion: Lively
 
@@ -316,6 +345,7 @@ export const UI_HTML = `<!doctype html>
 
   // ---- state ----
   var nodes = [], edges = [], byId = {}, topicSlug = {};
+  var agendaData = null, graphFailed = false; // null = still loading; { error } = fetch failed
   var state = { mode: 'neural', query: '', selectedId: null, filters: { high: true, local: true, external: true, tags: true } };
   var cam = { x: 0, y: 0, zoom: 0.82 }, hover = null, anchors = {};
   var canvas, cctx, graphEl, panel, cw = 1, ch = 1, dpr = 1, raf = null, ro = null;
@@ -512,13 +542,74 @@ export const UI_HTML = `<!doctype html>
     else panel.innerHTML = tagHtml(sel);
   }
 
+  // ---- agenda (the empty-panel default view + per-topic section) ----
+  function agendaItemsFor(slug) {
+    if (!agendaData || !agendaData.items) return [];
+    if (!slug) return agendaData.items;
+    // A parent topic sweeps its descendants, mirroring collectAgenda's lineage narrowing.
+    return agendaData.items.filter(function (it) {
+      return (it.domain || []).some(function (d) { return d === slug || d.indexOf(slug + '/') === 0; });
+    });
+  }
+  function agendaChip(it) {
+    var d = it.daysUntil, c;
+    if (d < 0) c = { txt: 'J+' + (-d), col: '#ff8a98' };
+    else if (d === 0) c = { txt: 'today', col: '#5ee9d8' };
+    else c = { txt: 'in ' + d + 'd', col: '#8a97a6' };
+    if (it.time) c.txt += ' · ' + it.time;
+    return c;
+  }
+  function agendaItemHtml(it) {
+    var adNode = byId['adapter:' + it.source];
+    var external = adNode ? adNode.external : ameta(it.source).external;
+    var dot = external ? '#f5b454' : '#4ade9a';
+    var chip = agendaChip(it);
+    var label = (it.kind === 'due' || it.kind === 'remind') ? it.text : it.text + ' — ' + it.title;
+    var slug = (it.domain || [])[0];
+    var sel = slug && topicSlug[slug] ? ' data-sel="topic:' + esc(slug) + '"' : '';
+    var uri = /^https?:/.test(it.uri || '')
+      ? '<a href="' + esc(it.uri) + '" target="_blank" rel="noreferrer" class="mono" style="font-weight:400;font-size:10.5px">' + esc(it.uri) + '&#8201;↗</a>'
+      : '<span class="mono" style="font-weight:400;font-size:10.5px;color:#4d5965;word-break:break-all">' + esc(it.uri) + '</span>';
+    return '<div class="srow"' + sel + ' style="display:flex;align-items:baseline;gap:9px;padding:7px 9px;border-radius:8px' + (sel ? ';cursor:pointer' : '') + '">'
+      + '<span style="width:8px;height:8px;border-radius:50%;flex:none;background:' + dot + ';box-shadow:0 0 6px ' + dot + '"></span>'
+      + '<div style="min-width:0;flex:1">'
+      + '<div style="font-weight:500;font-size:12.5px;line-height:1.4;color:#c6d1dc">' + esc(label) + (it.high ? ' 🔒' : '') + '</div>'
+      + '<div style="margin-top:1px">' + uri + '</div></div>'
+      + '<span class="mono" style="flex:none;font-weight:600;font-size:10.5px;color:' + chip.col + '">' + chip.txt + '</span></div>';
+  }
+  function agendaListHtml(items) {
+    return '<div style="background:#0b1017;border:1px solid #161d27;border-radius:11px;padding:4px 5px">' + items.map(agendaItemHtml).join('') + '</div>';
+  }
+  function agendaSectionHtml(title, color, items) {
+    if (!items.length) return '';
+    return '<div style="margin-top:18px"><div class="eyebrow" style="margin-bottom:8px;color:' + color + '">' + title + ' · ' + items.length + '</div>' + agendaListHtml(items) + '</div>';
+  }
+
   function emptyHtml() {
-    return '<div style="animation:fadein .3s ease">'
-      + '<div style="margin:40px auto 0;width:96px;height:96px;border-radius:50%;background:radial-gradient(circle at 50% 45%,rgba(94,233,216,.18),transparent 70%);display:flex;align-items:center;justify-content:center">'
-      + '<div style="width:16px;height:16px;border-radius:50%;background:#5ee9d8;box-shadow:0 0 22px #38d6c6,0 0 6px #fff;animation:brainpulse 2.6s ease-in-out infinite"></div></div>'
-      + '<h2 style="text-align:center;font-weight:600;font-size:16px;margin:18px 0 6px;color:#cdd8e2">Inspect the brain</h2>'
-      + '<p style="text-align:center;font-weight:400;font-size:13px;line-height:1.6;color:#6a7685;margin:0 26px">Click any node to open it. Topic nodes reveal their persona, routing, tags, sub&#8209;topics and the files behind every source.</p>'
+    var html = '<div style="animation:fadein .3s ease">'
+      + '<div style="display:flex;align-items:center;gap:11px;margin-top:8px">'
+      + '<div style="width:12px;height:12px;border-radius:50%;background:#5ee9d8;box-shadow:0 0 14px #38d6c6,0 0 4px #fff;animation:brainpulse 2.6s ease-in-out infinite;flex:none"></div>'
+      + '<h2 style="font-weight:700;font-size:20px;margin:0">Next in line</h2></div>';
+    if (!agendaData) {
+      html += '<div class="eyebrow" style="margin-top:22px">Loading agenda…</div>';
+    } else if (agendaData.error) {
+      html += '<div style="margin-top:18px;color:#ff8a98;font-size:13px">' + esc(agendaData.error) + '</div>';
+    } else {
+      html += '<div class="eyebrow" style="margin-top:9px">Agenda · next ' + (agendaData.horizonDays || 7) + ' days</div>';
+      var items = agendaData.items || [];
+      html += agendaSectionHtml('⏰ Overdue', '#ff8a98', items.filter(function (i) { return i.daysUntil < 0; }));
+      html += agendaSectionHtml('📅 Today', '#5ee9d8', items.filter(function (i) { return i.daysUntil === 0; }));
+      html += agendaSectionHtml('🔜 Upcoming', '#8a97a6', items.filter(function (i) { return i.daysUntil > 0; }));
+      if (!items.length) {
+        html += '<p style="font-weight:400;font-size:13px;line-height:1.6;color:#6a7685;margin:18px 0 0">Nothing scheduled. Reminders (frontmatter due:/remind:, task lines) and milestones will show up here.</p>';
+      }
+      (agendaData.warnings || []).forEach(function (w) {
+        html += '<div style="margin-top:12px;font-size:11.5px;line-height:1.5;color:#7a8694">⚠ ' + esc(w) + '</div>';
+      });
+    }
+    html += '<p style="font-weight:400;font-size:12.5px;line-height:1.6;color:#56636f;margin:26px 0 0;border-top:1px solid #141b24;padding-top:14px">Click any node to open it. Topic nodes reveal their persona, routing, tags, sub&#8209;topics and the files behind every source.</p>'
       + '</div>';
+    return html;
   }
 
   function badge(high) {
@@ -560,6 +651,10 @@ export const UI_HTML = `<!doctype html>
       html += '<div style="margin-top:18px"><div class="eyebrow" style="margin-bottom:9px">Canonical tags</div><div style="display:flex;flex-wrap:wrap;gap:6px">'
         + t.tags.map(function (g) { return '<span data-sel="tag:' + esc(g) + '" class="mono" style="cursor:pointer;font-weight:500;font-size:12px;color:#c4abf5;background:rgba(183,140,255,.1);border:1px solid rgba(183,140,255,.22);border-radius:20px;padding:3px 10px">#' + esc(g) + '</span>'; }).join('')
         + '</div></div>';
+    }
+    var ag = agendaItemsFor(n.slug);
+    if (ag.length) {
+      html += '<div style="margin-top:18px"><div class="eyebrow" style="margin-bottom:9px">Agenda</div>' + agendaListHtml(ag) + '</div>';
     }
     html += '<div style="margin-top:22px"><div class="eyebrow" style="margin-bottom:10px">Sources</div>' + (t.sources || []).map(sourceCardHtml).join('') + '</div>';
     var subs = nodes.filter(function (x) { return x.type === 'topic' && x.sub && parentSlug(x.slug) === n.slug; });
@@ -658,10 +753,15 @@ export const UI_HTML = `<!doctype html>
     document.getElementById('chips').addEventListener('click', function (e) { var t = e.target.closest('[data-filter]'); if (t) { var k = t.getAttribute('data-filter'); state.filters[k] = !state.filters[k]; renderControls(); } });
     panel.addEventListener('click', function (e) { var t = e.target.closest('[data-sel]'); if (t) selectNode(t.getAttribute('data-sel')); });
     setupCanvas(); bindEvents();
+    // Agenda loads in parallel with the graph; whichever lands second re-renders the default panel.
+    api(AGENDA).then(function (a) { agendaData = a; })
+      .catch(function (err) { agendaData = { error: err.message }; })
+      .then(function () { if (!state.selectedId && !graphFailed) renderPanel(); });
     api(GRAPH).then(function (g) {
       ingest(g); computeAnchors(); initPositions(); renderPanel();
       var loop = function () { tick(); draw(); raf = requestAnimationFrame(loop); }; raf = requestAnimationFrame(loop);
     }).catch(function (err) {
+      graphFailed = true;
       panel.innerHTML = '<div style="margin-top:40px;color:#ff8a98;font-size:13px;text-align:center">' + esc(err.message) + '</div>';
     });
   }
