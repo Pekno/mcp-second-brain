@@ -117,7 +117,11 @@ describe('http transport (oauth resource server)', () => {
     await start();
     const res = await fetch(`${base}/.well-known/oauth-protected-resource`);
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ resource: RESOURCE, authorization_servers: [ISSUER] });
+    expect(await res.json()).toEqual({
+      resource: RESOURCE,
+      authorization_servers: [ISSUER],
+      scopes_supported: ['openid', 'profile', 'email'],
+    });
   });
 
   it('challenges unauthenticated /mcp with a WWW-Authenticate resource_metadata pointer', async () => {

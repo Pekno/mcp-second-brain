@@ -31,7 +31,7 @@ const MAX_BODY_BYTES = 4 * 1024 * 1024; // 4 MiB guard on request bodies
 interface HttpAuth {
   verifier?: TokenVerifier;
   /** RFC 9728 body served at /.well-known/oauth-protected-resource; set only in OAuth mode. */
-  resourceMetadata?: { resource: string; authorization_servers: string[] };
+  resourceMetadata?: { resource: string; authorization_servers: string[]; scopes_supported: string[] };
   /** URL advertised in the WWW-Authenticate challenge; set only in OAuth mode. */
   metadataUrl?: string;
   /** Optional IP allowlist that grants tokenless access to the /ui dashboard. */
@@ -233,6 +233,9 @@ function buildAuth(ctx: ServerContext): HttpAuth {
     auth.resourceMetadata = {
       resource: config.OAUTH_RESOURCE,
       authorization_servers: [config.OAUTH_ISSUER],
+      // Advertised so MCP clients that send no scope unless told (Claude Code) request these —
+      // an IdP given an EMPTY scope may stall its consent step (Pocket ID does).
+      scopes_supported: ['openid', 'profile', 'email'],
     };
     auth.metadataUrl = `${new URL(config.OAUTH_RESOURCE).origin}/.well-known/oauth-protected-resource`;
   }
