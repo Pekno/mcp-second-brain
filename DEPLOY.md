@@ -139,6 +139,7 @@ OAUTH_RESOURCE=https://brain.<your-domain>/mcp   # this server's public https UR
 OBSIDIAN_API_URL=http://<host>:27123             # your Obsidian's Local REST API
 OBSIDIAN_API_KEY=<key from the plugin>           # the key shown in the plugin's settings
 # UI_ALLOW_CIDR=192.168.1.0/24  + TRUST_PROXY=true   # tokenless /ui from your LAN (optional)
+# TOPIC_SCOPE_BY_AUDIENCE={"<work-client-id>":"work"}  # managed connections (optional; see below)
 # BRAIN_MCP_IMAGE=ghcr.io/<owner>/second-brain-mcp:latest   # override if your namespace differs
 # + PAPERLESS_* / GITHUB_* / IMMICH_* for the adapters you use
 # NTFY_URL=http://<nas>:<port>/<topic>             # daily agenda digest (optional; unset = off)

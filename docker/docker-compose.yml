@@ -28,6 +28,9 @@ services:
       # /ui dashboard: tokenless access from these networks (TRUST_PROXY reads X-Forwarded-For):
       UI_ALLOW_CIDR: ${UI_ALLOW_CIDR:-}
       TRUST_PROXY: ${TRUST_PROXY:-}
+      # Managed connections: map token audience (client id) → topic scope, JSON — e.g.
+      # {"<work-client-id>":"work"}. See DEPLOY.md. (TOPIC_SCOPE itself is stdio-only — not listed.)
+      TOPIC_SCOPE_BY_AUDIENCE: ${TOPIC_SCOPE_BY_AUDIENCE:-}
       OBSIDIAN_API_URL: ${OBSIDIAN_API_URL}
       OBSIDIAN_API_KEY: ${OBSIDIAN_API_KEY}
       PAPERLESS_URL: ${PAPERLESS_URL:-}
