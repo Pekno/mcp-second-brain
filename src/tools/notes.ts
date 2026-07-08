@@ -6,6 +6,7 @@ import { normalizeVaultPath } from '../security.js';
 import { buildFrontmatter, serializeNote, parseNote, validateDomain } from '../conventions.js';
 import { scanForSecrets } from '../security.js';
 import { normalizeTag } from '../tags.js';
+import { vaultPathInScope } from '../routing/scope.js';
 
 /** Resolve the Obsidian writable/readable adapter or throw a structured-ish error. */
 export function obsidian(ctx: ServerContext) {
@@ -19,8 +20,19 @@ export function obsidian(ctx: ServerContext) {
   return { read, write };
 }
 
-function guardPath(ctx: ServerContext, path: string): string {
-  return normalizeVaultPath(path, ctx.config.VAULT_PRIVATE_PREFIX);
+/**
+ * Normalize a vault path (invariant #1) and, on a managed connection, refuse paths outside the
+ * in-scope topics' folders. Every vault path a tool touches crosses this — the single seam that
+ * keeps a scoped connection inside its subtree.
+ */
+export function guardPath(ctx: ServerContext, path: string): string {
+  const p = normalizeVaultPath(path, ctx.config.VAULT_PRIVATE_PREFIX);
+  if (!vaultPathInScope(ctx, p)) {
+    const err = new Error(`Path '${p}' is outside this connection's topic scope`);
+    (err as { code?: string }).code = 'scope_blocked';
+    throw err;
+  }
+  return p;
 }
 
 export const getNote: ToolFactory = (ctx: ServerContext): ToolDef => ({

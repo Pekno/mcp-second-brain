@@ -53,6 +53,7 @@ interface ImmichAsset {
   localDateTime?: string;
   exifInfo?: ImmichExif;
   people?: { id: string; name: string }[];
+  tags?: ImmichTag[];
 }
 interface ImmichTag {
   id: string;
@@ -175,6 +176,7 @@ export class ImmichAdapter implements Searchable, Taggable, TagListable, Relatab
     longitude?: number;
     description: string;
     people: string[];
+    tags: string[];
     viewUrl: string;
     thumbnailUrl: string;
   }> {
@@ -195,6 +197,7 @@ export class ImmichAdapter implements Searchable, Taggable, TagListable, Relatab
       longitude: ex.longitude ?? undefined,
       description: ex.description ?? '',
       people: (a.people ?? []).map((p) => p.name),
+      tags: (a.tags ?? []).map((t) => t.value ?? t.name ?? '').filter(Boolean),
       viewUrl: `${this.publicUrl}/photos/${a.id}`,
       thumbnailUrl: `${this.apiBase}/assets/${a.id}/thumbnail`,
     };

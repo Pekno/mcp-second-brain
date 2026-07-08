@@ -335,7 +335,8 @@ export const UI_HTML = `<!doctype html>
     });
   }
   function api(path) {
-    return fetch(path).then(function (r) {
+    // Forward the page's query string (e.g. ?scope=work) so every data call keeps the managed view.
+    return fetch(path + location.search).then(function (r) {
       if (r.status === 401) { throw new Error('restricted — open from an allowed network (UI_ALLOW_CIDR)'); }
       return r.json();
     });

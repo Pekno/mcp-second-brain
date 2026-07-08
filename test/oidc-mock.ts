@@ -14,6 +14,8 @@ export interface OidcMock {
     expSeconds?: number;
     /** Token `aud`; defaults to `resource`. Pass null to omit the claim entirely. */
     audience?: string | null;
+    /** Extra claims to embed (e.g. { topic_scope: 'work' }). */
+    claims?: Record<string, unknown>;
   }): Promise<string>;
   close(): Promise<void>;
 }
@@ -46,8 +48,8 @@ export async function startOidcMock(): Promise<OidcMock> {
   return {
     issuer,
     resource,
-    mint: ({ issuer: iss = issuer, expSeconds = 3600, audience = resource } = {}) => {
-      let jwt = new SignJWT({ scope: 'openid' })
+    mint: ({ issuer: iss = issuer, expSeconds = 3600, audience = resource, claims = {} } = {}) => {
+      let jwt = new SignJWT({ scope: 'openid', ...claims })
         .setProtectedHeader({ alg: 'RS256', kid: 'test' })
         .setIssuer(iss)
         .setIssuedAt()

@@ -93,14 +93,37 @@ export class TopicStore {
   private readonly db: Database.Database;
 
   constructor(
-    dbPath: string,
+    dbPath: string | Database.Database,
     private readonly registry: AdapterRegistry,
+    /** Allowed root slugs for a scoped view (see `scoped`); undefined = the full store. */
+    private readonly scope?: readonly string[],
   ) {
+    if (typeof dbPath !== 'string') {
+      // Scoped view over an already-initialized database — share the handle, skip setup.
+      this.db = dbPath;
+      return;
+    }
     if (dbPath !== ':memory:') mkdirSync(dirname(dbPath), { recursive: true });
     this.db = new Database(dbPath);
     this.db.pragma('journal_mode = WAL');
     this.db.exec(SCHEMA_SQL);
     this.ensureColumns();
+  }
+
+  /** True when `slug` is one of the scoped roots or below one; always true unscoped. */
+  private visible(slug: string): boolean {
+    return !this.scope || this.scope.some((r) => slug === r || slug.startsWith(`${r}/`));
+  }
+
+  /**
+   * A view of this store restricted to `roots` and their descendants — out-of-scope topics behave
+   * as if they don't exist, for reads AND writes. Sensitivity/persona lineage stays full-store
+   * (`lineageOf` reads raw), so a scoped child of a `high` ancestor is still `high` (invariant #3).
+   * The view shares this store's DB handle: call `scoped` on the base store only, and never
+   * `close()` a scoped view.
+   */
+  scoped(roots: string[]): TopicStore {
+    return new TopicStore(this.db, this.registry, roots);
   }
 
   /**
@@ -146,10 +169,15 @@ export class TopicStore {
 
   listTopics(): Topic[] {
     const rows = this.db.prepare('SELECT * FROM topics ORDER BY slug').all() as TopicRow[];
-    return rows.map((r) => this.rowToTopic(r));
+    return rows.map((r) => this.rowToTopic(r)).filter((t) => this.visible(t.slug));
   }
 
   getTopic(slug: string): Topic | undefined {
+    return this.visible(slug) ? this.getTopicRaw(slug) : undefined;
+  }
+
+  /** Unscoped lookup — lineage/sensitivity must see out-of-scope ancestors (invariant #3). */
+  private getTopicRaw(slug: string): Topic | undefined {
     const row = this.db.prepare('SELECT * FROM topics WHERE slug = ?').get(slug) as
       | TopicRow
       | undefined;
@@ -173,7 +201,7 @@ export class TopicStore {
   /** Existing topics from root down to (and including) `slug` — the persona/sensitivity lineage. */
   lineageOf(slug: string): Topic[] {
     return lineageSlugs(slug)
-      .map((s) => this.getTopic(s))
+      .map((s) => this.getTopicRaw(s))
       .filter((t): t is Topic => t !== undefined);
   }
 
@@ -201,15 +229,19 @@ export class TopicStore {
 
   /** Insert a topic. `now` is injected for testability (no clock in the store). */
   createTopic(input: CreateTopicInput, now: string): Topic {
+    if (!this.visible(input.slug)) {
+      throw new Error(`Topic '${input.slug}' is outside this connection's topic scope`);
+    }
     const sources = input.sources ?? {};
     this.validateSources(sources);
     if (this.hasTopic(input.slug)) {
       throw new Error(`Topic '${input.slug}' already exists`);
     }
     // A sub-topic (slug with a parent path) may only be created under an existing parent — no orphans,
-    // so the sensitivity/persona lineage is always complete.
+    // so the sensitivity/persona lineage is always complete. Raw lookup: a scoped connection may
+    // create its allowed root under an existing out-of-scope parent.
     const parent = parentSlug(input.slug);
-    if (parent && !this.hasTopic(parent)) {
+    if (parent && !this.getTopicRaw(parent)) {
       throw new Error(`Cannot create sub-topic '${input.slug}': parent topic '${parent}' does not exist`);
     }
     this.db
@@ -255,6 +287,7 @@ export class TopicStore {
   }
 
   deleteTopic(slug: string): void {
+    if (!this.visible(slug)) throw new Error(`Topic '${slug}' not found`);
     // ponytail: deletes only descendants of `slug` are NOT touched — fine today because the only
     // caller is scaffold rollback (a just-inserted leaf). If a delete_topic TOOL is ever added it
     // MUST refuse-or-cascade on a topic with descendants: orphaning a child whose deleted ancestor

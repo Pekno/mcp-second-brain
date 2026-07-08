@@ -1,9 +1,11 @@
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import type { ServerContext } from './context.js';
+import type { JWTPayload } from 'jose';
+import { parseScopeRoots, scopeContext, type ServerContext } from './context.js';
 import { createServer } from './server.js';
 import { buildGraph, topicResources, agendaView, UI_HTML, UI_DENIED_HTML } from './ui.js';
 import { createVerifier, type TokenVerifier } from './oauth.js';
+import { parseScopeByAudience } from './config.js';
 import { createUiGate, type UiGate } from './ipallow.js';
 import { log } from './logging.js';
 
@@ -34,6 +36,8 @@ interface HttpAuth {
   metadataUrl?: string;
   /** Optional IP allowlist that grants tokenless access to the /ui dashboard. */
   uiGate?: UiGate;
+  /** Optional audience → topic-scope map (TOPIC_SCOPE_BY_AUDIENCE) for claimless IdPs. */
+  scopeByAud?: Record<string, string>;
 }
 
 function sendJson(res: ServerResponse, status: number, payload: unknown): void {
@@ -52,12 +56,31 @@ function unauthorized(res: ServerResponse, auth: HttpAuth): void {
   res.end(JSON.stringify({ error: 'unauthorized' }));
 }
 
-/** True if the request carries a valid OAuth access token. */
-async function authOk(auth: HttpAuth, authHeader: string | undefined): Promise<boolean> {
+/** The token claims if the request carries a valid OAuth access token, else null. */
+async function verifyBearer(auth: HttpAuth, authHeader: string | undefined): Promise<JWTPayload | null> {
   const prefix = 'Bearer ';
-  if (!authHeader || !authHeader.startsWith(prefix)) return false;
+  if (!authHeader || !authHeader.startsWith(prefix)) return null;
   const token = authHeader.slice(prefix.length);
-  return auth.verifier ? auth.verifier.verify(token) : false;
+  return auth.verifier ? auth.verifier.verify(token) : null;
+}
+
+/**
+ * Managed-connection scope for a verified token. A `topic_scope` claim wins: absent = fall through,
+ * a string is parsed as scope roots, any other shape is fail-safe — an empty view, never full
+ * access. Without the claim, TOPIC_SCOPE_BY_AUDIENCE maps the token's `aud` (client id) to a scope
+ * — the path for IdPs whose access tokens can't carry custom claims (e.g. Pocket ID). Several
+ * matching audiences union their roots. No claim and no mapped audience = unscoped.
+ */
+function tokenScopeRoots(payload: JWTPayload, scopeByAud: Record<string, string> | undefined): string[] | undefined {
+  const claim = payload['topic_scope'];
+  if (claim !== undefined) {
+    return typeof claim === 'string' ? parseScopeRoots(claim) : [];
+  }
+  if (!scopeByAud) return undefined;
+  const auds = Array.isArray(payload.aud) ? payload.aud : payload.aud ? [payload.aud] : [];
+  const mapped = auds.filter((a) => a in scopeByAud);
+  if (mapped.length === 0) return undefined;
+  return [...new Set(mapped.flatMap((a) => parseScopeRoots(scopeByAud[a]!) ?? []))];
 }
 
 function readBody(req: IncomingMessage): Promise<string> {
@@ -85,7 +108,8 @@ async function handle(
   res: ServerResponse,
 ): Promise<void> {
   const method = req.method ?? 'GET';
-  const path = (req.url ?? '/').split('?')[0] ?? '/';
+  const url = new URL(req.url ?? '/', 'http://localhost');
+  const path = url.pathname;
 
   // Unauthenticated liveness probe for Portainer / reverse-proxy health checks.
   if (method === 'GET' && path === '/health') {
@@ -109,7 +133,7 @@ async function handle(
   // first data fetch.
   if (method === 'GET' && path.startsWith('/ui')) {
     if (path === '/ui' || path === '/ui/') {
-      if (!auth.uiGate?.allows(req) && !(await authOk(auth, req.headers.authorization))) {
+      if (!auth.uiGate?.allows(req) && !(await verifyBearer(auth, req.headers.authorization))) {
         res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' });
         res.end(UI_DENIED_HTML);
         return;
@@ -120,21 +144,24 @@ async function handle(
     }
     if (path.startsWith('/ui/api/')) {
       // Allowlisted networks get in tokenless; everyone else still needs a token/OAuth.
-      if (!auth.uiGate?.allows(req) && !(await authOk(auth, req.headers.authorization))) {
+      if (!auth.uiGate?.allows(req) && !(await verifyBearer(auth, req.headers.authorization))) {
         unauthorized(res, auth);
         return;
       }
+      // Optional ?scope= narrows the dashboard to a managed view (same semantics as /mcp scoping).
+      const scopeParam = url.searchParams.get('scope');
+      const uiCtx = scopeContext(ctx, scopeParam === null ? undefined : parseScopeRoots(scopeParam));
       if (path === '/ui/api/graph') {
-        sendJson(res, 200, buildGraph(ctx));
+        sendJson(res, 200, buildGraph(uiCtx));
         return;
       }
       if (path === '/ui/api/agenda') {
-        sendJson(res, 200, await agendaView(ctx));
+        sendJson(res, 200, await agendaView(uiCtx));
         return;
       }
       const prefix = '/ui/api/topic/';
       if (path.startsWith(prefix)) {
-        sendJson(res, 200, await topicResources(ctx, decodeURIComponent(path.slice(prefix.length))));
+        sendJson(res, 200, await topicResources(uiCtx, decodeURIComponent(path.slice(prefix.length))));
         return;
       }
     }
@@ -155,7 +182,8 @@ async function handle(
     return;
   }
 
-  if (!(await authOk(auth, req.headers.authorization))) {
+  const payload = await verifyBearer(auth, req.headers.authorization);
+  if (!payload) {
     unauthorized(res, auth);
     return;
   }
@@ -174,7 +202,9 @@ async function handle(
     sessionIdGenerator: undefined,
     enableJsonResponse: true,
   });
-  const server = createServer(ctx);
+  // A token carrying a `topic_scope` claim (or a mapped audience) gets a managed view — scoped
+  // store, registry, instructions, tools — rebuilt per request since the server is per-request anyway.
+  const server = createServer(scopeContext(ctx, tokenScopeRoots(payload, auth.scopeByAud)));
   res.on('close', () => {
     void transport.close();
     void server.close();
@@ -209,6 +239,7 @@ function buildAuth(ctx: ServerContext): HttpAuth {
   if (config.UI_ALLOW_CIDR) {
     auth.uiGate = createUiGate(config.UI_ALLOW_CIDR, config.TRUST_PROXY);
   }
+  auth.scopeByAud = parseScopeByAudience(config.TOPIC_SCOPE_BY_AUDIENCE);
   if (!auth.verifier) {
     // Defensive: loadConfig already enforces OAUTH_ISSUER for MCP_TRANSPORT=http.
     throw new Error('http transport requires OAUTH_ISSUER + OAUTH_RESOURCE');

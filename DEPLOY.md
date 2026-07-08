@@ -42,13 +42,13 @@ No sessions, no SSE, no per-client state to leak — ideal for a single-user bra
 
 | Route | Auth | Behaviour |
 |---|---|---|
-| `POST /mcp` | OAuth 2.1 bearer (`Authorization: Bearer <access token>`) | MCP JSON-RPC. Missing/invalid token → `401` + `WWW-Authenticate`. |
+| `POST /mcp` | OAuth 2.1 bearer (`Authorization: Bearer <access token>`) | MCP JSON-RPC. Missing/invalid token → `401` + `WWW-Authenticate`. A token carrying a `topic_scope` claim gets a **managed view** (see below). |
 | `GET /.well-known/oauth-protected-resource` | none | RFC 9728 metadata pointing at `OAUTH_ISSUER` — lets connectors discover the AS. |
 | `GET /health` | none | `200 {"status":"ok"}` — for Portainer / proxy probes. |
 | `GET`/`DELETE /mcp` | — | `405` (no sessions in stateless mode). |
 | `GET /ui` | none | Read-only web dashboard (taxonomy graph). Static shell only — carries no data. |
-| `GET /ui/api/graph` | OAuth bearer **or** `UI_ALLOW_CIDR` | Topics/adapters/tags graph JSON. |
-| `GET /ui/api/topic/<slug>` | OAuth bearer **or** `UI_ALLOW_CIDR` | Lazy per-topic drill-down: files + citation links. |
+| `GET /ui/api/graph` | OAuth bearer **or** `UI_ALLOW_CIDR` | Topics/adapters/tags graph JSON. Accepts `?scope=<slugs>` for a managed view. |
+| `GET /ui/api/topic/<slug>` | OAuth bearer **or** `UI_ALLOW_CIDR` | Lazy per-topic drill-down: files + citation links. Accepts `?scope=`. |
 
 The server is an **OAuth 2.1 Resource Server**: it validates access tokens issued by an external
 OIDC provider (`OAUTH_ISSUER`) — login, consent, and Dynamic Client Registration all live in that AS,
@@ -60,6 +60,44 @@ holds no data.
 `MCP_TRANSPORT=http` **requires** `OAUTH_ISSUER` + `OAUTH_RESOURCE` ([`config.ts`](src/config.ts)
 refuses to start otherwise). Always front the service with a TLS reverse proxy — the OAuth bearer must
 travel over HTTPS — and never expose `:8765` raw to the internet.
+
+### Managed connections (topic scope)
+
+A connection can be pinned to a subset of the taxonomy — e.g. a work machine that should only ever
+see the `work` topic. The scoped connection behaves as if nothing else exists: topics, search,
+agenda, notes and tags are all contained, and adapters no in-scope topic routes are unusable
+(details in `CLAUDE.md` invariant #6, tests in [`test/scope.test.ts`](test/scope.test.ts)).
+
+Over http the scope comes from the verified **access token**, via one of two mechanisms:
+
+- **Full version — `topic_scope` claim** (preferred when your IdP supports it): have the provider
+  stamp a `topic_scope` claim (comma-separated topic slugs, descendants included) on that client's
+  **access tokens** — e.g. one OAuth client per persona, each with its own claim value. No claim =
+  unscoped; a malformed claim fails safe to an *empty* view. Requires an IdP with claim mappers on
+  access tokens; since claims can also be mapped per **user or group**, this version can scope by
+  who logs in, not just which client connects.
+
+- **Simple/degraded version — audience map** (works with ANY OIDC provider): if your IdP cannot
+  put custom claims in access tokens, map the token **audience** (`aud`, usually the client id —
+  present in every access token) to a scope via `TOPIC_SCOPE_BY_AUDIENCE`. Per-client only (all
+  users of a mapped client get the same scope), and the mapping lives in the brain's `.env` rather
+  than the IdP — but the containment is identical, and `aud` is signature-verified so a client
+  can't opt out. A `topic_scope` claim, when present, still wins over the map.
+
+  Access-token custom-claim support at a glance: Keycloak ✅ (protocol mappers) · Authentik ✅
+  (property mappings) · Zitadel ✅ (actions) · Auth0 ✅ (actions) · **Pocket ID ❌** (custom
+  claims reach only the ID token/userinfo; its access tokens carry just
+  `iss`/`sub`/`aud`/`exp`/`scope`) → use the audience map.
+
+  **Pocket ID walkthrough** (audience map):
+  1. In Pocket ID, create a second OIDC client (e.g. *Claude Work*) with the same redirect URI.
+  2. Add its client id to `OAUTH_AUDIENCE` (comma-separated, next to your existing client).
+  3. Set `TOPIC_SCOPE_BY_AUDIENCE={"<work-client-id>":"work"}` in `.env` and redeploy.
+  4. Connect the work machine through that client — every token it mints is scoped to `work`;
+     your personal client's tokens (unmapped `aud`) stay unscoped.
+
+- **stdio**: set `TOPIC_SCOPE=work` in the env of the MCP client config that spawns the server.
+- **dashboard**: open `/ui?scope=work` for the same filtered view.
 
 ---
 

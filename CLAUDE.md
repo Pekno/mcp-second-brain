@@ -16,7 +16,7 @@ acceptance criteria). When behavior is ambiguous, the TDD wins.
 
 ```bash
 npm run typecheck   # tsc --noEmit, strict — run after any change
-npm test            # vitest run (166 tests)
+npm test            # vitest run (189 tests)
 npm run test:watch
 npm run build       # emits to dist/src/** and dist/test/**
 npm run dev         # tsx src/index.ts (no build)
@@ -152,6 +152,21 @@ These are tested in [`test/security.test.ts`](test/security.test.ts) and
    read-time), so a sub-topic of a `high` parent is itself `high` — never `t.sensitivity` raw.
 4. `move_note` and deletes require `confirm: true`; `tag_resource` is additive-only (never removes a tag).
 5. Credentials come from env only — never logged, returned, or written to the vault.
+6. **Managed connections (topic scope)**: a connection can be pinned to a subset of topics —
+   `TOPIC_SCOPE` env (stdio), `topic_scope` JWT claim or the `TOPIC_SCOPE_BY_AUDIENCE` aud→scope
+   map (http; the map exists because Pocket ID access tokens can't carry custom claims — claim
+   wins when both apply), `?scope=` (UI). `scopeContext`
+   ([`src/context.ts`](src/context.ts)) swaps in a scoped `TopicStore` view (out-of-scope topics
+   don't exist, reads AND writes) and a filtered registry (an adapter no in-scope topic routes is
+   unusable). Route containment ([`src/routing/scope.ts`](src/routing/scope.ts)) pins the raw
+   source tools inside the in-scope routes: Paperless documents must carry an in-scope route tag,
+   Immich searches run per in-scope slice, vault paths must sit under in-scope topic folders (the
+   `guardPath` seam in [`src/tools/notes.ts`](src/tools/notes.ts)), external `get_related` is
+   refused, the engine's no-match fallback never sweeps unconstrained, and the agenda drops
+   out-of-scope/undomained entries. Sensitivity lineage stays FULL-store under scope (`lineageOf`
+   reads raw) so scoping a child of a `high` parent can never weaken invariant #3. Fail-safe
+   throughout: a malformed or unknown scope yields an EMPTY view, never full access. Tested in
+   [`test/scope.test.ts`](test/scope.test.ts).
 
 ## Scope boundaries (v1)
 

@@ -39,7 +39,11 @@ flowchart TB
 
 A `ServerContext` ([`src/context.ts`](src/context.ts)) bundles `{ config, registry, store, now }`
 and is the single dependency every tool handler takes — which keeps handlers source-agnostic and
-deterministic under test (the clock is injected).
+deterministic under test (the clock is injected). For a **managed connection** (a topic scope from
+`TOPIC_SCOPE`, the `topic_scope` token claim, or `?scope=` on the UI), `scopeContext` swaps in a
+scoped store view + a registry filtered to the adapters the in-scope topics route — so the whole
+tool layer is contained without per-tool changes; per-resource containment lives in
+[`src/routing/scope.ts`](src/routing/scope.ts).
 
 ### `search_knowledge` — one call, routed fan-out
 
@@ -261,8 +265,9 @@ src/
     scaffold.ts       create_topic side effects: persona fallback, tag fan-out (transactional, rollback)
     migrate.ts        seed the known domains (rows only; never deletes vault files)
   routing/engine.ts   resolveTopics + searchKnowledge fan-out (+ in-band persona)
+  routing/scope.ts    managed-connection route containment (in-scope tags / vault folders)
   tools/              notes.ts · topics.ts · search.ts · resources.ts · agenda.ts · types.ts (ToolDef + ok/fail/guard)
-test/                 17 specs, 166 tests
+test/                 18 specs, 189 tests
 docker/               docker-compose.yml (M5 — brain-mcp only; bring your own Obsidian)
 ```
 
@@ -281,6 +286,8 @@ generic-adapter validation, taxonomy store + scaffold rollback + seeding + sub-t
 (lineage sensitivity / layered persona), routing fan-out / degradation / sensitivity gate, REST
 adapter request-shape + mapping (injected fetch), the note tools (frontmatter injection, `_Private`
 rejection, `move_note` confirm), the web-UI builders (`buildGraph` gated edges + `topicResources`
-drill-down), and the agenda tier (extraction conventions, collector gates — `_Private` filter,
+drill-down), the agenda tier (extraction conventions, collector gates — `_Private` filter,
 high-sensitivity scope exclusion, topic lineage narrowing — digest formatting, ntfy scheduler, and
-the three agenda tools).
+the three agenda tools), and managed connections (scoped store view with full-store sensitivity
+lineage, scoped registry, route/tag/folder containment, `topic_scope` claim and `?scope=` end-to-end
+over http — [`test/scope.test.ts`](test/scope.test.ts)).

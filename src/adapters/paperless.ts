@@ -127,16 +127,24 @@ export class PaperlessAdapter implements Searchable, Taggable, TagListable, Rela
     });
   }
 
-  async getDocument(id: number): Promise<{ id: number; title: string; created: string; content: string; downloadUrl: string }> {
+  async getDocument(id: number): Promise<{ id: number; title: string; created: string; content: string; tags: string[]; downloadUrl: string }> {
     const res = await this.request(`/documents/${id}/`);
     if (res.status === 404) throw new Error(`Document ${id} not found`);
     if (!res.ok) throw new Error(`Paperless get failed (${res.status})`);
-    const d = (await res.json()) as PaperlessDoc;
+    const d = (await res.json()) as PaperlessDocFull;
+    // Resolve tag ids to names — callers use them for cross-source gluing and scope checks.
+    let tags: string[] = [];
+    if (d.tags?.length) {
+      const all = await this.fetchTags();
+      const byId = new Map(all.map((t) => [t.id, t.name]));
+      tags = d.tags.map((tid) => byId.get(tid)).filter((n): n is string => n !== undefined);
+    }
     return {
       id: d.id,
       title: d.title,
       created: d.created,
       content: d.content ?? '',
+      tags,
       downloadUrl: `${this.apiBase}/documents/${d.id}/download/`,
     };
   }

@@ -3,10 +3,10 @@ import type { ServerContext } from '../context.js';
 import type { ToolDef, ToolFactory } from './types.js';
 import { ok, fail, guard } from './types.js';
 import { collectAgenda, localYMD } from '../agenda.js';
-import { normalizeVaultPath, scanForSecrets } from '../security.js';
+import { scanForSecrets } from '../security.js';
 import { buildFrontmatter, serializeNote } from '../conventions.js';
 import { normalizeTag } from '../tags.js';
-import { obsidian } from './notes.js';
+import { obsidian, guardPath } from './notes.js';
 
 const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'date must be YYYY-MM-DD');
 const TIME = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'time must be HH:MM');
@@ -82,7 +82,7 @@ export const createReminder: ToolFactory = (ctx: ServerContext): ToolDef => ({
       const taskLine = `\n- [ ] ${text} 📅 ${when}\n`;
 
       if (args.note_path) {
-        const path = normalizeVaultPath(String(args.note_path), ctx.config.VAULT_PRIVATE_PREFIX);
+        const path = guardPath(ctx, String(args.note_path));
         if (!(await write.exists(path))) {
           return fail('not_found', `Note not found: ${path} — omit note_path to create a standalone reminder`);
         }
@@ -97,7 +97,7 @@ export const createReminder: ToolFactory = (ctx: ServerContext): ToolDef => ({
       }
       const folder = ctx.store.folderForTopic(slug) ?? slug;
       const safeTitle = text.replace(/[\\/:*?"<>|]/g, '-').trim();
-      const path = normalizeVaultPath(`${folder}/${safeTitle}.md`, ctx.config.VAULT_PRIVATE_PREFIX);
+      const path = guardPath(ctx, `${folder}/${safeTitle}.md`);
 
       // A note with that title already exists: append the reminder as a task line instead of
       // clobbering it (PUT is wholesale) — additive, never destructive.
@@ -135,7 +135,7 @@ export const completeTask: ToolFactory = (ctx: ServerContext): ToolDef => ({
   handler: (args) =>
     guard(async () => {
       const { read, write } = obsidian(ctx);
-      const path = normalizeVaultPath(String(args.note_path), ctx.config.VAULT_PRIVATE_PREFIX);
+      const path = guardPath(ctx, String(args.note_path));
       const note = await read.readNote(path);
 
       if (args.text === undefined) {

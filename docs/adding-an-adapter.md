@@ -33,6 +33,13 @@ it. Routing, taxonomy, tools, and the `sources` schema all pick it up through th
 `Searchable` requires a **`routeSchema`**: a strict zod object describing *this adapter's slice* of a
 topic's `sources` map. The store validates `sources[<your-id>]` against it automatically.
 
+> Naming tip: if your route filters by tags, call the field **`tags`** (and treat an empty match as
+> "return nothing", like Paperless/Immich do). Managed connections
+> ([`src/routing/scope.ts`](../src/routing/scope.ts)) read that shared vocabulary generically —
+> `tags` (and `folder` for path-based sources) — so a well-named route gets scope containment for
+> free; an adapter routed by an in-scope topic with an empty/unnamed route is treated as
+> unconstrained for that scope.
+
 `search` returns `KnowledgeHit[]`:
 
 ```ts

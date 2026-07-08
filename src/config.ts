@@ -56,6 +56,15 @@ const schema = z.object({
     .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'DIGEST_TIME must be HH:MM')
     .default('07:30'),
 
+  // managed connection scope (stdio only) — comma-separated topic slugs; this connection then sees
+  // only those subtrees and the sources they route. The http transport takes the scope from the
+  // `topic_scope` claim of each bearer token instead.
+  TOPIC_SCOPE: z.string().optional(),
+  // http fallback for IdPs whose ACCESS tokens can't carry custom claims (e.g. Pocket ID, which
+  // stamps only iss/sub/aud/exp/scope): map token audience (client id) → scope. JSON object, e.g.
+  // {"work-client-id":"work"}. A `topic_scope` claim, when present, still wins.
+  TOPIC_SCOPE_BY_AUDIENCE: z.string().optional(),
+
   // storage
   DATA_DIR: z.string().default('./data'),
   VAULT_PRIVATE_PREFIX: z.string().default('_Private/'),
@@ -64,6 +73,26 @@ const schema = z.object({
 });
 
 export type Config = z.infer<typeof schema>;
+
+/**
+ * Parse TOPIC_SCOPE_BY_AUDIENCE: a JSON object mapping token audience (client id) → comma-separated
+ * topic slugs. Throws a clear error on any other shape so a typo surfaces at startup, not as a
+ * silently unscoped connection.
+ */
+export function parseScopeByAudience(raw: string | undefined): Record<string, string> | undefined {
+  if (!raw) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error('TOPIC_SCOPE_BY_AUDIENCE must be valid JSON, e.g. {"work-client-id":"work"}');
+  }
+  const result = z.record(z.string()).safeParse(parsed);
+  if (!result.success) {
+    throw new Error('TOPIC_SCOPE_BY_AUDIENCE must map audience strings to topic-slug strings');
+  }
+  return result.data;
+}
 
 /** Whether each adapter has enough config to be constructed. */
 export interface AdapterAvailability {
@@ -98,6 +127,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): LoadedConfig {
   if (config.MCP_TRANSPORT === 'http' && !config.OAUTH_ISSUER) {
     throw new Error('http transport requires OAUTH_ISSUER (the OAuth issuer URL)');
   }
+  parseScopeByAudience(config.TOPIC_SCOPE_BY_AUDIENCE); // fail fast on malformed JSON
   if (config.OAUTH_ISSUER && !config.OAUTH_RESOURCE) {
     throw new Error('OAUTH_RESOURCE (this server\'s canonical https URL) is required when OAUTH_ISSUER is set');
   }

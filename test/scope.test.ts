@@ -1,0 +1,301 @@
+import { describe, it, expect } from 'vitest';
+import { z } from 'zod';
+import { AdapterRegistry } from '../src/adapters/registry.js';
+import { TopicStore } from '../src/taxonomy/store.js';
+import { parseScopeRoots, scopeContext, type ServerContext } from '../src/context.js';
+import { scopedRouteTags, tagInScope, vaultPathInScope } from '../src/routing/scope.js';
+import { searchKnowledge } from '../src/routing/engine.js';
+import { collectAgenda } from '../src/agenda.js';
+import { loadConfig } from '../src/config.js';
+import { PaperlessAdapter } from '../src/adapters/paperless.js';
+import { getNote } from '../src/tools/notes.js';
+import { searchDocumentsTool, getDocumentTool, getRelatedTool } from '../src/tools/search.js';
+import type {
+  KnowledgeHit,
+  NoteContent,
+  NoteRef,
+  AgendaEntry,
+  AgendaScope,
+  Searchable,
+  Readable,
+  Writable,
+  Agendable,
+} from '../src/adapters/types.js';
+import type { FetchLike } from '../src/adapters/obsidian.js';
+
+const NOW = '2026-06-13T00:00:00.000Z';
+
+/** Local vault stub: searchable (captures routes), readable, writable, agendable. */
+class StubVault implements Searchable, Readable, Writable, Agendable {
+  readonly id = 'obsidian';
+  readonly external = false;
+  readonly routeSchema = z.object({ folder: z.string().optional(), tag: z.string().optional() }).strict();
+  searchedRoutes: unknown[] = [];
+  entries: AgendaEntry[] = [];
+  async healthcheck() {
+    return { ok: true };
+  }
+  async search(_q: string, route: unknown): Promise<KnowledgeHit[]> {
+    this.searchedRoutes.push(route);
+    return [];
+  }
+  async readNote(path: string): Promise<NoteContent> {
+    return { path, frontmatter: {}, body: 'body' };
+  }
+  async listFolder(): Promise<NoteRef[]> {
+    return [];
+  }
+  async walk(): Promise<NoteRef[]> {
+    return [];
+  }
+  async createNote(path: string): Promise<NoteContent> {
+    return { path, frontmatter: {}, body: '' };
+  }
+  async updateNote(path: string): Promise<NoteContent> {
+    return { path, frontmatter: {}, body: '' };
+  }
+  async appendNote(): Promise<void> {}
+  async moveNote(): Promise<void> {}
+  async deleteNote(): Promise<void> {}
+  async exists(): Promise<boolean> {
+    return false;
+  }
+  async agenda(_scopes: AgendaScope[]): Promise<AgendaEntry[]> {
+    return this.entries;
+  }
+}
+
+/** Paperless fetch stub: /tags/ has a 'work' and a 'personal' tag; documents carry `docTags` ids. */
+function paperlessFetch(docTags: number[]): { fetchImpl: FetchLike; urls: string[] } {
+  const urls: string[] = [];
+  const fetchImpl: FetchLike = async (url) => {
+    urls.push(url);
+    if (url.includes('/tags/')) {
+      return new Response(
+        JSON.stringify({ results: [{ id: 1, name: 'work' }, { id: 2, name: 'personal' }] }),
+        { status: 200 },
+      );
+    }
+    return new Response(
+      JSON.stringify(
+        url.match(/\/documents\/\d+\/$/)
+          ? { id: 10, title: 'Doc', created: '2026-01-01', content: 'hello', tags: docTags }
+          : { results: [{ id: 10, title: 'Doc', created: '2026-01-01', content: 'hello' }] },
+      ),
+      { status: 200 },
+    );
+  };
+  return { fetchImpl, urls };
+}
+
+interface Built {
+  ctx: ServerContext;
+  store: TopicStore;
+  vault: StubVault;
+  urls: string[];
+}
+
+/** Full context: vault + paperless, `work` (routes both) and `personal` (paperless-only) topics. */
+function buildCtx(docTags: number[] = [1]): Built {
+  const registry = new AdapterRegistry();
+  const vault = new StubVault();
+  const { fetchImpl, urls } = paperlessFetch(docTags);
+  registry.register(vault);
+  registry.register(new PaperlessAdapter({ baseUrl: 'http://p:30070', token: 't', fetchImpl }));
+  const store = new TopicStore(':memory:', registry);
+  store.createTopic(
+    {
+      slug: 'work',
+      label: 'Work',
+      sources: { obsidian: { folder: 'Work' }, paperless: { tags: ['work'] } },
+    },
+    NOW,
+  );
+  store.createTopic(
+    { slug: 'personal', label: 'Personal', sources: { paperless: { tags: ['personal'] } } },
+    NOW,
+  );
+  const { config } = loadConfig({ DATA_DIR: './data' } as NodeJS.ProcessEnv);
+  return { ctx: { config, registry, store, now: () => NOW }, store, vault, urls };
+}
+
+describe('scoped TopicStore', () => {
+  function seeded(): TopicStore {
+    const store = new TopicStore(':memory:', new AdapterRegistry());
+    store.createTopic({ slug: 'projects', label: 'Projects', sensitivity: 'high', persona: 'Root persona.' }, NOW);
+    store.createTopic({ slug: 'projects/work', label: 'Work', persona: 'Work persona.' }, NOW);
+    store.createTopic({ slug: 'projects/work/x', label: 'X' }, NOW);
+    store.createTopic({ slug: 'personal', label: 'Personal' }, NOW);
+    return store;
+  }
+
+  it('filters enumeration and lookups to the scoped subtree', () => {
+    const scoped = seeded().scoped(['projects/work']);
+    expect(scoped.listTopics().map((t) => t.slug)).toEqual(['projects/work', 'projects/work/x']);
+    expect(scoped.getTopic('personal')).toBeUndefined();
+    expect(scoped.hasTopic('projects')).toBe(false);
+    expect(scoped.descendantsOf('projects/work').map((t) => t.slug)).toEqual(['projects/work/x']);
+  });
+
+  it('keeps sensitivity/persona lineage FULL-store — a scoped child of a high parent stays high (invariant #3)', () => {
+    const scoped = seeded().scoped(['projects/work']);
+    expect(scoped.effectiveSensitivity('projects/work')).toBe('high');
+    expect(scoped.effectiveSensitivity('projects/work/x')).toBe('high');
+    const persona = scoped.layeredPersona('projects/work/x');
+    expect(persona).toContain('Root persona.');
+    expect(persona).toContain('Work persona.');
+  });
+
+  it('contains writes: create outside the scope refused, inside allowed', () => {
+    const scoped = seeded().scoped(['projects/work']);
+    expect(() => scoped.createTopic({ slug: 'personal/x', label: 'X' }, NOW)).toThrow(/scope/);
+    expect(() => scoped.createTopic({ slug: 'other', label: 'O' }, NOW)).toThrow(/scope/);
+    expect(scoped.createTopic({ slug: 'projects/work/y', label: 'Y' }, NOW).slug).toBe('projects/work/y');
+  });
+
+  it('can create its allowed root under an existing out-of-scope parent', () => {
+    const store = new TopicStore(':memory:', new AdapterRegistry());
+    store.createTopic({ slug: 'projects', label: 'Projects' }, NOW);
+    const scoped = store.scoped(['projects/work']);
+    expect(scoped.createTopic({ slug: 'projects/work', label: 'Work' }, NOW).slug).toBe('projects/work');
+  });
+
+  it('update/delete of out-of-scope topics behave as "not found"', () => {
+    const scoped = seeded().scoped(['projects/work']);
+    expect(() => scoped.updateTopic('personal', { label: 'P2' }, NOW)).toThrow(/not found/);
+    expect(() => scoped.deleteTopic('personal')).toThrow(/not found/);
+  });
+
+  it('fail-safe: unknown roots or an empty scope yield an empty view, never everything', () => {
+    expect(seeded().scoped(['nonexistent']).listTopics()).toEqual([]);
+    expect(seeded().scoped([]).listTopics()).toEqual([]);
+  });
+});
+
+describe('parseScopeRoots / scopeContext', () => {
+  it('parses comma/space separated roots, deduped; empty input is an empty view, undefined stays unscoped', () => {
+    expect(parseScopeRoots('work, personal projects')).toEqual(['work', 'personal', 'projects']);
+    expect(parseScopeRoots('work,work')).toEqual(['work']);
+    expect(parseScopeRoots('')).toEqual([]);
+    expect(parseScopeRoots('  ,  ')).toEqual([]);
+    expect(parseScopeRoots(undefined)).toBeUndefined();
+  });
+
+  it('is the identity for an unscoped connection', () => {
+    const { ctx } = buildCtx();
+    expect(scopeContext(ctx, undefined)).toBe(ctx);
+  });
+
+  it('drops adapters not routed by any in-scope topic from the registry', () => {
+    const { ctx } = buildCtx();
+    // `personal` routes only paperless — the vault is unrouted there and must disappear.
+    const scoped = scopeContext(ctx, ['personal']);
+    expect(scoped.scope).toEqual(['personal']);
+    expect(scoped.registry.get('paperless')).toBeDefined();
+    expect(scoped.registry.get('obsidian')).toBeUndefined();
+    // `work` routes both — both stay.
+    const workScoped = scopeContext(ctx, ['work']);
+    expect(workScoped.registry.get('obsidian')).toBeDefined();
+    expect(workScoped.registry.get('paperless')).toBeDefined();
+  });
+});
+
+describe('route containment helpers', () => {
+  it('scopedRouteTags: union across slices, unconstrained when a slice has no tags, undefined unscoped', () => {
+    const { ctx, store } = buildCtx();
+    store.createTopic(
+      { slug: 'work/sub', label: 'Sub', sources: { paperless: { tags: ['invoices'] } } },
+      NOW,
+    );
+    expect(scopedRouteTags(ctx, 'paperless')).toBeUndefined(); // unscoped connection
+    expect(scopedRouteTags(scopeContext(ctx, ['work']), 'paperless')).toEqual(['work', 'invoices']);
+    store.createTopic({ slug: 'work/all', label: 'All', sources: { paperless: {} } }, NOW);
+    expect(scopedRouteTags(scopeContext(ctx, ['work']), 'paperless')).toBe('unconstrained');
+    expect(tagInScope(['work'], 'work/reports')).toBe(true); // hierarchy gathers descendants
+    expect(tagInScope(['work'], 'personal')).toBe(false);
+  });
+
+  it('vaultPathInScope: only paths under in-scope topic folders; folderless route = whole vault', () => {
+    const { ctx, store } = buildCtx();
+    const scoped = scopeContext(ctx, ['work']);
+    expect(vaultPathInScope(scoped, 'Work/note.md')).toBe(true);
+    expect(vaultPathInScope(scoped, 'Personal/note.md')).toBe(false);
+    expect(vaultPathInScope(ctx, 'Personal/note.md')).toBe(true); // unscoped
+    store.createTopic({ slug: 'work/all', label: 'All', sources: { obsidian: {} } }, NOW);
+    expect(vaultPathInScope(scopeContext(ctx, ['work']), 'Personal/note.md')).toBe(true); // folderless route
+  });
+});
+
+describe('tool containment on a scoped connection', () => {
+  it('search_documents is pinned inside the scope tags; an out-of-scope tag matches nothing', async () => {
+    const { ctx, urls } = buildCtx();
+    const tool = searchDocumentsTool(scopeContext(ctx, ['work']));
+
+    const res = await tool.handler({ query: 'hello' });
+    expect(res.isError).toBeUndefined();
+    const docCall = urls.find((u) => u.includes('/documents/'));
+    expect(docCall).toContain('tags__id__in=1'); // only the 'work' tag id
+
+    urls.length = 0;
+    const blocked = await tool.handler({ query: 'hello', tag: 'personal' });
+    expect(blocked.structuredContent).toEqual({ hits: [] });
+    expect(urls.find((u) => u.includes('/documents/'))).toBeUndefined(); // never even queried
+  });
+
+  it('get_document hides documents that carry no in-scope tag', async () => {
+    const outOfScope = buildCtx([2]); // doc tagged 'personal'
+    const denied = await getDocumentTool(scopeContext(outOfScope.ctx, ['work'])).handler({ id: 10 });
+    expect(denied.isError).toBe(true);
+    expect(denied.structuredContent).toMatchObject({ code: 'not_found' });
+
+    const inScope = buildCtx([1]); // doc tagged 'work'
+    const okRes = await getDocumentTool(scopeContext(inScope.ctx, ['work'])).handler({ id: 10 });
+    expect(okRes.isError).toBeUndefined();
+    expect(okRes.structuredContent).toMatchObject({ id: 10, tags: ['work'] });
+  });
+
+  it('vault tools refuse paths outside the in-scope topic folders', async () => {
+    const { ctx } = buildCtx();
+    const tool = getNote(scopeContext(ctx, ['work']));
+    const blocked = await tool.handler({ path: 'Personal/secret.md' });
+    expect(blocked.isError).toBe(true);
+    expect(blocked.structuredContent).toMatchObject({ code: 'scope_blocked' });
+    const okRes = await tool.handler({ path: 'Work/note.md' });
+    expect(okRes.isError).toBeUndefined();
+  });
+
+  it('get_related on an external source is blocked (relations cannot be route-verified)', async () => {
+    const { ctx } = buildCtx();
+    const res = await getRelatedTool(scopeContext(ctx, ['work'])).handler({ ref: '10', source: 'paperless' });
+    expect(res.isError).toBe(true);
+    expect(res.structuredContent).toMatchObject({ code: 'scope_blocked' });
+  });
+
+  it('search_knowledge no-match fallback searches in-scope topics through their own routes, never route:{}', async () => {
+    const { ctx, vault } = buildCtx();
+    const res = await searchKnowledge(scopeContext(ctx, ['work']), 'zzz nonsense quux', undefined, 15);
+    expect(vault.searchedRoutes).toEqual([{ folder: 'Work' }]); // the topic's route, not an unconstrained {}
+    expect(res.warnings.join(' ')).toMatch(/in-scope/);
+  });
+
+  it('agenda drops entries whose domain is out of scope or missing', async () => {
+    const { ctx, vault } = buildCtx();
+    const entry = (uri: string, domain: string[]): AgendaEntry => ({
+      title: uri,
+      text: 'do it',
+      kind: 'task',
+      date: '2026-06-14',
+      uri,
+      domain,
+    });
+    vault.entries = [
+      entry('Work/a.md', ['work']),
+      entry('Personal/b.md', ['personal']),
+      entry('inbox/c.md', []),
+    ];
+    const scoped = await collectAgenda(scopeContext(ctx, ['work']), '2026-06-13', 7);
+    expect(scoped.items.map((i) => i.uri)).toEqual(['Work/a.md']);
+    const unscoped = await collectAgenda(ctx, '2026-06-13', 7);
+    expect(unscoped.items).toHaveLength(3);
+  });
+});

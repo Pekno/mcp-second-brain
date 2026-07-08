@@ -79,6 +79,9 @@ export function renderInstructions(ctx: ServerContext): string {
     'Topics and when to route to them:',
     '',
   ];
+  if (ctx.scope) {
+    lines.splice(2, 0, `This connection is scoped to: ${ctx.scope.join(', ')} — other topics and sources do not exist here.`, '');
+  }
   if (topics.length === 0) {
     lines.push('(no topics defined yet — use create_topic to add one)');
   } else {

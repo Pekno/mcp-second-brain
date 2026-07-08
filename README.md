@@ -193,6 +193,15 @@ be forgotten. Security gates ([`src/security.ts`](src/security.ts)) are hard:
 - **Write confirmation** — `move_note` (and deletes) require an explicit `confirm: true`;
   `tag_resource` is additive-only (never removes a tag).
 - **Credential isolation** — all tokens come from env; never logged, returned, or written to the vault.
+- **Managed connections (topic scope)** — a connection can be pinned to a subset of topics
+  (`TOPIC_SCOPE=work` env for stdio, a `topic_scope` claim on the OAuth access token for http,
+  `?scope=` on the dashboard; if your IdP can't put custom claims in access tokens — e.g. Pocket
+  ID — the simple/degraded `TOPIC_SCOPE_BY_AUDIENCE` map scopes by client id instead, see
+  [`DEPLOY.md`](DEPLOY.md)). It then behaves as if nothing else exists: out-of-scope topics are invisible
+  for reads *and* writes, adapters no in-scope topic routes are unusable, and a routed source only
+  exposes resources inside the in-scope routes (Paperless documents must carry an in-scope route
+  tag, vault access is pinned to the in-scope topic folders, photo search runs per in-scope route).
+  Fail-safe: a malformed or unknown scope yields an *empty* view, never full access.
 
 ---
 
@@ -203,7 +212,7 @@ Requirements: Node.js ≥ 20 (developed on 24). Native module `better-sqlite3` b
 ```bash
 cp .env.example .env      # fill in the adapters you have credentials for
 npm install
-npm test                  # 166 tests
+npm test                  # 189 tests
 npm run build
 npm start                 # stdio transport (default)
 ```
@@ -224,6 +233,7 @@ into `DATA_DIR/topics.db`; each topic's source slices are pruned to the adapters
 | GitHub | `GITHUB_PAT`, `GITHUB_OWNER`, `LOCAL_REPOS_ROOT` |
 | Immich | `IMMICH_API_URL`, `IMMICH_API_KEY`, `IMMICH_PUBLIC_URL` |
 | Daily digest | `NTFY_URL` (full ntfy topic URL; unset = scheduler off), `NTFY_TOKEN`, `DIGEST_TIME` (default `07:30`, container-local) |
+| Topic scope | `TOPIC_SCOPE` (stdio managed connection — comma-separated topic slugs), `TOPIC_SCOPE_BY_AUDIENCE` (http: map token `aud`/client id → scope, for IdPs like Pocket ID whose access tokens can't carry the `topic_scope` claim) |
 | Storage | `DATA_DIR` (holds `topics.db`), `VAULT_PRIVATE_PREFIX` |
 
 An adapter is constructed only when its required keys are present
@@ -245,6 +255,9 @@ the backing files. It rides on the same http transport and bearer token; see [`D
   }
 }
 ```
+
+For a **managed connection** (e.g. a work machine that should only see the `work` topic), add
+`"TOPIC_SCOPE": "work"` to that `env` block — one client config per persona.
 
 ---
 

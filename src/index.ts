@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { loadConfig } from './config.js';
+import { parseScopeRoots, scopeContext } from './context.js';
 import { buildContext, createServer } from './server.js';
 import { startHttpServer } from './http.js';
 import { startScheduler } from './scheduler.js';
@@ -14,7 +15,9 @@ async function main(): Promise<void> {
   startScheduler(ctx); // daily ntfy digest — no-op unless NTFY_URL is set
 
   if (loaded.config.MCP_TRANSPORT === 'stdio') {
-    const server = createServer(ctx);
+    // TOPIC_SCOPE turns this connection into a managed view; the scheduler above keeps the
+    // unscoped ctx (the digest is process-global, not per-connection).
+    const server = createServer(scopeContext(ctx, parseScopeRoots(loaded.config.TOPIC_SCOPE)));
     const transport = new StdioServerTransport();
     await server.connect(transport);
     log.info('second-brain-mcp listening on stdio');

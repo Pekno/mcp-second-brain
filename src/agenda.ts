@@ -88,6 +88,10 @@ export async function collectAgenda(
       if (!isExternalAdapter(adapter) && !isSafeVaultPath(entry.uri, ctx.config.VAULT_PRIVATE_PREFIX)) {
         continue;
       }
+      // Managed connection: only entries belonging to an in-scope topic exist here. The vault
+      // agenda walks the whole vault and self-declares `domain`, so filter its output; undomained
+      // entries drop too (fail-safe). `hasTopic` is already the scoped view.
+      if (ctx.scope && !entry.domain.some((slug) => ctx.store.hasTopic(slug))) continue;
       if (allowed && !entry.domain.some((slug) => allowed.has(slug))) continue;
       const daysUntil = daysBetween(today, entry.date);
       if (daysUntil > horizonDays) continue;

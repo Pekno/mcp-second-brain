@@ -1,4 +1,4 @@
-import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose';
+import { createRemoteJWKSet, jwtVerify, type JWTPayload, type JWTVerifyGetKey } from 'jose';
 import { log } from './logging.js';
 
 /**
@@ -27,8 +27,12 @@ export interface OAuthSettings {
 }
 
 export interface TokenVerifier {
-  /** True iff `token` is a valid, unexpired access token from the configured issuer. Fail-closed. */
-  verify(token: string): Promise<boolean>;
+  /**
+   * The decoded claims iff `token` is a valid, unexpired access token from the configured issuer;
+   * `null` otherwise. Fail-closed. Claims are returned so the transport can read per-token
+   * authorization data (e.g. the `topic_scope` managed-connection claim).
+   */
+  verify(token: string): Promise<JWTPayload | null>;
 }
 
 interface VerifierDeps {
@@ -57,19 +61,19 @@ export function createVerifier(settings: OAuthSettings, deps: VerifierDeps = {})
   }
 
   return {
-    async verify(token: string): Promise<boolean> {
+    async verify(token: string): Promise<JWTPayload | null> {
       try {
         const jwks = await resolveKeys();
         const aud = settings.audience;
         const hasAud = Array.isArray(aud) ? aud.length > 0 : Boolean(aud);
-        await jwtVerify(token, jwks, {
+        const { payload } = await jwtVerify(token, jwks, {
           issuer: settings.issuer,
           ...(hasAud ? { audience: aud } : {}),
         });
-        return true;
+        return payload;
       } catch (err) {
         log.debug('oauth token rejected', { error: (err as Error).message });
-        return false;
+        return null;
       }
     },
   };

@@ -62,12 +62,22 @@ export async function searchKnowledge(
   topic: string | undefined,
   limit: number,
 ): Promise<SearchKnowledgeResult> {
-  const topics = resolveTopics(ctx, query, topic);
+  const resolved = resolveTopics(ctx, query, topic);
   const warnings: string[] = [];
   const routed_to: SearchKnowledgeResult['routed_to'] = [];
   // Persona of the top-scoring resolved topic, delivered in-band so the agent adopts it. Layered
   // root→leaf across the topic's lineage (e.g. Developer + Project + Project_A for a sub-topic).
-  const persona = topics[0] ? (ctx.store.layeredPersona(topics[0].slug) ?? undefined) : undefined;
+  const persona = resolved[0] ? (ctx.store.layeredPersona(resolved[0].slug) ?? undefined) : undefined;
+
+  // Managed connection with no topic match: never fall back to an unconstrained sweep — search
+  // every in-scope topic through its own routes instead (same gates as a normal resolution).
+  const scopeFallback = resolved.length === 0 && ctx.scope !== undefined;
+  const topics = scopeFallback ? ctx.store.listTopics() : resolved;
+  if (scopeFallback) {
+    warnings.push(
+      `No topic matched; searched every in-scope topic (${topics.map((t) => t.slug).join(', ') || 'none'}) through its own routes.`,
+    );
+  }
 
   // Build the (topic, adapter, route) work list across all resolved topics.
   interface Job {
@@ -101,8 +111,9 @@ export async function searchKnowledge(
   }
 
   // No topic resolved: don't silently return nothing. Fall back to a broad search of LOCAL
-  // (non-external) sources only — never send an unrouted query off-box — and say so.
-  if (topics.length === 0) {
+  // (non-external) sources only — never send an unrouted query off-box — and say so. Scoped
+  // connections never take this path (handled above): route: {} would sweep the whole source.
+  if (topics.length === 0 && !ctx.scope) {
     for (const adapter of searchableById.values()) {
       if (isExternalAdapter(adapter)) continue;
       jobs.push({ topicSlug: '(no match)', adapterId: adapter.id, route: {}, sensitivity: 'normal' });

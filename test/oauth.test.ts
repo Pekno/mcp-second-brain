@@ -33,7 +33,7 @@ describe('oauth token verifier', () => {
     const verifier = createVerifier({ issuer: ISSUER }, { jwks });
 
     const good = await sign(privateKey).setExpirationTime('1h').sign(privateKey);
-    expect(await verifier.verify(good)).toBe(true);
+    expect(await verifier.verify(good)).toMatchObject({ iss: ISSUER, scope: 'openid' });
 
     const wrongIssuer = await new SignJWT({})
       .setProtectedHeader({ alg: 'RS256', kid: 'k1' })
@@ -41,7 +41,7 @@ describe('oauth token verifier', () => {
       .setIssuedAt()
       .setExpirationTime('1h')
       .sign(privateKey);
-    expect(await verifier.verify(wrongIssuer)).toBe(false);
+    expect(await verifier.verify(wrongIssuer)).toBeNull();
 
     const nowSec = Math.floor(Date.now() / 1000);
     const expired = await new SignJWT({})
@@ -50,14 +50,14 @@ describe('oauth token verifier', () => {
       .setIssuedAt(nowSec - 7200)
       .setExpirationTime(nowSec - 3600)
       .sign(privateKey);
-    expect(await verifier.verify(expired)).toBe(false);
+    expect(await verifier.verify(expired)).toBeNull();
 
     // a token signed by an unrelated key fails signature verification against our JWKS
     const other = await generateKeyPair('RS256');
     const badSig = await sign(other.privateKey).setExpirationTime('1h').sign(other.privateKey);
-    expect(await verifier.verify(badSig)).toBe(false);
+    expect(await verifier.verify(badSig)).toBeNull();
 
-    expect(await verifier.verify('not-a-jwt')).toBe(false);
+    expect(await verifier.verify('not-a-jwt')).toBeNull();
   });
 
   it('enforces audience only when configured', async () => {
@@ -67,11 +67,11 @@ describe('oauth token verifier', () => {
 
     // no audience configured → aud ignored (tolerant default)
     const lax = createVerifier({ issuer: ISSUER }, { jwks });
-    expect(await lax.verify(await tokenForOtherAud())).toBe(true);
+    expect(await lax.verify(await tokenForOtherAud())).not.toBeNull();
 
     // audience configured → mismatched aud rejected
     const strict = createVerifier({ issuer: ISSUER, audience: RESOURCE }, { jwks });
-    expect(await strict.verify(await tokenForOtherAud())).toBe(false);
+    expect(await strict.verify(await tokenForOtherAud())).toBeNull();
   });
 
   it('accepts a token whose aud matches any of several configured audiences (multi-client)', async () => {
@@ -79,9 +79,9 @@ describe('oauth token verifier', () => {
     const sign1 = (aud: string) => sign(privateKey).setAudience(aud).setExpirationTime('1h').sign(privateKey);
     // one client_id per MCP host (Claude + ChatGPT), each minting aud = its own client_id
     const verifier = createVerifier({ issuer: ISSUER, audience: ['claude-client', 'chatgpt-client'] }, { jwks });
-    expect(await verifier.verify(await sign1('claude-client'))).toBe(true);
-    expect(await verifier.verify(await sign1('chatgpt-client'))).toBe(true);
-    expect(await verifier.verify(await sign1('stranger-client'))).toBe(false);
+    expect(await verifier.verify(await sign1('claude-client'))).not.toBeNull();
+    expect(await verifier.verify(await sign1('chatgpt-client'))).not.toBeNull();
+    expect(await verifier.verify(await sign1('stranger-client'))).toBeNull();
   });
 });
 
