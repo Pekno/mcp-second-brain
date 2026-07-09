@@ -195,7 +195,7 @@ be forgotten. Security gates ([`src/security.ts`](src/security.ts)) are hard:
 - **Credential isolation** — all tokens come from env; never logged, returned, or written to the vault.
 - **Managed connections (topic scope)** — a connection can be pinned to a subset of topics
   (`TOPIC_SCOPE=work` env for stdio, a `topic_scope` claim on the OAuth access token for http,
-  `?scope=` on the dashboard; if your IdP can't put custom claims in access tokens — e.g. Pocket
+  the signed-in session's token on the dashboard; if your IdP can't put custom claims in access tokens — e.g. Pocket
   ID — the simple/degraded `TOPIC_SCOPE_BY_AUDIENCE` map scopes by client id instead, see
   [`DEPLOY.md`](DEPLOY.md)). It then behaves as if nothing else exists: out-of-scope topics are invisible
   for reads *and* writes, adapters no in-scope topic routes are unusable, and a routed source only
@@ -212,7 +212,7 @@ Requirements: Node.js ≥ 20 (developed on 24). Native module `better-sqlite3` b
 ```bash
 cp .env.example .env      # fill in the adapters you have credentials for
 npm install
-npm test                  # 189 tests
+npm test                  # 188 tests
 npm run build
 npm start                 # stdio transport (default)
 ```
@@ -227,7 +227,6 @@ into `DATA_DIR/topics.db`; each topic's source slices are pruned to the adapters
 |---|---|
 | Transport | `MCP_TRANSPORT` (`stdio`\|`http`), `MCP_HTTP_PORT` |
 | Auth (http) | `OAUTH_ISSUER`, `OAUTH_RESOURCE` (OAuth 2.1 Resource Server — required in http mode), `OAUTH_AUDIENCE`, `OAUTH_JWKS_URI` |
-| Dashboard | `UI_ALLOW_CIDR`, `TRUST_PROXY` (tokenless `/ui` from trusted networks) |
 | Obsidian | `OBSIDIAN_API_KEY`, `OBSIDIAN_API_URL` (your Obsidian's Local REST API) |
 | Paperless | `PAPERLESS_URL`, `PAPERLESS_TOKEN`, `PAPERLESS_PUBLIC_URL` |
 | GitHub | `GITHUB_PAT`, `GITHUB_OWNER`, `LOCAL_REPOS_ROOT` |
@@ -243,7 +242,9 @@ key shown in that plugin's settings.
 
 When `MCP_TRANSPORT=http`, the server also serves a **read-only web dashboard** at `GET /ui` — an
 interactive graph of the taxonomy (topics, personas, tags, sources) with lazy per-topic drill-down to
-the backing files. It rides on the same http transport and bearer token; see [`DEPLOY.md`](DEPLOY.md).
+the backing files. MCP access = UI access: browsers sign in through the same OIDC provider as the
+same client `/mcp` trusts (the first client id in `OAUTH_AUDIENCE`), and the session's token scopes
+what the dashboard shows; see [`DEPLOY.md`](DEPLOY.md).
 
 ### Connect from Claude Code / Cowork (stdio)
 

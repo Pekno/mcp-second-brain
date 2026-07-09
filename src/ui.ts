@@ -337,7 +337,8 @@ export const UI_HTML = `<!doctype html>
   function api(path) {
     // Forward the page's query string (e.g. ?scope=work) so every data call keeps the managed view.
     return fetch(path + location.search).then(function (r) {
-      if (r.status === 401) { throw new Error('restricted — open from an allowed network (UI_ALLOW_CIDR)'); }
+      // Session expired: reload the shell, which bounces through the IdP sign-in and comes back.
+      if (r.status === 401) { location.reload(); throw new Error('session expired — signing in again'); }
       return r.json();
     });
   }
@@ -800,7 +801,7 @@ export const UI_DENIED_HTML = `<!doctype html>
   </div>
   <div class="eyebrow" style="margin-top:20px">403 · restricted</div>
   <h1 style="font-weight:700;font-size:24px;margin:10px 0 0">Access not allowed</h1>
-  <p style="font-weight:400;font-size:14px;line-height:1.6;color:#7a8694;margin:14px 0 0">This dashboard is restricted to an allowed network. Open it from a permitted address (UI_ALLOW_CIDR) or sign in through the MCP connector.</p>
+  <p style="font-weight:400;font-size:14px;line-height:1.6;color:#7a8694;margin:14px 0 0">Sign-in failed or is not enabled for this dashboard (no client id in OAUTH_AUDIENCE). Retry, or reach the data endpoints with an OAuth bearer token.</p>
 </div>
 </body>
 </html>`;

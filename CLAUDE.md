@@ -16,7 +16,7 @@ acceptance criteria). When behavior is ambiguous, the TDD wins.
 
 ```bash
 npm run typecheck   # tsc --noEmit, strict — run after any change
-npm test            # vitest run (189 tests)
+npm test            # vitest run (188 tests)
 npm run test:watch
 npm run build       # emits to dist/src/** and dist/test/**
 npm run dev         # tsx src/index.ts (no build)
@@ -137,6 +137,13 @@ In short:
   reason as `SCHEMA_SQL`. It is gather-only: the drill-down branches on capability (Readable →
   `listFolder`, else Searchable → `search`) and reuses `effectiveSensitivity` + `scanForSecrets`, so
   it can't slip past the gates the tools enforce. Don't add write paths to it (see scope below).
+  Browsers reach it under one rule — MCP access = UI access: an OIDC sign-in against the same
+  provider as the SAME client `/mcp` trusts (the first client id in `OAUTH_AUDIENCE`;
+  [`src/uiauth.ts`](src/uiauth.ts)): authorization-code + PKCE, ID token verified via the issuer's
+  JWKS, then an HMAC-signed session cookie whose sealed topic scope (from
+  `topic_scope`/`TOPIC_SCOPE_BY_AUDIENCE`) bounds every `/ui/api/*` view — the same view that
+  client gets on `/mcp`. No client-id audience (RFC 8707 default) = data endpoints accept only an
+  OAuth bearer. Tested in [`test/uiauth.test.ts`](test/uiauth.test.ts).
 
 ## Security invariants (do not weaken)
 
@@ -155,7 +162,8 @@ These are tested in [`test/security.test.ts`](test/security.test.ts) and
 6. **Managed connections (topic scope)**: a connection can be pinned to a subset of topics —
    `TOPIC_SCOPE` env (stdio), `topic_scope` JWT claim or the `TOPIC_SCOPE_BY_AUDIENCE` aud→scope
    map (http; the map exists because Pocket ID access tokens can't carry custom claims — claim
-   wins when both apply), `?scope=` (UI). `scopeContext`
+   wins when both apply), the signed-in OIDC session (UI — see below; `?scope=` only narrows
+   within it, never widens). `scopeContext`
    ([`src/context.ts`](src/context.ts)) swaps in a scoped `TopicStore` view (out-of-scope topics
    don't exist, reads AND writes) and a filtered registry (an adapter no in-scope topic routes is
    unusable). Route containment ([`src/routing/scope.ts`](src/routing/scope.ts)) pins the raw

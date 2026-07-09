@@ -46,16 +46,22 @@ No sessions, no SSE, no per-client state to leak — ideal for a single-user bra
 | `GET /.well-known/oauth-protected-resource` | none | RFC 9728 metadata pointing at `OAUTH_ISSUER` — lets connectors discover the AS. |
 | `GET /health` | none | `200 {"status":"ok"}` — for Portainer / proxy probes. |
 | `GET`/`DELETE /mcp` | — | `405` (no sessions in stateless mode). |
-| `GET /ui` | none | Read-only web dashboard (taxonomy graph). Static shell only — carries no data. |
-| `GET /ui/api/graph` | OAuth bearer **or** `UI_ALLOW_CIDR` | Topics/adapters/tags graph JSON. Accepts `?scope=<slugs>` for a managed view. |
-| `GET /ui/api/topic/<slug>` | OAuth bearer **or** `UI_ALLOW_CIDR` | Lazy per-topic drill-down: files + citation links. Accepts `?scope=`. |
+| `GET /ui` | OIDC session (else 302 to the IdP sign-in) | Read-only web dashboard (taxonomy graph). |
+| `GET /ui/callback` | — | OIDC redirect target for the dashboard sign-in. |
+| `GET /ui/api/graph` | OIDC session **or** OAuth bearer | Topics/adapters/tags graph JSON. `?scope=<slugs>` narrows *within* the session's scope. |
+| `GET /ui/api/topic/<slug>` | OIDC session **or** OAuth bearer | Lazy per-topic drill-down: files + citation links. Accepts `?scope=`. |
 
 The server is an **OAuth 2.1 Resource Server**: it validates access tokens issued by an external
 OIDC provider (`OAUTH_ISSUER`) — login, consent, and Dynamic Client Registration all live in that AS,
 never here (see [`src/oauth.ts`](src/oauth.ts)). The dashboard ([`src/ui.ts`](src/ui.ts)) is
-read-only; its `/ui/api/*` endpoints take an OAuth token, or are reachable tokenless from networks in
-`UI_ALLOW_CIDR` (set `TRUST_PROXY=true` behind a proxy). The static `/ui` shell is unauthenticated but
-holds no data.
+read-only and follows one rule: **MCP access = UI access**. Browsers sign in through the same
+provider as the **same client** `/mcp` trusts — the first client id listed in `OAUTH_AUDIENCE`
+([`src/uiauth.ts`](src/uiauth.ts); add `<OAUTH_RESOURCE origin>/ui/callback` as an additional
+callback URL on that client at the IdP). The session's topic scope is derived from the verified
+token exactly like a `/mcp` bearer's (`topic_scope` claim, else `TOPIC_SCOPE_BY_AUDIENCE`), so the
+dashboard shows what that client's MCP connection sees; `?scope=` can only narrow it. If
+`OAUTH_AUDIENCE` holds no client id (the RFC 8707 resource-URL default), the `/ui/api/*` endpoints
+accept only an OAuth bearer token.
 
 `MCP_TRANSPORT=http` **requires** `OAUTH_ISSUER` + `OAUTH_RESOURCE` ([`config.ts`](src/config.ts)
 refuses to start otherwise). Always front the service with a TLS reverse proxy — the OAuth bearer must
@@ -97,7 +103,8 @@ Over http the scope comes from the verified **access token**, via one of two mec
      your personal client's tokens (unmapped `aud`) stay unscoped.
 
 - **stdio**: set `TOPIC_SCOPE=work` in the env of the MCP client config that spawns the server.
-- **dashboard**: open `/ui?scope=work` for the same filtered view.
+- **dashboard**: the signed-in session carries the scope its token maps to (see above);
+  `?scope=work` narrows the view further but can never escape the session's scope.
 
 ---
 
@@ -138,7 +145,7 @@ OAUTH_ISSUER=https://auth.<your-domain>          # your OIDC provider (Keycloak,
 OAUTH_RESOURCE=https://brain.<your-domain>/mcp   # this server's public https URL
 OBSIDIAN_API_URL=http://<host>:27123             # your Obsidian's Local REST API
 OBSIDIAN_API_KEY=<key from the plugin>           # the key shown in the plugin's settings
-# UI_ALLOW_CIDR=192.168.1.0/24  + TRUST_PROXY=true   # tokenless /ui from your LAN (optional)
+# OAUTH_AUDIENCE=<client id(s)>                    # also drives /ui sign-in (first client id)
 # TOPIC_SCOPE_BY_AUDIENCE={"<work-client-id>":"work"}  # managed connections (optional; see below)
 # BRAIN_MCP_IMAGE=ghcr.io/<owner>/second-brain-mcp:latest   # override if your namespace differs
 # + PAPERLESS_* / GITHUB_* / IMMICH_* for the adapters you use

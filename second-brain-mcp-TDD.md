@@ -248,9 +248,8 @@ MCP_HTTP_PORT=8765
 # oauth (http mode is an OAuth 2.1 Resource Server — token validated against an external OIDC AS)
 OAUTH_ISSUER=<AS issuer URL, e.g. https://auth.example.com>
 OAUTH_RESOURCE=<this server's canonical https URL, e.g. https://brain.example.com/mcp>
-# UI dashboard: tokenless access from trusted networks
-UI_ALLOW_CIDR=<comma-separated CIDRs, optional>
-TRUST_PROXY=<true when behind a reverse proxy>
+# UI dashboard: no extra keys — browser sign-in runs as the first client id in OAUTH_AUDIENCE
+# (add <OAUTH_RESOURCE origin>/ui/callback to that client at the IdP); MCP access = UI access
 # obsidian (bring your own — Local REST API plugin)
 OBSIDIAN_API_URL=http://127.0.0.1:27123
 OBSIDIAN_API_KEY=<rest api plugin key>

@@ -6,7 +6,7 @@ import { createServer } from './server.js';
 import { buildGraph, topicResources, agendaView, UI_HTML, UI_DENIED_HTML } from './ui.js';
 import { createVerifier, type TokenVerifier } from './oauth.js';
 import { parseScopeByAudience } from './config.js';
-import { createUiGate, type UiGate } from './ipallow.js';
+import { createUiAuth, type UiAuth } from './uiauth.js';
 import { log } from './logging.js';
 
 /**
@@ -34,8 +34,8 @@ interface HttpAuth {
   resourceMetadata?: { resource: string; authorization_servers: string[]; scopes_supported: string[] };
   /** URL advertised in the WWW-Authenticate challenge; set only in OAuth mode. */
   metadataUrl?: string;
-  /** Optional IP allowlist that grants tokenless access to the /ui dashboard. */
-  uiGate?: UiGate;
+  /** Browser sign-in for /ui, run as the first client-id audience; unset = bearer-only dashboard. */
+  ui?: UiAuth;
   /** Optional audience → topic-scope map (TOPIC_SCOPE_BY_AUDIENCE) for claimless IdPs. */
   scopeByAud?: Record<string, string>;
 }
@@ -83,6 +83,18 @@ function tokenScopeRoots(payload: JWTPayload, scopeByAud: Record<string, string>
   return [...new Set(mapped.flatMap((a) => parseScopeRoots(scopeByAud[a]!) ?? []))];
 }
 
+/**
+ * Effective UI scope: the roots granted at login/by the token, optionally narrowed by `?scope=`.
+ * A requested root survives only if it sits at-or-under a granted root — the param can never
+ * widen the view. Granted-but-no-param = the grant; unscoped grant = the param verbatim.
+ */
+function narrowScope(granted: string[] | undefined, param: string | null): string[] | undefined {
+  const requested = param === null ? undefined : parseScopeRoots(param);
+  if (granted === undefined) return requested;
+  if (requested === undefined) return granted;
+  return requested.filter((r) => granted.some((g) => r === g || r.startsWith(`${g}/`)));
+}
+
 function readBody(req: IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
     let size = 0;
@@ -128,12 +140,20 @@ async function handle(
   }
 
   // Read-only web dashboard — always on in http mode (this handler only runs under http transport).
-  // The shell and the /ui/api/* data endpoints share the same gate as /mcp, so a blocked visitor
-  // gets the "not allowed" page (403) instead of the dashboard shell that would only 401 on its
-  // first data fetch.
+  // MCP access = UI access: browsers sign in through the same OIDC provider AS THE SAME CLIENT
+  // /mcp trusts (auth.ui, built from OAUTH_AUDIENCE): no session = redirect to the IdP, and the
+  // topic scope sealed into the session drives the view. With no client-id audience, the
+  // dashboard's data endpoints accept only a bearer token.
   if (method === 'GET' && path.startsWith('/ui')) {
     if (path === '/ui' || path === '/ui/') {
-      if (!auth.uiGate?.allows(req) && !(await verifyBearer(auth, req.headers.authorization))) {
+      const authed = auth.ui?.session(req.headers.cookie) ?? (await verifyBearer(auth, req.headers.authorization));
+      if (!authed) {
+        if (auth.ui) {
+          const { location, cookie } = await auth.ui.loginRedirect(url.search);
+          res.writeHead(302, { Location: location, 'Set-Cookie': cookie });
+          res.end();
+          return;
+        }
         res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' });
         res.end(UI_DENIED_HTML);
         return;
@@ -142,15 +162,33 @@ async function handle(
       res.end(UI_HTML);
       return;
     }
-    if (path.startsWith('/ui/api/')) {
-      // Allowlisted networks get in tokenless; everyone else still needs a token/OAuth.
-      if (!auth.uiGate?.allows(req) && !(await verifyBearer(auth, req.headers.authorization))) {
-        unauthorized(res, auth);
+    if (path === '/ui/callback' && auth.ui) {
+      const result = await auth.ui.handleCallback(url, req.headers.cookie);
+      if (!result) {
+        res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(UI_DENIED_HTML);
         return;
       }
-      // Optional ?scope= narrows the dashboard to a managed view (same semantics as /mcp scoping).
-      const scopeParam = url.searchParams.get('scope');
-      const uiCtx = scopeContext(ctx, scopeParam === null ? undefined : parseScopeRoots(scopeParam));
+      res.writeHead(302, { Location: result.location, 'Set-Cookie': result.cookies });
+      res.end();
+      return;
+    }
+    if (path.startsWith('/ui/api/')) {
+      // A signed-in session or a bearer token; the scope it granted bounds the view.
+      let granted: string[] | undefined;
+      const session = auth.ui?.session(req.headers.cookie);
+      if (session) {
+        granted = session.roots;
+      } else {
+        const payload = await verifyBearer(auth, req.headers.authorization);
+        if (!payload) {
+          unauthorized(res, auth);
+          return;
+        }
+        granted = tokenScopeRoots(payload, auth.scopeByAud);
+      }
+      // Optional ?scope= narrows the dashboard within the granted scope (never widens it).
+      const uiCtx = scopeContext(ctx, narrowScope(granted, url.searchParams.get('scope')));
       if (path === '/ui/api/graph') {
         sendJson(res, 200, buildGraph(uiCtx));
         return;
@@ -213,10 +251,11 @@ async function handle(
   await transport.handleRequest(req, res, body);
 }
 
-/** Build the auth gate from config: an OAuth Resource Server, plus an optional /ui IP allowlist. */
+/** Build the auth gate from config: an OAuth Resource Server, plus optional /ui browser sign-in. */
 function buildAuth(ctx: ServerContext): HttpAuth {
   const { config } = ctx;
   const auth: HttpAuth = {};
+  auth.scopeByAud = parseScopeByAudience(config.TOPIC_SCOPE_BY_AUDIENCE);
   if (config.OAUTH_ISSUER && config.OAUTH_RESOURCE) {
     auth.verifier = createVerifier({
       issuer: config.OAUTH_ISSUER,
@@ -238,11 +277,24 @@ function buildAuth(ctx: ServerContext): HttpAuth {
       scopes_supported: ['openid', 'profile', 'email'],
     };
     auth.metadataUrl = `${new URL(config.OAUTH_RESOURCE).origin}/.well-known/oauth-protected-resource`;
+    // MCP access = UI access: the browser flow runs as the same IdP client /mcp trusts — the
+    // first client-id-looking OAUTH_AUDIENCE entry (the unset default is the OAUTH_RESOURCE URL,
+    // which can't start an authorize flow → the dashboard stays bearer-only). Add
+    // <origin>/ui/callback as a callback URL on that client at the IdP.
+    const uiClientId = config.OAUTH_AUDIENCE?.split(',')
+      .map((a) => a.trim())
+      .find((a) => a && !a.includes('://'));
+    if (uiClientId) {
+      auth.ui = createUiAuth({
+        issuer: config.OAUTH_ISSUER,
+        clientId: uiClientId,
+        redirectUri: `${new URL(config.OAUTH_RESOURCE).origin}/ui/callback`,
+        // Same scope derivation as a /mcp bearer: topic_scope claim, else the audience map —
+        // the session sees exactly what this client's /mcp connection sees.
+        scopeOf: (payload) => tokenScopeRoots(payload, auth.scopeByAud),
+      });
+    }
   }
-  if (config.UI_ALLOW_CIDR) {
-    auth.uiGate = createUiGate(config.UI_ALLOW_CIDR, config.TRUST_PROXY);
-  }
-  auth.scopeByAud = parseScopeByAudience(config.TOPIC_SCOPE_BY_AUDIENCE);
   if (!auth.verifier) {
     // Defensive: loadConfig already enforces OAUTH_ISSUER for MCP_TRANSPORT=http.
     throw new Error('http transport requires OAUTH_ISSUER + OAUTH_RESOURCE');
