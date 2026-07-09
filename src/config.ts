@@ -15,7 +15,7 @@ const schema = z.object({
   // reach it. Required for MCP_TRANSPORT=http. See src/oauth.ts.
   OAUTH_ISSUER: z.string().url().optional(), // AS issuer, e.g. https://auth.example.com
   OAUTH_RESOURCE: z.string().url().optional(), // this server's canonical https URL, e.g. https://brain.example.com/mcp
-  OAUTH_AUDIENCE: z.string().optional(), // required token aud; comma-separate to accept several (e.g. one client_id per MCP host). Defaults to OAUTH_RESOURCE when unset (see http.ts). The first client-id entry also drives the /ui browser sign-in (add <origin>/ui/callback to that client at the IdP)
+  OAUTH_AUDIENCE: z.string().optional(), // required token aud; comma-separate to accept several (e.g. one client_id per MCP host). Defaults to OAUTH_RESOURCE when unset (see http.ts). Client-id entries also drive the /ui browser sign-in — first is the default, /ui?client=<id> picks another (add <origin>/ui/callback to each such client at the IdP)
   OAUTH_JWKS_URI: z.string().url().optional(), // override OIDC discovery if needed
 
   // obsidian — point at the Local REST API plugin of an Obsidian you already run.

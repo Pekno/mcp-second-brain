@@ -5,12 +5,15 @@ import { log } from './logging.js';
 
 /**
  * Browser sign-in for the read-only `/ui` dashboard — an OIDC authorization-code + PKCE flow
- * against the SAME provider AND the same client that `/mcp` trusts (the first client id in
- * OAUTH_AUDIENCE): MCP access and UI access are one grant, never two. A browser can't present a
- * bearer token, so the dashboard redirects to the IdP, exchanges the code, verifies the ID token
- * with the issuer's JWKS, then holds an HMAC-signed session cookie. The topic scope is derived
- * from the verified token (TOPIC_SCOPE_BY_AUDIENCE / `topic_scope` claim) at login and sealed
- * into the session — the same view that client gets on `/mcp`; `?scope=` can only narrow it.
+ * against the SAME provider AND a client that `/mcp` trusts (a client id from OAUTH_AUDIENCE —
+ * the first by default, `?client=` picks another): MCP access and UI access are one grant, never
+ * two. A browser can't present a bearer token, so the dashboard redirects to the IdP, exchanges
+ * the code, verifies the ID token with the issuer's JWKS, then holds an HMAC-signed session
+ * cookie. The topic scope is derived from the verified token (TOPIC_SCOPE_BY_AUDIENCE /
+ * `topic_scope` claim) at login and sealed into the session — the same view that client gets on
+ * `/mcp`; `?scope=` can only narrow it. Which PERSON may sign in as which client is the IdP's
+ * call (e.g. Pocket ID allowed-user-groups per client) — that's where the managed/full split is
+ * actually enforced.
  *
  * Fail-closed throughout: a missing/tampered/expired cookie or a failed exchange yields no
  * session, never a fallback view.
@@ -18,8 +21,8 @@ import { log } from './logging.js';
 export interface UiAuthSettings {
   /** OIDC issuer (OAUTH_ISSUER) — authorize/token endpoints come from its discovery document. */
   issuer: string;
-  /** The /mcp client the browser flow runs as: the first client id in OAUTH_AUDIENCE. */
-  clientId: string;
+  /** The /mcp clients the browser flow may run as (client ids from OAUTH_AUDIENCE, first = default). */
+  clientIds: string[];
   /** Absolute URL of this server's /ui/callback (derived from the OAUTH_RESOURCE origin). */
   redirectUri: string;
   /** Maps verified ID-token claims to topic-scope roots (undefined = unscoped). */
@@ -32,8 +35,11 @@ export interface UiSession {
 }
 
 export interface UiAuth {
-  /** 302 target + flow cookie that starts the login; `ret` is the query string to restore after. */
-  loginRedirect(ret: string): Promise<{ location: string; cookie: string }>;
+  /**
+   * 302 target + flow cookie that starts the login; `ret` is the query string to restore after.
+   * `client` picks which configured client id to sign in as (unknown/absent = the default, first).
+   */
+  loginRedirect(ret: string, client?: string | null): Promise<{ location: string; cookie: string }>;
   /** Finish /ui/callback: verify state + exchange the code. Null on ANY failure (fail-closed). */
   handleCallback(url: URL, cookieHeader: string | undefined): Promise<{ location: string; cookies: string[] } | null>;
   /** The session sealed in the Cookie header, iff its signature and expiry hold; else null. */
@@ -91,10 +97,12 @@ function readCookie(header: string | undefined, name: string): string | undefine
 
 export function createUiAuth(settings: UiAuthSettings, deps: UiAuthDeps = {}): UiAuth {
   const fetchImpl = deps.fetchImpl ?? fetch;
+  const defaultClient = settings.clientIds[0];
+  if (!defaultClient) throw new Error('ui auth requires at least one client id');
   const verifier =
     deps.verifier ??
-    // The ID token is minted FOR the dashboard client, so its aud is the client id.
-    createVerifier({ issuer: settings.issuer, audience: settings.clientId });
+    // The ID token is minted FOR the dashboard client, so its aud is one of the client ids.
+    createVerifier({ issuer: settings.issuer, audience: settings.clientIds });
   // ponytail: boot-random cookie secret — sessions reset on restart, which is fine for a dashboard
   const secret = randomBytes(32);
   const attrs = `Path=/ui; HttpOnly; SameSite=Lax${settings.redirectUri.startsWith('https:') ? '; Secure' : ''}`;
@@ -114,13 +122,15 @@ export function createUiAuth(settings: UiAuthSettings, deps: UiAuthDeps = {}): U
   }
 
   return {
-    async loginRedirect(ret: string) {
+    async loginRedirect(ret: string, client?: string | null) {
+      // Only a configured audience client may be requested; anything else falls back to the default.
+      const cid = client && settings.clientIds.includes(client) ? client : defaultClient;
       const { authorize } = await discover();
       const state = randomBytes(16).toString('base64url');
       const codeVerifier = randomBytes(32).toString('base64url');
       const location = new URL(authorize);
       location.searchParams.set('response_type', 'code');
-      location.searchParams.set('client_id', settings.clientId);
+      location.searchParams.set('client_id', cid);
       location.searchParams.set('redirect_uri', settings.redirectUri);
       location.searchParams.set('scope', 'openid');
       location.searchParams.set('state', state);
@@ -128,7 +138,7 @@ export function createUiAuth(settings: UiAuthSettings, deps: UiAuthDeps = {}): U
       location.searchParams.set('code_challenge_method', 'S256');
       // Keep only a printable, non-header-breaking query string for the post-login return.
       const safeRet = /^\?[\x20-\x7e]*$/.test(ret) ? ret : '';
-      const flow = seal(secret, { st: state, cv: codeVerifier, ret: safeRet, exp: epoch() + FLOW_TTL_S });
+      const flow = seal(secret, { st: state, cv: codeVerifier, cid, ret: safeRet, exp: epoch() + FLOW_TTL_S });
       return {
         location: location.toString(),
         cookie: `${FLOW_COOKIE}=${flow}; Max-Age=${FLOW_TTL_S}; ${attrs}`,
@@ -137,18 +147,25 @@ export function createUiAuth(settings: UiAuthSettings, deps: UiAuthDeps = {}): U
 
     async handleCallback(url, cookieHeader) {
       const flow = unseal(secret, readCookie(cookieHeader, FLOW_COOKIE)) as
-        | { st?: unknown; cv?: unknown; ret?: unknown; exp?: unknown }
+        | { st?: unknown; cv?: unknown; cid?: unknown; ret?: unknown; exp?: unknown }
         | null;
       const code = url.searchParams.get('code');
       if (
         !flow ||
         typeof flow.st !== 'string' ||
         typeof flow.cv !== 'string' ||
+        typeof flow.cid !== 'string' ||
+        !settings.clientIds.includes(flow.cid) ||
         typeof flow.exp !== 'number' ||
         flow.exp < epoch() ||
         !code ||
         url.searchParams.get('state') !== flow.st
       ) {
+        log.warn('ui login: flow cookie/state check failed', {
+          hasFlow: Boolean(flow),
+          hasCode: Boolean(code),
+          expired: typeof flow?.exp === 'number' && flow.exp < epoch(),
+        });
         return null;
       }
       const { token } = await discover();
@@ -156,7 +173,7 @@ export function createUiAuth(settings: UiAuthSettings, deps: UiAuthDeps = {}): U
         grant_type: 'authorization_code',
         code,
         redirect_uri: settings.redirectUri,
-        client_id: settings.clientId,
+        client_id: flow.cid,
         code_verifier: flow.cv,
       });
       const res = await fetchImpl(token, {
@@ -165,7 +182,10 @@ export function createUiAuth(settings: UiAuthSettings, deps: UiAuthDeps = {}): U
         body: body.toString(),
       });
       if (!res.ok) {
-        log.warn('ui login: token exchange failed', { status: res.status });
+        // The OAuth error body (e.g. `invalid_client` vs `invalid_grant`) is the only way to
+        // tell a missing client secret from a spent code; it never contains credentials.
+        const detail = (await res.text().catch(() => '')).slice(0, 300);
+        log.warn('ui login: token exchange failed', { status: res.status, detail });
         return null;
       }
       const tokens = (await res.json()) as { id_token?: string };

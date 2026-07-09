@@ -149,7 +149,8 @@ async function handle(
       const authed = auth.ui?.session(req.headers.cookie) ?? (await verifyBearer(auth, req.headers.authorization));
       if (!authed) {
         if (auth.ui) {
-          const { location, cookie } = await auth.ui.loginRedirect(url.search);
+          // ?client=<id> signs in as another configured audience client (see buildAuth).
+          const { location, cookie } = await auth.ui.loginRedirect(url.search, url.searchParams.get('client'));
           res.writeHead(302, { Location: location, 'Set-Cookie': cookie });
           res.end();
           return;
@@ -277,17 +278,20 @@ function buildAuth(ctx: ServerContext): HttpAuth {
       scopes_supported: ['openid', 'profile', 'email'],
     };
     auth.metadataUrl = `${new URL(config.OAUTH_RESOURCE).origin}/.well-known/oauth-protected-resource`;
-    // MCP access = UI access: the browser flow runs as the same IdP client /mcp trusts — the
-    // first client-id-looking OAUTH_AUDIENCE entry (the unset default is the OAUTH_RESOURCE URL,
-    // which can't start an authorize flow → the dashboard stays bearer-only). Add
-    // <origin>/ui/callback as a callback URL on that client at the IdP.
-    const uiClientId = config.OAUTH_AUDIENCE?.split(',')
+    // MCP access = UI access: the browser flow runs as an IdP client /mcp trusts — any
+    // client-id-looking OAUTH_AUDIENCE entry (the unset default is the OAUTH_RESOURCE URL,
+    // which can't start an authorize flow → the dashboard stays bearer-only). The first is the
+    // default; /ui?client=<id> signs in as another (e.g. a scoped client on a work machine —
+    // which people may use which client is enforced at the IdP). Add <origin>/ui/callback as a
+    // callback URL on each such client at the IdP.
+    const uiClientIds = (config.OAUTH_AUDIENCE ?? '')
+      .split(',')
       .map((a) => a.trim())
-      .find((a) => a && !a.includes('://'));
-    if (uiClientId) {
+      .filter((a) => a && !a.includes('://'));
+    if (uiClientIds.length > 0) {
       auth.ui = createUiAuth({
         issuer: config.OAUTH_ISSUER,
-        clientId: uiClientId,
+        clientIds: uiClientIds,
         redirectUri: `${new URL(config.OAUTH_RESOURCE).origin}/ui/callback`,
         // Same scope derivation as a /mcp bearer: topic_scope claim, else the audience map —
         // the session sees exactly what this client's /mcp connection sees.

@@ -134,6 +134,29 @@ describe('/ui OIDC sign-in (uiauth)', () => {
     expect(out.nodes.filter((n) => n.id.startsWith('topic:'))).toEqual([]);
   });
 
+  it('?client= signs in as another configured audience client, sealing ITS mapped scope', async () => {
+    await start({
+      OAUTH_AUDIENCE: `${UI_CLIENT}, work-ui`,
+      TOPIC_SCOPE_BY_AUDIENCE: JSON.stringify({ 'work-ui': 'work' }),
+    });
+    seed();
+    // Default (first) client: no audience mapping → unscoped view.
+    const personal = await login();
+    const full = await fetch(`${base}/ui/api/graph`, { headers: { cookie: personal } });
+    const fullIds = ((await full.json()) as { nodes: Array<{ id: string }> }).nodes.map((n) => n.id);
+    expect(fullIds).toContain('topic:personal');
+    // ?client=work-ui: the session runs as the scoped client → only its mapped topics exist.
+    const work = await login('?client=work-ui');
+    const scoped = await fetch(`${base}/ui/api/graph`, { headers: { cookie: work } });
+    const workIds = ((await scoped.json()) as { nodes: Array<{ id: string }> }).nodes.map((n) => n.id);
+    expect(workIds).toContain('topic:work');
+    expect(workIds).not.toContain('topic:personal');
+    // An unknown ?client= falls back to the default client, never an arbitrary one.
+    const fallback = await fetch(`${base}/ui?client=not-configured`, { redirect: 'manual' });
+    const target = new URL(fallback.headers.get('location')!);
+    expect(target.searchParams.get('client_id')).toBe(UI_CLIENT);
+  });
+
   it('rejects a tampered session cookie (redirects the shell, 401s the api)', async () => {
     await start({ OAUTH_AUDIENCE: UI_CLIENT });
     const session = await login();

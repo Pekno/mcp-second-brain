@@ -138,7 +138,8 @@ In short:
   `listFolder`, else Searchable → `search`) and reuses `effectiveSensitivity` + `scanForSecrets`, so
   it can't slip past the gates the tools enforce. Don't add write paths to it (see scope below).
   Browsers reach it under one rule — MCP access = UI access: an OIDC sign-in against the same
-  provider as the SAME client `/mcp` trusts (the first client id in `OAUTH_AUDIENCE`;
+  provider as a client `/mcp` trusts (a client id in `OAUTH_AUDIENCE`; first is the default,
+  `/ui?client=<id>` picks another — which people may use which client is enforced at the IdP;
   [`src/uiauth.ts`](src/uiauth.ts)): authorization-code + PKCE, ID token verified via the issuer's
   JWKS, then an HMAC-signed session cookie whose sealed topic scope (from
   `topic_scope`/`TOPIC_SCOPE_BY_AUDIENCE`) bounds every `/ui/api/*` view — the same view that
