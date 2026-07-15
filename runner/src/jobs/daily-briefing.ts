@@ -31,6 +31,7 @@ Rules: never invent items; include no credentials or tokens; output ONLY the bri
 export function dailyBriefingJob(cfg: RunnerConfig, auth: ClaudeAuth): Job {
   return {
     id: 'daily-briefing',
+    description: `enriched agenda → ntfy push · daily ${cfg.BRIEFING_TIME}`,
     intervalMinutes: 24 * 60, // fallback cadence; atTime drives the schedule
     jitterMinutes: 0,
     atTime: cfg.BRIEFING_TIME,

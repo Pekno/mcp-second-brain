@@ -18,6 +18,8 @@ export interface JobResult {
 
 export interface Job {
   readonly id: string;
+  /** One-line dashboard blurb: what the job produces + its cadence. */
+  readonly description?: string;
   /** Base cadence; the scheduler adds random jitter on top. */
   readonly intervalMinutes: number;
   readonly jitterMinutes: number;

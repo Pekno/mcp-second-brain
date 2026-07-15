@@ -99,12 +99,13 @@ export class JobScheduler {
     return true;
   }
 
-  snapshot(): Array<{ id: string; running: boolean; nextRunAt?: string } & JobStatus> {
-    return [...this.jobs.keys()].map((id) => ({
-      id,
-      running: this.running.has(id),
-      nextRunAt: this.nextRunAt.get(id),
-      ...(this.status.get(id) ?? emptyStatus()),
+  snapshot(): Array<{ id: string; description: string; running: boolean; nextRunAt?: string } & JobStatus> {
+    return [...this.jobs.values()].map((job) => ({
+      id: job.id,
+      description: job.description ?? '',
+      running: this.running.has(job.id),
+      nextRunAt: this.nextRunAt.get(job.id),
+      ...(this.status.get(job.id) ?? emptyStatus()),
     }));
   }
 

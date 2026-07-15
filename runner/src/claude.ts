@@ -64,6 +64,11 @@ export class ClaudeAuth {
     await fs.writeFile(this.tokenFile, JSON.stringify(token, null, 2), { mode: 0o600 });
   }
 
+  /** Delete the stored token (dashboard "Sign out"). */
+  async signOut(): Promise<void> {
+    await fs.rm(this.tokenFile, { force: true });
+  }
+
   /** Escape hatch: store a token generated elsewhere (`claude setup-token` — it's portable). */
   async saveManualToken(raw: string): Promise<void> {
     const accessToken = raw.trim();

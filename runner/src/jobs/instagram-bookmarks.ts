@@ -93,6 +93,7 @@ export function instagramBookmarksJob(cfg: RunnerConfig, vault: VaultClient, aut
 
   return {
     id: 'instagram-bookmarks',
+    description: `saved reels → Obsidian notes · every ${cfg.INTERVAL_MINUTES % 60 === 0 ? `${cfg.INTERVAL_MINUTES / 60}h` : `${cfg.INTERVAL_MINUTES}min`}`,
     intervalMinutes: cfg.INTERVAL_MINUTES,
     jitterMinutes: cfg.JITTER_MINUTES,
     async run(): Promise<JobResult> {
