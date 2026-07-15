@@ -30,6 +30,9 @@ services:
       # Managed connections: map token audience (client id) → topic scope, JSON — e.g.
       # {"<work-client-id>":"work"}. See DEPLOY.md. (TOPIC_SCOPE itself is stdio-only — not listed.)
       TOPIC_SCOPE_BY_AUDIENCE: ${TOPIC_SCOPE_BY_AUDIENCE:-}
+      # brain-runner ops dashboard proxied at /ui/runner (unscoped /ui sessions only) —
+      # same-stack DNS name; empty disables the proxy (and hides the JOBS link).
+      RUNNER_URL: ${RUNNER_URL:-http://brain-runner:8766}
       OBSIDIAN_API_URL: ${OBSIDIAN_API_URL}
       OBSIDIAN_API_KEY: ${OBSIDIAN_API_KEY}
       PAPERLESS_URL: ${PAPERLESS_URL:-}

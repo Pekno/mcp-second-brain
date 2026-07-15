@@ -27,6 +27,16 @@ import { log } from './logging.js';
 
 const MAX_BODY_BYTES = 4 * 1024 * 1024; // 4 MiB guard on request bodies
 
+/**
+ * GRAPH/JOBS tab group injected next to the brand for unscoped viewers when RUNNER_URL is set —
+ * the same navbar renders on the runner page (JOBS active there), so the two read as one app.
+ */
+const RUNNER_TABS_HTML =
+  '<nav class="mono" style="display:flex;gap:2px;background:#0b1017;border:1px solid #1a232f;border-radius:10px;padding:3px;flex:none">' +
+  '<span style="padding:7px 13px;border-radius:7px;font-weight:600;font-size:11px;letter-spacing:.1em;background:#0f2a2b;color:#5ee9d8;box-shadow:inset 0 0 0 1px rgba(94,233,216,.35)">GRAPH</span>' +
+  '<a href="/ui/runner/" style="padding:7px 13px;border-radius:7px;font-weight:600;font-size:11px;letter-spacing:.1em;color:#7c8a9a;text-decoration:none">JOBS</a>' +
+  '</nav>';
+
 /** Resolved auth gate, assembled once at startup from config. */
 interface HttpAuth {
   verifier?: TokenVerifier;
@@ -139,6 +149,60 @@ async function handle(
     return;
   }
 
+  // brain-runner ops dashboard, proxied under the SAME sign-in as /ui — but ONLY for an
+  // UNSCOPED (full) session: it triggers jobs and accepts credentials, so a managed session
+  // must never reach it (fail-closed: no session, a scoped one, or no RUNNER_URL = no proxy).
+  // Session-only by design — this is a browser surface; bearer tokens have no business here.
+  if (path === '/ui/runner' || path.startsWith('/ui/runner/')) {
+    if (!ctx.config.RUNNER_URL) {
+      sendJson(res, 404, { error: 'not found' });
+      return;
+    }
+    const session = auth.ui?.session(req.headers.cookie);
+    if (!session) {
+      if (method === 'GET' && auth.ui) {
+        res.writeHead(302, { Location: '/ui' }); // sign in on the graph, come back via its link
+        res.end();
+      } else {
+        unauthorized(res, auth);
+      }
+      return;
+    }
+    if (session.roots !== undefined) {
+      if (method === 'GET') {
+        res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(UI_DENIED_HTML);
+      } else {
+        sendJson(res, 403, { error: 'forbidden' });
+      }
+      return;
+    }
+    if (path === '/ui/runner') {
+      res.writeHead(302, { Location: '/ui/runner/' }); // trailing slash so the page's relative URLs resolve
+      res.end();
+      return;
+    }
+    const target = ctx.config.RUNNER_URL.replace(/\/+$/, '') + path.slice('/ui/runner'.length) + url.search;
+    const headers: Record<string, string> = { 'x-brain-graph-url': '/ui' };
+    if (req.headers['content-type']) headers['content-type'] = String(req.headers['content-type']);
+    if (req.headers['x-forwarded-proto']) headers['x-forwarded-proto'] = String(req.headers['x-forwarded-proto']);
+    // Pass basic-auth through so a DASHBOARD_PASSWORD-protected runner still works via the proxy.
+    if (req.headers.authorization) headers['authorization'] = req.headers.authorization;
+    try {
+      const upstream = await fetch(target, {
+        method,
+        headers,
+        body: method === 'GET' || method === 'HEAD' ? undefined : await readBody(req),
+      });
+      res.writeHead(upstream.status, { 'Content-Type': upstream.headers.get('content-type') ?? 'text/plain' });
+      res.end(Buffer.from(await upstream.arrayBuffer()));
+    } catch (e) {
+      log.warn('runner proxy failed', { error: (e as Error).message });
+      sendJson(res, 502, { error: 'runner dashboard unreachable' });
+    }
+    return;
+  }
+
   // Read-only web dashboard — always on in http mode (this handler only runs under http transport).
   // MCP access = UI access: browsers sign in through the same OIDC provider AS THE SAME CLIENT
   // /mcp trusts (auth.ui, built from OAUTH_AUDIENCE): no session = redirect to the IdP, and the
@@ -146,8 +210,9 @@ async function handle(
   // dashboard's data endpoints accept only a bearer token.
   if (method === 'GET' && path.startsWith('/ui')) {
     if (path === '/ui' || path === '/ui/') {
-      const authed = auth.ui?.session(req.headers.cookie) ?? (await verifyBearer(auth, req.headers.authorization));
-      if (!authed) {
+      const session = auth.ui?.session(req.headers.cookie);
+      const payload = session ? null : await verifyBearer(auth, req.headers.authorization);
+      if (!session && !payload) {
         if (auth.ui) {
           // ?client=<id> signs in as another configured audience client (see buildAuth).
           const { location, cookie } = await auth.ui.loginRedirect(url.search, url.searchParams.get('client'));
@@ -159,8 +224,10 @@ async function handle(
         res.end(UI_DENIED_HTML);
         return;
       }
+      // The jobs link renders only when the viewer could actually open /ui/runner: unscoped view.
+      const unscoped = session ? session.roots === undefined : tokenScopeRoots(payload!, auth.scopeByAud) === undefined;
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(UI_HTML);
+      res.end(ctx.config.RUNNER_URL && unscoped ? UI_HTML.replace('<!--NAV_TABS-->', RUNNER_TABS_HTML) : UI_HTML);
       return;
     }
     if (path === '/ui/callback' && auth.ui) {

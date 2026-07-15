@@ -56,9 +56,12 @@ export function buildDashboard(
 
   app.get('/', async (req: Request, res: Response) => {
     const token = await auth.load();
+    const graphHeader = req.headers['x-brain-graph-url'];
     res.type('html').send(renderPage({
       vaultName: cfg.OBSIDIAN_VAULT_NAME,
       host: req.headers.host ?? `brain-runner:${cfg.DASHBOARD_PORT}`,
+      // Set by brain-mcp's /ui/runner proxy — renders a back-link to the graph UI.
+      graphUrl: typeof graphHeader === 'string' ? graphHeader : undefined,
       credsAllowed: isSecure(req) || cfg.ALLOW_INSECURE_AUTH,
       jobs: scheduler.snapshot(),
       claude: token
@@ -161,6 +164,8 @@ export function buildDashboard(
 interface PageState {
   vaultName: string;
   host: string;
+  /** When served through brain-mcp's /ui/runner proxy: where the graph UI lives. */
+  graphUrl?: string | undefined;
   /** TLS (or the explicit override) — when false, credential forms render disabled with a hint. */
   credsAllowed: boolean;
   jobs: ReturnType<JobScheduler['snapshot']>;
@@ -236,7 +241,7 @@ function jobRow(j: PageState['jobs'][number]): string {
 
   const action = j.running
     ? '<button class="ghost" disabled style="cursor:default;background:var(--inset);color:var(--tx3);border-color:var(--line)">Running…</button>'
-    : `<button class="btn" onclick="post('/jobs/${esc(j.id)}/run').then(refresh)">Run now</button>`;
+    : `<button class="btn" onclick="post('jobs/${esc(j.id)}/run').then(refresh)">Run now</button>`;
 
   return `<div class="jobrow${isFail ? ' badrow' : ''}${failing ? ' failring' : ''}">
     <div class="cell" data-l="Job" style="min-width:0">
@@ -322,7 +327,7 @@ function renderPage(s: PageState): string {
             <div style="font:500 11.5px/1.45 var(--sans);color:${cWarn ? 'var(--warn)' : 'var(--tx2)'};margin-top:3px">${esc(cExpText)}</div>
           </div>
         </div>
-        <button class="ghost" style="margin-top:11px" onclick="post('/auth/claude/signout').then(refresh)">Sign out</button>
+        <button class="ghost" style="margin-top:11px" onclick="post('auth/claude/signout').then(refresh)">Sign out</button>
       </div>`
     : `<div id="c-out">
         <p style="font:500 12.5px/1.55 var(--sans);color:var(--tx2);margin:0 0 13px">Connect your Claude subscription so scheduled jobs can summarize on your behalf. The session auto-refreshes before each run.</p>
@@ -357,7 +362,7 @@ function renderPage(s: PageState): string {
     : `No valid session${igChecked ? '' : ' (not checked yet)'}`;
 
   const igBody = ig.ok
-    ? `<button class="ghost" style="margin-top:11px" onclick="post('/auth/ig/forget').then(refresh)">Forget session</button>`
+    ? `<button class="ghost" style="margin-top:11px" onclick="post('auth/ig/forget').then(refresh)">Forget session</button>`
     : `<div id="ig-err" class="banner b-bad hidden" style="margin-top:11px">
         <span style="color:var(--bad);font-weight:700;font-size:13px;line-height:1.3">!</span>
         <div id="ig-err-msg" style="font:500 12px/1.45 var(--sans);color:var(--bad)"></div>
@@ -385,6 +390,44 @@ function renderPage(s: PageState): string {
       </div>`;
 
   const jobsHtml = s.jobs.map(jobRow).join('');
+
+  // Right side of the header is identical in both variants: transport pill + theme toggle.
+  const headerRight = `<div style="display:flex;align-items:center;gap:9px;margin-left:auto">
+      <div style="display:inline-flex;align-items:center;gap:7px;background:var(--card);border:1px solid var(--line);border-radius:9px;padding:7px 11px;box-shadow:var(--shadow-sm)">
+        <span class="dot" style="width:7px;height:7px;background:${s.credsAllowed ? 'var(--ok)' : 'var(--warn)'};box-shadow:0 0 7px ${s.credsAllowed ? 'var(--ok)' : 'var(--warn)'}"></span>
+        <span style="font:600 11.5px/1 var(--mono);color:var(--tx2)">${esc(s.host)}</span>
+      </div>
+      <button id="theme-btn" title="Toggle theme" onclick="toggleTheme()" style="width:38px;height:38px;border-radius:9px;background:var(--card);border:1px solid var(--line);color:var(--tx2);font-size:15px;cursor:pointer;box-shadow:var(--shadow-sm);display:flex;align-items:center;justify-content:center">☀</button>
+    </div>`;
+
+  // Proxied under /ui/runner: merge into the SECOND BRAIN navbar (GRAPH | JOBS tabs, JOBS
+  // active) so the graph and this page read as one app. Standalone: the brain-runner header.
+  const header = s.graphUrl
+    ? `<header style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:var(--gap)">
+    <div style="display:flex;align-items:center;gap:11px;min-width:0">
+      <div style="width:11px;height:11px;border-radius:50%;background:#5ee9d8;box-shadow:0 0 14px #38d6c6,0 0 4px #fff;animation:br-pulse 2.6s ease-in-out infinite;flex:none"></div>
+      <div style="line-height:1.1;min-width:0">
+        <div style="font:700 14px/1 var(--sans);letter-spacing:.14em">SECOND BRAIN</div>
+        <div style="font:500 10px/1.4 var(--mono);color:var(--tx3);letter-spacing:.1em;margin-top:3px">JOB&nbsp;RUNNER</div>
+      </div>
+    </div>
+    <nav style="display:flex;gap:2px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:3px;flex:none">
+      <a href="${esc(s.graphUrl)}" style="padding:7px 13px;border-radius:7px;font:600 11px var(--mono);letter-spacing:.1em;color:var(--tx3);text-decoration:none">GRAPH</a>
+      <span style="padding:7px 13px;border-radius:7px;font:600 11px var(--mono);letter-spacing:.1em;background:var(--accent-soft);color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)">JOBS</span>
+    </nav>
+    ${headerRight}
+  </header>`
+    : `<header style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:var(--gap)">
+    <div style="position:relative;width:46px;height:46px;border-radius:13px;background:var(--card);border:1px solid var(--line);display:flex;align-items:center;justify-content:center;box-shadow:var(--shadow-sm);flex:none">
+      <div style="position:absolute;inset:-1px;border-radius:13px;background:radial-gradient(circle at 50% 42%,var(--brain-glow),transparent 68%)"></div>
+      <span style="font-size:24px;position:relative;filter:saturate(1.1)">🧠</span>
+    </div>
+    <div style="line-height:1.15;min-width:0">
+      <div style="font:700 20px/1 var(--sans);letter-spacing:-.01em">brain-runner</div>
+      <div style="font:500 11.5px/1.3 var(--mono);color:var(--tx3);margin-top:4px">self-hosted · scheduled AI jobs</div>
+    </div>
+    ${headerRight}
+  </header>`;
 
   return `<!doctype html>
 <html lang="en" data-theme="dark"><head>
@@ -494,23 +537,7 @@ function renderPage(s: PageState): string {
 </style></head><body>
 <div class="wrap">
 
-  <header style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:var(--gap)">
-    <div style="position:relative;width:46px;height:46px;border-radius:13px;background:var(--card);border:1px solid var(--line);display:flex;align-items:center;justify-content:center;box-shadow:var(--shadow-sm);flex:none">
-      <div style="position:absolute;inset:-1px;border-radius:13px;background:radial-gradient(circle at 50% 42%,var(--brain-glow),transparent 68%)"></div>
-      <span style="font-size:24px;position:relative;filter:saturate(1.1)">🧠</span>
-    </div>
-    <div style="line-height:1.15;min-width:0">
-      <div style="font:700 20px/1 var(--sans);letter-spacing:-.01em">brain-runner</div>
-      <div style="font:500 11.5px/1.3 var(--mono);color:var(--tx3);margin-top:4px">self-hosted · scheduled AI jobs</div>
-    </div>
-    <div style="display:flex;align-items:center;gap:9px;margin-left:auto">
-      <div style="display:inline-flex;align-items:center;gap:7px;background:var(--card);border:1px solid var(--line);border-radius:9px;padding:7px 11px;box-shadow:var(--shadow-sm)">
-        <span class="dot" style="width:7px;height:7px;background:${s.credsAllowed ? 'var(--ok)' : 'var(--warn)'};box-shadow:0 0 7px ${s.credsAllowed ? 'var(--ok)' : 'var(--warn)'}"></span>
-        <span style="font:600 11.5px/1 var(--mono);color:var(--tx2)">${esc(s.host)}</span>
-      </div>
-      <button id="theme-btn" title="Toggle theme" onclick="toggleTheme()" style="width:38px;height:38px;border-radius:9px;background:var(--card);border:1px solid var(--line);color:var(--tx2);font-size:15px;cursor:pointer;box-shadow:var(--shadow-sm);display:flex;align-items:center;justify-content:center">☀</button>
-    </div>
-  </header>
+  ${header}
 
   <div style="display:flex;background:${hbg};border:1px solid ${hln};border-radius:12px;padding:14px 16px${h.level === 'bad' ? ';animation:br-ring 1.8s ease-out infinite' : ''}">
     <div style="display:flex;align-items:center;gap:13px;flex:1;min-width:0">
@@ -575,7 +602,7 @@ function renderPage(s: PageState): string {
           <div style="font:600 12.5px/1.35 var(--sans)">${igTitle}</div>
           ${ig.checkedAt ? `<div style="font:500 11px/1.3 var(--mono);color:var(--tx3);margin-top:3px">checked ${esc(localTs(ig.checkedAt))}</div>` : ''}
         </div>
-        <button class="ghost" style="flex:none;padding:6px 12px;font-size:11.5px;color:var(--tx)" onclick="post('/auth/ig/check').then(refresh)">Check now</button>
+        <button class="ghost" style="flex:none;padding:6px 12px;font-size:11.5px;color:var(--tx)" onclick="post('auth/ig/check').then(refresh)">Check now</button>
       </div>
       ${igBody}
       <div class="fallback">
@@ -606,17 +633,17 @@ function setGlyph(){var b=$('theme-btn');if(b)b.textContent=document.documentEle
 function toggleTheme(){var r=document.documentElement,t=r.getAttribute('data-theme')==='dark'?'light':'dark';r.setAttribute('data-theme',t);try{localStorage.setItem('br-theme',t)}catch(e){}setGlyph()}
 function toggleFb(id){$(id).classList.toggle('hidden');$(id+'-btn').classList.toggle('open')}
 function cmsg(m){if($('c-msg'))$('c-msg').textContent=m||'failed'}
-async function claudeStart(){var r=await post('/auth/claude/start');if(r.url){$('c-link').href=r.url;$('c-url').textContent=r.url;show('c-out',false);show('c-s1',true)}else cmsg(r.error)}
+async function claudeStart(){var r=await post('auth/claude/start');if(r.url){$('c-link').href=r.url;$('c-url').textContent=r.url;show('c-out',false);show('c-s1',true)}else cmsg(r.error)}
 function claudeToStep2(){show('c-s1',false);show('c-s2',true)}
-async function claudeCode(){var r=await post('/auth/claude/code',{code:$('c-code').value});$('c-code').value='';if(r.ok)refresh();else cmsg(r.error)}
-async function claudeToken(){var r=await post('/auth/claude/token',{token:$('c-token').value});$('c-token').value='';if(r.ok)refresh();else cmsg(r.error)}
+async function claudeCode(){var r=await post('auth/claude/code',{code:$('c-code').value});$('c-code').value='';if(r.ok)refresh();else cmsg(r.error)}
+async function claudeToken(){var r=await post('auth/claude/token',{token:$('c-token').value});$('c-token').value='';if(r.ok)refresh();else cmsg(r.error)}
 function igHandle(r){if($('ig-pass'))$('ig-pass').value='';
   if(r.status==='ok')refresh();
   else if(r.status==='code_required'){show('ig-form-wrap',false);show('ig-err',false);show('ig-code-wrap',true);$('ig-code-msg').textContent=r.kind==='2fa'?'Two-factor is on. Enter the code from your authenticator app.':'Instagram sent you a security code by email / SMS. Enter it to continue.'}
   else{show('ig-err',true);$('ig-err-msg').textContent=(r.message||r.error)||'Sign-in failed.'}}
-async function igLogin(){igHandle(await post('/auth/ig/login',{username:$('ig-user').value,password:$('ig-pass').value}))}
-async function igCookie(){var v=$('ig-sessionid').value;$('ig-sessionid').value='';igHandle(await post('/auth/ig/login',{sessionid:v}))}
-async function igCode(){igHandle(await post('/auth/ig/code',{code:$('ig-code').value}))}
+async function igLogin(){igHandle(await post('auth/ig/login',{username:$('ig-user').value,password:$('ig-pass').value}))}
+async function igCookie(){var v=$('ig-sessionid').value;$('ig-sessionid').value='';igHandle(await post('auth/ig/login',{sessionid:v}))}
+async function igCode(){igHandle(await post('auth/ig/code',{code:$('ig-code').value}))}
 function igStartOver(){show('ig-code-wrap',false);show('ig-form-wrap',true)}
 setGlyph();
 </script>

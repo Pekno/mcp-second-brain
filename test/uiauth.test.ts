@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import type { AddressInfo } from 'node:net';
-import type { Server } from 'node:http';
+import http, { type Server } from 'node:http';
 import { startHttpServer } from '../src/http.js';
 import { loadConfig } from '../src/config.js';
 import { AdapterRegistry } from '../src/adapters/registry.js';
@@ -176,6 +176,74 @@ describe('/ui OIDC sign-in (uiauth)', () => {
     cb.searchParams.set('state', 'forged-state');
     const res = await fetch(cb, { redirect: 'manual', headers: { cookie: flowCookie } });
     expect(res.status).toBe(403);
+  });
+
+  it('proxies /ui/runner to the runner for an unscoped session (link shown, prefix stripped)', async () => {
+    const seen: Array<{ method: string; url: string; body: string; graph: string | undefined }> = [];
+    const runner = http.createServer((rq, rs) => {
+      let body = '';
+      rq.on('data', (c: Buffer) => (body += c.toString()));
+      rq.on('end', () => {
+        seen.push({ method: rq.method!, url: rq.url!, body, graph: rq.headers['x-brain-graph-url'] as string | undefined });
+        rs.writeHead(200, { 'Content-Type': 'text/html' });
+        rs.end('runner-page');
+      });
+    });
+    await new Promise<void>((r) => runner.listen(0, () => r()));
+    const runnerUrl = `http://127.0.0.1:${(runner.address() as AddressInfo).port}`;
+    try {
+      await start({ OAUTH_AUDIENCE: UI_CLIENT, RUNNER_URL: runnerUrl });
+      const session = await login();
+      // The graph shell advertises the jobs link to this (unscoped) viewer.
+      const shell = await fetch(`${base}/ui`, { headers: { cookie: session } });
+      expect(await shell.text()).toContain('href="/ui/runner/"');
+      // GET is proxied with the prefix stripped and the graph back-link header attached…
+      const page = await fetch(`${base}/ui/runner/`, { headers: { cookie: session } });
+      expect(page.status).toBe(200);
+      expect(await page.text()).toBe('runner-page');
+      // …and POST bodies pass through untouched.
+      const posted = await fetch(`${base}/ui/runner/jobs/x/run`, {
+        method: 'POST',
+        headers: { cookie: session, 'content-type': 'application/json' },
+        body: '{"a":1}',
+      });
+      expect(posted.status).toBe(200);
+      expect(seen[0]).toMatchObject({ method: 'GET', url: '/', graph: '/ui' });
+      expect(seen[1]).toMatchObject({ method: 'POST', url: '/jobs/x/run', body: '{"a":1}' });
+      // No session → sign in on the graph first (never an open proxy).
+      const anon = await fetch(`${base}/ui/runner/`, { redirect: 'manual' });
+      expect(anon.status).toBe(302);
+      expect(anon.headers.get('location')).toBe('/ui');
+      // Bare /ui/runner normalizes to the trailing-slash form (relative URLs on the page).
+      const bare = await fetch(`${base}/ui/runner`, { redirect: 'manual', headers: { cookie: session } });
+      expect(bare.status).toBe(302);
+      expect(bare.headers.get('location')).toBe('/ui/runner/');
+    } finally {
+      await new Promise<void>((r) => runner.close(() => r()));
+    }
+  });
+
+  it('refuses /ui/runner to a managed (scoped) session and hides the jobs link', async () => {
+    await start({
+      OAUTH_AUDIENCE: UI_CLIENT,
+      RUNNER_URL: 'http://127.0.0.1:9', // must never be reached
+      TOPIC_SCOPE_BY_AUDIENCE: JSON.stringify({ [UI_CLIENT]: 'work' }),
+    });
+    seed();
+    const session = await login();
+    const page = await fetch(`${base}/ui/runner/`, { headers: { cookie: session } });
+    expect(page.status).toBe(403);
+    const posted = await fetch(`${base}/ui/runner/jobs/x/run`, { method: 'POST', headers: { cookie: session } });
+    expect(posted.status).toBe(403);
+    const shell = await fetch(`${base}/ui`, { headers: { cookie: session } });
+    expect(await shell.text()).not.toContain('/ui/runner/');
+  });
+
+  it('404s /ui/runner when RUNNER_URL is not configured', async () => {
+    await start({ OAUTH_AUDIENCE: UI_CLIENT });
+    const session = await login();
+    const page = await fetch(`${base}/ui/runner/`, { headers: { cookie: session } });
+    expect(page.status).toBe(404);
   });
 
   it('without a client-id audience (RFC 8707 default) the dashboard is bearer-only', async () => {

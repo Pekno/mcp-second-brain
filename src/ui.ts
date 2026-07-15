@@ -281,6 +281,7 @@ export const UI_HTML = `<!doctype html>
         <div class="mono" style="font-weight:500;font-size:10px;line-height:1.4;color:#5b6776;letter-spacing:.1em;margin-top:3px">TAXONOMY&nbsp;GRAPH</div>
       </div>
     </div>
+    <!--NAV_TABS-->
 
     <div style="position:relative;flex:1;max-width:420px;margin-left:6px">
       <span style="position:absolute;left:12px;top:50%;transform:translateY(-50%);width:13px;height:13px;border:1.6px solid #46535f;border-radius:50%;box-shadow:5px 5px 0 -4.5px #46535f;pointer-events:none"></span>

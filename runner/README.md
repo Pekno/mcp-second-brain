@@ -36,7 +36,10 @@ retry next cycle, nothing is lost.
      "persona": "Notes here are auto-generated from reel transcripts; wording may reflect transcription errors. The embedded mp4 is the ground truth." }
    ```
 
-2. **Sign in on the dashboard** (`http://<nas>:8766`, front with NPM/TLS like `/mcp`;
+2. **Sign in on the dashboard** — preferably at `https://<brain-host>/ui/runner/`, where
+   brain-mcp proxies it behind the `/ui` OIDC sign-in (needs `RUNNER_URL` on brain-mcp —
+   the compose file defaults it; unscoped sessions only, TLS comes with the brain's proxy).
+   Direct access at `http://<nas>:8766` also works (front with NPM/TLS like `/mcp`;
    credential endpoints refuse plain HTTP unless `ALLOW_INSECURE_AUTH=true` — use that
    only for first boot, then unset):
    - **Claude** — "Sign in with Claude" → authorize on claude.ai → paste the one code

@@ -144,7 +144,11 @@ In short:
   JWKS, then an HMAC-signed session cookie whose sealed topic scope (from
   `topic_scope`/`TOPIC_SCOPE_BY_AUDIENCE`) bounds every `/ui/api/*` view — the same view that
   client gets on `/mcp`. No client-id audience (RFC 8707 default) = data endpoints accept only an
-  OAuth bearer. Tested in [`test/uiauth.test.ts`](test/uiauth.test.ts).
+  OAuth bearer. With `RUNNER_URL` set, the brain-runner ops dashboard is proxied at `/ui/runner/`
+  behind the SAME session — but only an **unscoped** session may pass (it triggers jobs and accepts
+  credentials; a managed/scoped session gets 403 and never sees the GRAPH|JOBS navbar tabs). The runner
+  itself stays a separate service; the proxy is the only gate change. Tested in
+  [`test/uiauth.test.ts`](test/uiauth.test.ts).
 
 ## Security invariants (do not weaken)
 

@@ -18,6 +18,10 @@ const schema = z.object({
   OAUTH_AUDIENCE: z.string().optional(), // required token aud; comma-separate to accept several (e.g. one client_id per MCP host). Defaults to OAUTH_RESOURCE when unset (see http.ts). Client-id entries also drive the /ui browser sign-in — first is the default, /ui?client=<id> picks another (add <origin>/ui/callback to each such client at the IdP)
   OAUTH_JWKS_URI: z.string().url().optional(), // override OIDC discovery if needed
 
+  // brain-runner ops dashboard (jobs, account sign-ins), proxied at /ui/runner behind the SAME
+  // /ui sign-in — but only for an UNSCOPED session (a managed session never sees it). Unset = 404.
+  RUNNER_URL: z.string().url().optional(), // e.g. http://brain-runner:8766
+
   // obsidian — point at the Local REST API plugin of an Obsidian you already run.
   // Defaults to a local desktop instance; override for a remote/headless node.
   OBSIDIAN_API_URL: z.string().url().default('http://127.0.0.1:27123'),

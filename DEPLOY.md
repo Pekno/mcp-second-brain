@@ -50,6 +50,8 @@ No sessions, no SSE, no per-client state to leak — ideal for a single-user bra
 | `GET /ui/callback` | — | OIDC redirect target for the dashboard sign-in. |
 | `GET /ui/api/graph` | OIDC session **or** OAuth bearer | Topics/adapters/tags graph JSON. `?scope=<slugs>` narrows *within* the session's scope. |
 | `GET /ui/api/topic/<slug>` | OIDC session **or** OAuth bearer | Lazy per-topic drill-down: files + citation links. Accepts `?scope=`. |
+| `GET /ui/api/agenda` | OIDC session **or** OAuth bearer | Agenda JSON (overdue / today / upcoming). Accepts `?scope=`. |
+| `/ui/runner` + `/ui/runner/*` | OIDC session, **unscoped only** | brain-runner ops dashboard (jobs, account sign-ins) proxied to `RUNNER_URL`. Managed (scoped) session → `403`; `RUNNER_URL` unset → `404`; no session → 302 to `/ui`. |
 
 The server is an **OAuth 2.1 Resource Server**: it validates access tokens issued by an external
 OIDC provider (`OAUTH_ISSUER`) — login, consent, and Dynamic Client Registration all live in that AS,
@@ -62,6 +64,14 @@ token exactly like a `/mcp` bearer's (`topic_scope` claim, else `TOPIC_SCOPE_BY_
 dashboard shows what that client's MCP connection sees; `?scope=` can only narrow it. If
 `OAUTH_AUDIENCE` holds no client id (the RFC 8707 resource-URL default), the `/ui/api/*` endpoints
 accept only an OAuth bearer token.
+
+With `RUNNER_URL` set (the compose file defaults it to `http://brain-runner:8766`), the
+brain-runner ops dashboard is additionally proxied at **`/ui/runner/`** behind that same sign-in —
+one gate for both surfaces. Because that page triggers jobs and accepts credentials, only an
+**unscoped** session may pass: a managed session gets `403` and never sees the GRAPH|JOBS navbar
+tabs (both pages share the SECOND BRAIN navbar; the proxied runner page renders it with JOBS
+active). With the proxy in place you can keep `:8766` LAN-only (or drop its NPM host entirely) —
+browser access rides the brain's TLS + OIDC.
 
 `MCP_TRANSPORT=http` **requires** `OAUTH_ISSUER` + `OAUTH_RESOURCE` ([`config.ts`](src/config.ts)
 refuses to start otherwise). Always front the service with a TLS reverse proxy — the OAuth bearer must
@@ -147,6 +157,7 @@ OBSIDIAN_API_URL=http://<host>:27123             # your Obsidian's Local REST AP
 OBSIDIAN_API_KEY=<key from the plugin>           # the key shown in the plugin's settings
 # OAUTH_AUDIENCE=<client id(s)>                    # also drives /ui sign-in (first client id)
 # TOPIC_SCOPE_BY_AUDIENCE={"<work-client-id>":"work"}  # managed connections (optional; see below)
+# RUNNER_URL=http://brain-runner:8766              # /ui/runner proxy (compose defaults this; empty = off)
 # BRAIN_MCP_IMAGE=ghcr.io/<owner>/second-brain-mcp:latest   # override if your namespace differs
 # + PAPERLESS_* / GITHUB_* / IMMICH_* for the adapters you use
 # NTFY_URL=http://<nas>:<port>/<topic>             # daily agenda digest (optional; unset = off)
