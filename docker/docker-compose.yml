@@ -57,3 +57,47 @@ services:
       # :8765 only from the NPM host. Never port-forward :8765 at the router (only 443 → NPM).
       - "${BIND_ADDR:-127.0.0.1}:8765:8765"
     restart: unless-stopped
+
+  # brain-runner: scheduled LLM-enrichment jobs (Instagram bookmark summarizer) + the
+  # auth/status dashboard at :8766. brain-mcp itself makes no LLM calls (TDD §14) — this
+  # container is the "external agentic runtime" that design assumed, now first-party.
+  # Claude billing is the SUBSCRIPTION: sign in via the dashboard (ANTHROPIC_API_KEY is
+  # deliberately never set here). Instagram sign-in also happens on the dashboard; both
+  # credentials persist only inside the runner-state volume.
+  brain-runner:
+    image: ${BRAIN_RUNNER_IMAGE:-ghcr.io/pekno/second-brain-runner:latest}
+    environment:
+      OBSIDIAN_API_URL: ${OBSIDIAN_API_URL} # same vault endpoint brain-mcp uses
+      OBSIDIAN_API_KEY: ${OBSIDIAN_API_KEY}
+      OBSIDIAN_VAULT_NAME: ${OBSIDIAN_VAULT_NAME:-} # vault name → dashboard notes open via obsidian://
+      VAULT_FOLDER: ${BOOKMARKS_FOLDER:-Bookmarks/Instagram}
+      TOPIC_SLUG: ${BOOKMARKS_TOPIC:-bookmarks/instagram} # register via create_topic BEFORE first run
+      WHISPER_MODEL: ${WHISPER_MODEL:-small} # `base` if the NAS CPU struggles
+      INTERVAL_MINUTES: "240"
+      JITTER_MINUTES: "60"
+      DASHBOARD_PASSWORD: ${RUNNER_DASHBOARD_PASSWORD:-}
+      # Credential endpoints refuse plain HTTP unless this is true — front :8766 with NPM/TLS
+      # like /mcp, or set it for first-boot setup from the LAN and unset it after.
+      ALLOW_INSECURE_AUTH: ${RUNNER_ALLOW_INSECURE_AUTH:-}
+      NTFY_URL: ${NTFY_URL:-}
+      NTFY_TOKEN: ${NTFY_TOKEN:-}
+      # Daily enriched briefing (job #2): Claude connects to brain-mcp over MCP and pushes
+      # the recap to ntfy. Empty BRIEFING_TIME = job disabled. BRAIN_MCP_TOKEN is a bearer
+      # for /mcp — use a dedicated IdP client for the runner and scope it via
+      # TOPIC_SCOPE_BY_AUDIENCE so the recap agent only sees what it should.
+      BRIEFING_TIME: ${BRIEFING_TIME:-}
+      BRAIN_MCP_URL: ${BRAIN_MCP_URL:-http://brain-mcp:8765/mcp}
+      BRAIN_MCP_TOKEN: ${BRAIN_MCP_TOKEN:-}
+      TZ: ${TZ:-Europe/Paris}
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:8766:8766" # dashboard — same binding rules as :8765 above
+    volumes:
+      - runner-state:/state # claude token, IG session, processed.json, staging
+      - whisper-cache:/models # ggml model (~466 MB), downloaded on first run
+    cpus: "2" # whisper is CPU-hungry; don't starve brain-mcp/Immich
+    mem_limit: 2g
+    restart: unless-stopped
+
+volumes:
+  runner-state:
+  whisper-cache:

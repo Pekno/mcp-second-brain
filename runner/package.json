@@ -1,0 +1,33 @@
+{
+  "name": "second-brain-runner",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Brain runner: scheduled LLM-enrichment jobs (Instagram bookmark summarizer) + auth/status dashboard. The 'external agentic runtime' companion to second-brain-mcp — the MCP server itself stays LLM-free.",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "dev": "tsx src/index.ts",
+    "start": "node dist/src/index.js",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "migrate": "tsx scripts/migrate-flat-layout.ts"
+  },
+  "dependencies": {
+    "@fugood/whisper.node": "^1.0.22",
+    "express": "^4.21.2",
+    "undici": "^7.3.0",
+    "yaml": "^2.9.0",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.10.5",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.2"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -1,0 +1,131 @@
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { log } from '../log.js';
+import { loadJson, saveJson } from './types.js';
+import type { Job, JobResult } from './types.js';
+import { fetchReels } from '../ig.js';
+import type { Reel } from '../ig.js';
+import { transcribeVideo } from '../transcribe.js';
+import { runClaude } from '../claude.js';
+import type { ClaudeAuth } from '../claude.js';
+import { composeNote, noteBasename, splitTags } from '../note.js';
+import type { VaultClient } from '../vault.js';
+import type { RunnerConfig } from '../config.js';
+
+/**
+ * Job #1: saved Instagram reels → conventions-compliant vault notes.
+ * fetch (python/instagrapi) → transcribe (whisper.cpp) → summarize+title (claude -p,
+ * subscription) → PUT media + note via the Obsidian REST API.
+ *
+ * Crash-safety contract (same as the original script): a reel's pk lands in
+ * processed.json ONLY after both PUTs succeed — any failure leaves it queued for the
+ * next cycle. The vault layout is flat (`{folder}/{date}_{slug}.md` + `{folder}/media/`)
+ * because the server's listFolder is non-recursive.
+ */
+
+export function instagramBookmarksJob(cfg: RunnerConfig, vault: VaultClient, auth: ClaudeAuth): Job {
+  const processedFile = path.join(cfg.STATE_DIR, 'processed.json');
+  const stagingDir = path.join(cfg.STATE_DIR, 'staging');
+
+  async function loadPrompt(): Promise<string> {
+    return fs.readFile(path.resolve('prompts/summarize.txt'), 'utf8');
+  }
+
+  async function deriveTitle(summary: string): Promise<string> {
+    if (!summary.trim() || summary.toLowerCase().includes('nothing actionable')) return '';
+    const prompt =
+      'Below are action ideas extracted from a short video. Reply with ONLY a short ' +
+      'descriptive title of 3 to 7 words capturing the main idea, suitable for a note ' +
+      'title. No quotes, no punctuation, no trailing period, no explanation.\n\n' +
+      summary;
+    try {
+      const out = await runClaude(prompt, cfg, auth, 60_000);
+      return (out.split('\n')[0] ?? '').trim();
+    } catch (e) {
+      log.warn('title call failed, using reel code', { error: (e as Error).message });
+      return '';
+    }
+  }
+
+  async function processReel(reel: Reel, template: string): Promise<string> {
+    const transcript = await transcribeVideo(reel.file, stagingDir, cfg.MODELS_DIR, cfg.WHISPER_MODEL);
+    const prompt = template
+      .replace('{{caption}}', reel.caption || '(none)')
+      .replace('{{transcript}}', transcript || '(no speech detected)');
+    const summary = await runClaude(prompt, cfg, auth);
+    const title = await deriveTitle(summary);
+    const { body, tags } = splitTags(summary);
+
+    const saved = new Date().toISOString().slice(0, 10);
+    let base = noteBasename(saved, title, reel.code);
+    let notePath = `${cfg.VAULT_FOLDER}/${base}.md`;
+    if (await vault.exists(notePath)) {
+      // PUT clobbers silently — a different reel already owns this name, suffix the code.
+      base = `${base}_${reel.code}`;
+      notePath = `${cfg.VAULT_FOLDER}/${base}.md`;
+    }
+
+    // Media first: the note links to it, so the link never dangles.
+    await vault.putBinary(`${cfg.VAULT_FOLDER}/media/${reel.code}.mp4`, await fs.readFile(reel.file));
+    await vault.putNote(
+      notePath,
+      composeNote(
+        {
+          code: reel.code,
+          sourceUrl: `https://www.instagram.com/reel/${reel.code}/`,
+          author: reel.author,
+          saved,
+          title,
+          body,
+          transcript,
+          tags,
+        },
+        {
+          topicSlug: cfg.TOPIC_SLUG,
+          // Canonical topic tags fall out of the slug path: bookmarks/instagram → both levels.
+          topicTags: cfg.TOPIC_SLUG.split('/').filter(Boolean),
+        },
+      ),
+    );
+    log.info('note written', { note: notePath });
+    return notePath;
+  }
+
+  return {
+    id: 'instagram-bookmarks',
+    intervalMinutes: cfg.INTERVAL_MINUTES,
+    jitterMinutes: cfg.JITTER_MINUTES,
+    async run(): Promise<JobResult> {
+      const template = await loadPrompt();
+      await fs.mkdir(stagingDir, { recursive: true });
+      // Ensure the skip file exists so the helper never sees a missing path.
+      const processed = await loadJson<string[]>(processedFile, []);
+      await saveJson(processedFile, processed);
+
+      const reels = await fetchReels(cfg, stagingDir, processedFile);
+      log.info('reels fetched', { count: reels.length });
+
+      const done = new Set(processed);
+      const notes: string[] = [];
+      let failures = 0;
+      for (const reel of reels) {
+        try {
+          notes.push(await processReel(reel, template));
+          done.add(reel.pk);
+          await saveJson(processedFile, [...done].sort()); // after each success — crash-safe
+        } catch (e) {
+          failures++;
+          log.error('reel failed (will retry next cycle)', { code: reel.code, error: (e as Error).message });
+        } finally {
+          await fs.unlink(reel.file).catch(() => {});
+        }
+      }
+      return {
+        ok: failures === 0,
+        items: notes.length,
+        notes,
+        ...(failures > 0 && { message: `${failures} reel(s) failed` }),
+      };
+    },
+  };
+}

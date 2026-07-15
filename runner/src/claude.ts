@@ -1,0 +1,218 @@
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { log } from './log.js';
+import type { RunnerConfig } from './config.js';
+
+const execFileP = promisify(execFile);
+
+/**
+ * Claude subscription auth + headless `claude -p` execution.
+ *
+ * Auth is the runner's one genuinely awkward problem: the CLI's OAuth is designed for an
+ * interactive machine. The dashboard drives a browser PKCE flow instead — the user clicks
+ * "Sign in with Claude", authorizes on claude.ai, and pastes back the one code Anthropic
+ * displays (their OAuth client only registers localhost redirect URIs, so the container
+ * can never receive the redirect itself; that single paste cannot be engineered away).
+ *
+ * ponytail: this PKCE flow (client id + endpoints) is the community-known one used by OSS
+ *   tools, not a documented Anthropic API — if it breaks, the escape hatch is pasting a
+ *   token from `claude setup-token` run on any machine (see saveManualToken).
+ *
+ * Billing stays on the subscription: ANTHROPIC_API_KEY is stripped from the child env, and
+ * `--bare` is never used (bare mode skips OAuth-token auth entirely).
+ */
+
+const OAUTH_CLIENT_ID = '9d1c250a-e61b-44d9-88ed-5944d1962f5e';
+const OAUTH_AUTHORIZE_URL = 'https://claude.ai/oauth/authorize';
+const OAUTH_TOKEN_URL = 'https://console.anthropic.com/v1/oauth/token';
+const OAUTH_REDIRECT_URI = 'https://console.anthropic.com/oauth/code/callback';
+const OAUTH_SCOPES = 'org:create_api_key user:profile user:inference';
+
+export interface StoredToken {
+  accessToken: string;
+  refreshToken?: string;
+  obtainedAt: string;
+  /** Epoch ms; absent for manually-pasted long-lived setup-token tokens. */
+  expiresAt?: number;
+}
+
+export class ClaudeAuth {
+  private readonly tokenFile: string;
+  private pendingVerifier: string | null = null;
+
+  constructor(
+    stateDir: string,
+    private readonly fetchImpl: typeof fetch = fetch,
+  ) {
+    this.tokenFile = path.join(stateDir, 'claude-token.json');
+  }
+
+  async load(): Promise<StoredToken | null> {
+    try {
+      return JSON.parse(await fs.readFile(this.tokenFile, 'utf8')) as StoredToken;
+    } catch {
+      return null;
+    }
+  }
+
+  private async save(token: StoredToken): Promise<void> {
+    await fs.mkdir(path.dirname(this.tokenFile), { recursive: true });
+    await fs.writeFile(this.tokenFile, JSON.stringify(token, null, 2), { mode: 0o600 });
+  }
+
+  /** Escape hatch: store a token generated elsewhere (`claude setup-token` — it's portable). */
+  async saveManualToken(raw: string): Promise<void> {
+    const accessToken = raw.trim();
+    if (!/^sk-ant-[A-Za-z0-9_-]{10,}$/.test(accessToken)) {
+      throw new Error('That does not look like a Claude OAuth token (expected sk-ant-…).');
+    }
+    await this.save({ accessToken, obtainedAt: new Date().toISOString() });
+  }
+
+  /** Step 1 of the sign-in pipeline: mint a PKCE pair and return the authorize URL. */
+  startSignIn(): string {
+    const verifier = crypto.randomBytes(32).toString('base64url');
+    const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
+    this.pendingVerifier = verifier;
+    const params = new URLSearchParams({
+      code: 'true',
+      client_id: OAUTH_CLIENT_ID,
+      response_type: 'code',
+      redirect_uri: OAUTH_REDIRECT_URI,
+      scope: OAUTH_SCOPES,
+      code_challenge: challenge,
+      code_challenge_method: 'S256',
+      state: verifier,
+    });
+    return `${OAUTH_AUTHORIZE_URL}?${params}`;
+  }
+
+  /** Step 2: exchange the pasted `code#state` for tokens and persist them. */
+  async finishSignIn(pasted: string): Promise<void> {
+    if (!this.pendingVerifier) throw new Error('No sign-in in progress — start again.');
+    const [code, state] = pasted.trim().split('#');
+    if (!code) throw new Error('Empty code.');
+    const res = await this.fetchImpl(OAUTH_TOKEN_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        grant_type: 'authorization_code',
+        code,
+        state: state ?? this.pendingVerifier,
+        client_id: OAUTH_CLIENT_ID,
+        redirect_uri: OAUTH_REDIRECT_URI,
+        code_verifier: this.pendingVerifier,
+      }),
+    });
+    if (!res.ok) throw new Error(`Token exchange failed (${res.status}): ${(await res.text()).slice(0, 200)}`);
+    const data = (await res.json()) as { access_token: string; refresh_token?: string; expires_in?: number };
+    this.pendingVerifier = null;
+    await this.save({
+      accessToken: data.access_token,
+      ...(data.refresh_token !== undefined && { refreshToken: data.refresh_token }),
+      obtainedAt: new Date().toISOString(),
+      ...(data.expires_in !== undefined && { expiresAt: Date.now() + data.expires_in * 1000 }),
+    });
+  }
+
+  /** Valid access token, refreshing first when one is stored and near expiry. Null = signed out. */
+  async validToken(): Promise<string | null> {
+    const stored = await this.load();
+    if (!stored) return null;
+    if (stored.expiresAt !== undefined && stored.expiresAt < Date.now() + 120_000) {
+      if (!stored.refreshToken) return null;
+      try {
+        const res = await this.fetchImpl(OAUTH_TOKEN_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            grant_type: 'refresh_token',
+            refresh_token: stored.refreshToken,
+            client_id: OAUTH_CLIENT_ID,
+          }),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = (await res.json()) as { access_token: string; refresh_token?: string; expires_in?: number };
+        const next: StoredToken = {
+          accessToken: data.access_token,
+          refreshToken: data.refresh_token ?? stored.refreshToken,
+          obtainedAt: new Date().toISOString(),
+          ...(data.expires_in !== undefined && { expiresAt: Date.now() + data.expires_in * 1000 }),
+        };
+        await this.save(next);
+        return next.accessToken;
+      } catch (e) {
+        log.warn('claude token refresh failed', { error: (e as Error).message });
+        return null;
+      }
+    }
+    return stored.accessToken;
+  }
+}
+
+/**
+ * Headless `claude -p` — port of the Python `run_claude`, retries and all. Isolation is
+ * piecemeal (settings/MCP/skills off, neutral cwd) because `--bare` would kill OAuth auth.
+ */
+export interface RunClaudeOptions {
+  /** Path to an MCP config JSON — with --strict-mcp-config, ONLY these servers load. */
+  mcpConfigPath?: string;
+  /** e.g. "mcp__brain__*" — headless runs need explicit tool permission. */
+  allowedTools?: string;
+}
+
+export async function runClaude(
+  prompt: string,
+  cfg: Pick<RunnerConfig, 'CLAUDE_BIN' | 'CLAUDE_MODEL' | 'CLAUDE_ATTEMPTS' | 'CLAUDE_BACKOFF_S'>,
+  auth: ClaudeAuth,
+  timeoutMs = 180_000,
+  opts: RunClaudeOptions = {},
+): Promise<string> {
+  const token = await auth.validToken();
+  if (!token) throw new Error('Not signed in to Claude — open the dashboard and sign in.');
+
+  const args = [
+    '-p', prompt,
+    '--output-format', 'text',
+    '--setting-sources', '',
+    '--strict-mcp-config',
+    '--disable-slash-commands',
+  ];
+  if (cfg.CLAUDE_MODEL) args.push('--model', cfg.CLAUDE_MODEL);
+  if (opts.mcpConfigPath) args.push('--mcp-config', opts.mcpConfigPath);
+  if (opts.allowedTools) args.push('--allowedTools', opts.allowedTools);
+
+  const env: NodeJS.ProcessEnv = { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: token };
+  delete env.ANTHROPIC_API_KEY; // subscription billing, never the paid API
+
+  let lastErr = '';
+  for (let attempt = 1; attempt <= cfg.CLAUDE_ATTEMPTS; attempt++) {
+    try {
+      const { stdout } = await execFileP(cfg.CLAUDE_BIN, args, {
+        env,
+        cwd: os.homedir(), // neutral cwd: no CLAUDE.md auto-discovery
+        timeout: timeoutMs,
+        maxBuffer: 10 * 1024 * 1024,
+        encoding: 'utf8',
+      });
+      const out = stdout.trim();
+      if (out) return out;
+      lastErr = 'claude exited 0 with empty output';
+    } catch (e) {
+      const err = e as { code?: number; stdout?: string; stderr?: string; message: string };
+      // The CLI often reports the real failure (usage limits, overload) on STDOUT.
+      const detail = err.stderr?.trim() || err.stdout?.trim() || err.message;
+      lastErr = `claude failed: ${detail.slice(0, 300)}`;
+    }
+    if (attempt < cfg.CLAUDE_ATTEMPTS) {
+      const backoffMs = cfg.CLAUDE_BACKOFF_S * 1000 * 2 ** (attempt - 1);
+      log.warn('claude attempt failed, retrying', { attempt, backoffMs, error: lastErr });
+      await new Promise((r) => setTimeout(r, backoffMs));
+    }
+  }
+  throw new Error(lastErr);
+}

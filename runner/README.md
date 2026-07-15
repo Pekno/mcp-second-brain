@@ -1,0 +1,101 @@
+# brain-runner
+
+Scheduled LLM-enrichment jobs for the second brain, plus the auth/status dashboard.
+Job #1: **Instagram bookmark summarizer** — saved reels → transcribed → summarized →
+conventions-compliant notes in the vault (`Bookmarks/Instagram/{date}_{slug}.md` + the
+mp4 in `media/`, embedded and playable in Obsidian).
+
+## The boundary (read this before adding jobs)
+
+`brain-mcp` makes **no LLM calls** — that is a hard design rule (TDD §14). The runner is
+the "external agentic runtime" that rule always assumed: LLM work happens *here*, results
+land in the vault (or go through MCP tools), and the server stays pure data plumbing.
+Don't blur it in the other direction either — the runner writes only to its own topic
+folders and never grows server-ish responsibilities (routing, taxonomy, gates).
+
+Pipeline: `helpers/ig_fetch.py` (instagrapi — the **only** Python; Node's
+instagram-private-api is unmaintained and a real account-ban risk) → ffmpeg +
+whisper.cpp (`@fugood/whisper.node`, prebuilt binaries, model cached in `/models`) →
+headless `claude -p` on **subscription billing** → two REST `PUT`s to the Obsidian Local
+REST API. A reel's pk enters `processed.json` only after both PUTs succeed — failures
+retry next cycle, nothing is lost.
+
+## One-time setup
+
+1. **Register the topics** (any MCP client — data only, no deploy), parent first:
+
+   ```json
+   create_topic { "slug": "bookmarks", "label": "Bookmarks",
+     "routes_when": "Saved external content captured for later: social bookmarks, reels, videos, links — summarized ideas rather than my own writing.",
+     "sources": { "obsidian": { "folder": "Bookmarks" } }, "tags": ["bookmarks"] }
+
+   create_topic { "slug": "bookmarks/instagram", "label": "Instagram",
+     "routes_when": "Ideas, transcripts and summaries extracted from saved Instagram reels.",
+     "sources": { "obsidian": { "folder": "Bookmarks/Instagram" } },
+     "tags": ["bookmarks", "instagram"],
+     "persona": "Notes here are auto-generated from reel transcripts; wording may reflect transcription errors. The embedded mp4 is the ground truth." }
+   ```
+
+2. **Sign in on the dashboard** (`http://<nas>:8766`, front with NPM/TLS like `/mcp`;
+   credential endpoints refuse plain HTTP unless `ALLOW_INSECURE_AUTH=true` — use that
+   only for first boot, then unset):
+   - **Claude** — "Sign in with Claude" → authorize on claude.ai → paste the one code
+     Anthropic displays (their OAuth registers only localhost redirects, so the container
+     can never catch the callback; that single paste is inherent). The token exchange uses
+     the community-known PKCE flow; verified live 2026-07-15 — it returns a short-lived
+     access token + refresh token, and the runner auto-refreshes before each run. If
+     Anthropic ever changes the flow, the always-works escape hatch is `claude setup-token`
+     on any machine and pasting the (portable, ~1-year) token into the fallback field.
+     **Never set `ANTHROPIC_API_KEY`** — that would flip billing from subscription to paid API.
+   - **Instagram** — real login form proxied to instagrapi; 2FA/challenge codes round-trip
+     through the page. The password travels stdin-only to the helper, is never persisted
+     or logged; only `session.json` (cookies + device fingerprint) lands in `/state`.
+     Fallback: paste a `sessionid` cookie. Tip: to reuse your existing device fingerprint
+     (fewer challenges), copy your old `session.json` into the `runner-state` volume at
+     `/state/ig/session.json` before first login.
+
+3. **Trigger the first run** from the dashboard ("Run now") and watch `docker logs`.
+
+## Migrating pre-runner notes
+
+The old script wrote folder-per-reel; the brain needs the flat layout (`list_notes` uses a
+non-recursive folder listing). One-off script, dry-run by default:
+
+```
+cd runner
+OBSIDIAN_API_URL=… OBSIDIAN_API_KEY=… npm run migrate            # inspect the plan
+OBSIDIAN_API_URL=… OBSIDIAN_API_KEY=… npm run migrate -- --apply
+```
+
+## Job #2: daily briefing (enriched recap)
+
+Set `BRIEFING_TIME` (HH:MM, container-local) to schedule it. At that time, Claude connects
+to brain-mcp over MCP (`BRAIN_MCP_URL`, bearer `BRAIN_MCP_TOKEN`), walks the agenda with
+the brain's own tools (`get_agenda` → `get_note`/`get_related`), and the runner pushes the
+French recap to `NTFY_URL`. Without URL + token the job runs **dormant** (reports "dormant —
+set …", never alerts). Token guidance: create a dedicated client in your IdP for the runner
+and map it in brain-mcp's `TOPIC_SCOPE_BY_AUDIENCE` so the recap only sees intended topics.
+If your IdP only issues short-lived tokens, say so — the job can grow a client-credentials
+refresh, it just isn't built until needed. This *complements* brain-mcp's factual ntfy
+digest; disable that one (`DIGEST_TIME` empty) if two morning pushes is one too many.
+
+## Adding a source (YouTube, …)
+
+The job framework is generic (`src/jobs/types.ts`: id + cadence + `run()`):
+
+1. New fetcher (a `yt_fetch.py` with yt-dlp, or pure TS if the source has a sane API)
+   emitting the same `{pk, code, caption, author, taken_at, file}` contract.
+2. New job file reusing `transcribe.ts`, `claude.ts`, `note.ts`, `vault.ts` as-is.
+3. `register()` it in `src/index.ts`; `create_topic bookmarks/youtube`. No server changes.
+
+## Dev
+
+```
+cd runner
+npm install
+npm run typecheck && npm test
+npm run dev        # needs OBSIDIAN_API_URL / OBSIDIAN_API_KEY exported
+```
+
+Alerting: 3 consecutive job failures → one ntfy push (same `NTFY_URL` as the digest).
+Whisper too slow on the NAS? `WHISPER_MODEL=base`.
