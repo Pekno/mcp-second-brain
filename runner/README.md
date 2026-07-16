@@ -87,23 +87,36 @@ digest; disable that one (`DIGEST_TIME` empty) if two morning pushes is one too 
 ## Job #3: investment audit (claude-pea, in-house)
 
 Set `INVEST_TIME` (HH:MM, container-local — 19:30 fits after Euronext close) to schedule
-it; weekends skip automatically. Each run, Claude collects the day's facts **itself** with
-WebSearch/WebFetch (quotes from Yahoo/Boursorama per `yahoo_symbol`, news from the
-`news_rss` feeds, Reddit hot topics — those tools ride Anthropic's infra, which is why the
-container IP doesn't get 403'd), analyzes them against the portfolio, and writes the dated
-report into the vault (`INVEST_VAULT_FOLDER`, default `Finance/Investments`, topic
-`INVEST_TOPIC_SLUG` — register it via `create_topic` first, like the bookmarks topics).
+it; weekends skip automatically. Each run, Claude starts from the quotes the poller (job
+#4) pre-collected into `portfolio.json`, gathers the rest **itself** with
+WebSearch/WebFetch (news from the `news_rss` feeds, Reddit hot topics — those tools ride
+Anthropic's infra, which is why the container IP doesn't get 403'd; it re-fetches a quote
+only when the pre-collected one is missing or stale), analyzes it all against the
+portfolio, and writes the dated report into the vault (`INVEST_VAULT_FOLDER`, default
+`Finance/Investments`, topic `INVEST_TOPIC_SLUG` — register it via `create_topic` first,
+like the bookmarks topics).
 
 The portfolio itself lives in the runner's SQLite DB (`/state/runner.db`) and is managed on
 the dashboard **/portfolio** page: instruments, buy/sell transactions (quantity + PRU are
 *derived* from the ledger — PRU is the weighted-average buy price incl. fees), the investor
-profile JSON, and a value-over-time chart fed by the quote snapshots each audit run stores.
+profile JSON, and a value-over-time chart fed by the quote snapshots the poller keeps fresh.
 The prompt's continuity step reads previous reports from `/state/invest/reports/`. The job
 runs **dormant** until at least one position is held. The DB also persists every job's run
 history + produced notes (it replaced `jobs.json`, which is imported once on first boot).
 
 Note: `better-sqlite3` is a native module — a Node major-version bump in the image needs
 `npm rebuild` (same caveat as brain-mcp).
+
+## Job #4: quote poller (deterministic — no Claude)
+
+On by default (`QUOTES_INTERVAL_MINUTES`, default 60, `0` disables). Every ~hour it fetches
+the latest Yahoo close for each instrument carrying a `yahoo_symbol` (watchlist pistes
+included) into the `snapshots` table, so the dashboard's Last price / Value / P&L and the
+value chart stay current between audit runs — and the audit agent reads them pre-collected
+from `portfolio.json`. Snapshots are stamped with the close's own trading date, so weekend
+runs just rewrite Friday's row. Dormant while no instrument has a symbol; if Yahoo blocks
+the container IP the run fails (alert after 3 in a row) and the audit agent remains the
+fallback collector.
 
 ## Adding a source (YouTube, …)
 

@@ -98,6 +98,9 @@ services:
       INVEST_TIME: ${INVEST_TIME:-}
       INVEST_VAULT_FOLDER: ${INVEST_VAULT_FOLDER:-Finance/Investments}
       INVEST_TOPIC_SLUG: ${INVEST_TOPIC_SLUG:-finance/investments}
+      # Quote poller (job #4, deterministic — no Claude): keeps the /portfolio positions
+      # priced between audit runs. Minutes between Yahoo fetches; 0 disables. Default 60.
+      QUOTES_INTERVAL_MINUTES: ${QUOTES_INTERVAL_MINUTES:-60}
       TZ: ${TZ:-Europe/Paris}
     ports:
       - "${BIND_ADDR:-127.0.0.1}:8766:8766" # dashboard — same binding rules as :8765 above
