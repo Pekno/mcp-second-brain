@@ -201,4 +201,24 @@ describe('portfolio endpoints', () => {
     expect(ok.status).toBe(200);
     expect(JSON.parse(db.getSetting('profile')!)).toEqual({ objectif: 'long terme' });
   });
+
+  it('GET /portfolio.json serves the machine-readable portfolio for the brain-mcp runner adapter', async () => {
+    const res = await fetch(`${base}/portfolio.json`);
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as {
+      positions: Array<{ ticker: string; detenu: boolean; quantite: number | null; quote: { price: number } | null }>;
+      series: Array<{ date: string; total: number }>;
+      transactions: Array<{ id: number; ticker: string; side: string }>;
+    };
+    const ai = json.positions.find((p) => p.ticker === 'AI')!;
+    expect(ai.detenu).toBe(true);
+    expect(ai.quantite).toBe(4);
+    expect(ai.quote?.price).toBe(182);
+    // PSP5 has no snapshots, so the last value point is AI alone: 4 × 182.
+    expect(json.series.at(-1)).toMatchObject({ date: '2026-07-16', total: 728 });
+    // Ledger rows ride along with their ids — edit_transaction needs them.
+    const tx = json.transactions.find((t) => t.ticker === 'PSP5')!;
+    expect(tx.id).toBeGreaterThan(0);
+    expect(tx.side).toBe('buy');
+  });
 });

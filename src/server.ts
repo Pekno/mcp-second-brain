@@ -6,6 +6,7 @@ import { ObsidianAdapter } from './adapters/obsidian.js';
 import { PaperlessAdapter } from './adapters/paperless.js';
 import { GitHubAdapter } from './adapters/github.js';
 import { ImmichAdapter } from './adapters/immich.js';
+import { RunnerAdapter } from './adapters/runner.js';
 import { TopicStore } from './taxonomy/store.js';
 import { isoNow, type ServerContext } from './context.js';
 import { noteTools } from './tools/notes.js';
@@ -13,6 +14,7 @@ import { topicTools } from './tools/topics.js';
 import { searchTools } from './tools/search.js';
 import { resourceTools } from './tools/resources.js';
 import { agendaTools } from './tools/agenda.js';
+import { portfolioTools } from './tools/portfolio.js';
 import { registerPrompts } from './prompts.js';
 import type { ToolFactory } from './tools/types.js';
 import { log } from './logging.js';
@@ -24,6 +26,7 @@ const TOOL_FACTORIES: ToolFactory[] = [
   ...searchTools,
   ...resourceTools,
   ...agendaTools,
+  ...portfolioTools,
 ];
 
 /** Build the registry from config, registering only adapters that are configured. */
@@ -56,6 +59,9 @@ export function buildContext(loaded: LoadedConfig): ServerContext {
         publicUrl: config.IMMICH_PUBLIC_URL,
       }),
     );
+  }
+  if (available.runner) {
+    registry.register(new RunnerAdapter({ baseUrl: config.RUNNER_URL! }));
   }
 
   const store = new TopicStore(join(config.DATA_DIR, 'topics.db'), registry);

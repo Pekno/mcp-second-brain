@@ -22,11 +22,11 @@ const schema = z.object({
   SCAN_AMOUNT: z.coerce.number().int().positive().default(30),
   SCAN_MAX_PAGES: z.coerce.number().int().positive().default(40),
   DASHBOARD_PORT: z.coerce.number().int().positive().default(8766),
-  /** Optional basic-auth password for the dashboard (user is `brain`). Empty = open on LAN. */
-  DASHBOARD_PASSWORD: z.string().default(''),
   /**
    * Credential-accepting endpoints (IG password, Claude code) refuse plain HTTP unless this
-   * is set — front the dashboard with the NPM/TLS proxy, or override for first-boot LAN setup.
+   * is set. The dashboard is reached only through brain-mcp's /ui/runner/ proxy, which
+   * forwards x-forwarded-proto from the TLS front (NPM) — override only for a first-boot
+   * setup while brain-mcp is still plain-HTTP LAN.
    */
   ALLOW_INSECURE_AUTH: z
     .string()

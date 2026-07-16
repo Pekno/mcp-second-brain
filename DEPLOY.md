@@ -70,8 +70,10 @@ brain-runner ops dashboard is additionally proxied at **`/ui/runner/`** behind t
 one gate for both surfaces. Because that page triggers jobs and accepts credentials, only an
 **unscoped** session may pass: a managed session gets `403` and never sees the GRAPH|JOBS navbar
 tabs (both pages share the SECOND BRAIN navbar; the proxied runner page renders it with JOBS
-active). With the proxy in place you can keep `:8766` LAN-only (or drop its NPM host entirely) —
-browser access rides the brain's TLS + OIDC.
+active). The runner publishes **no port of its own** — this proxy is the only way in, so browser
+access rides the brain's TLS + OIDC and the runner needs no password. Break-glass (IdP down,
+OAuth misconfigured): temporarily add a `ports:` mapping to `brain-runner` in the stack, fix,
+then remove it — while mapped, the dashboard is open to whatever can reach that bind address.
 
 `MCP_TRANSPORT=http` **requires** `OAUTH_ISSUER` + `OAUTH_RESOURCE` ([`config.ts`](src/config.ts)
 refuses to start otherwise). Always front the service with a TLS reverse proxy — the OAuth bearer must

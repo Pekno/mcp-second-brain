@@ -38,12 +38,12 @@ retry next cycle, nothing is lost.
      "persona": "Notes here are auto-generated from reel transcripts; wording may reflect transcription errors. The embedded mp4 is the ground truth." }
    ```
 
-2. **Sign in on the dashboard** — preferably at `https://<brain-host>/ui/runner/`, where
-   brain-mcp proxies it behind the `/ui` OIDC sign-in (needs `RUNNER_URL` on brain-mcp —
-   the compose file defaults it; unscoped sessions only, TLS comes with the brain's proxy).
-   Direct access at `http://<nas>:8766` also works (front with NPM/TLS like `/mcp`;
-   credential endpoints refuse plain HTTP unless `ALLOW_INSECURE_AUTH=true` — use that
-   only for first boot, then unset):
+2. **Sign in on the dashboard** — at `https://<brain-host>/ui/runner/`, where brain-mcp
+   proxies it behind the `/ui` OIDC sign-in (needs `RUNNER_URL` on brain-mcp — the compose
+   file defaults it; unscoped sessions only, TLS comes with the brain's proxy). The runner
+   publishes no port of its own, so this proxy is the ONLY way in — no dashboard password.
+   Credential endpoints refuse plain HTTP unless `ALLOW_INSECURE_AUTH=true` — use that only
+   for a first boot while brain-mcp is still plain-HTTP LAN, then unset:
    - **Claude** — "Sign in with Claude" → authorize on claude.ai → paste the one code
      Anthropic displays (their OAuth registers only localhost redirects, so the container
      can never catch the callback; that single paste is inherent). The token exchange uses

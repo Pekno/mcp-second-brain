@@ -20,6 +20,8 @@ const schema = z.object({
 
   // brain-runner ops dashboard (jobs, account sign-ins), proxied at /ui/runner behind the SAME
   // /ui sign-in — but only for an UNSCOPED session (a managed session never sees it). Unset = 404.
+  // Also enables the `runner` adapter: gather-only search over the runner's investment portfolio.
+  // The runner publishes no port of its own — this proxy is its only entry, so no password.
   RUNNER_URL: z.string().url().optional(), // e.g. http://brain-runner:8766
 
   // obsidian — point at the Local REST API plugin of an Obsidian you already run.
@@ -95,6 +97,7 @@ export interface AdapterAvailability {
   paperless: boolean;
   github: boolean;
   immich: boolean;
+  runner: boolean;
 }
 
 export interface LoadedConfig {
@@ -132,6 +135,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): LoadedConfig {
     paperless: Boolean(config.PAPERLESS_URL && config.PAPERLESS_TOKEN),
     github: Boolean(config.GITHUB_PAT && config.GITHUB_OWNER),
     immich: Boolean(config.IMMICH_API_URL && config.IMMICH_API_KEY),
+    runner: Boolean(config.RUNNER_URL),
   };
 
   return { config, available };

@@ -16,7 +16,8 @@ import { quotesJob } from './jobs/quotes.js';
 /**
  * brain-runner boot: the stack's LLM-runtime companion to brain-mcp. The MCP server
  * stays LLM-free by design (TDD §14); this container is the "external agentic runtime"
- * that design always assumed — now first-party, scheduled, and observable at :8766.
+ * that design always assumed — now first-party, scheduled, and observable via the
+ * dashboard brain-mcp proxies at /ui/runner/ (the runner publishes no port of its own).
  */
 const cfg = loadConfig();
 

@@ -45,6 +45,21 @@ export function snapshotsFromData(raw: string, date: string): Snapshot[] {
   return snapshots;
 }
 
+/** Section 1 of a report (Resume executif, <=5 lines) — surfaced under the dashboard's value chart. */
+export function summaryFromReport(report: string): string {
+  const lines = report.split('\n');
+  const start = lines.findIndex((l) => /r[eé]sum[eé] ex[eé]cutif/i.test(l));
+  if (start === -1) return '';
+  const body: string[] = [];
+  for (const line of lines.slice(start + 1)) {
+    if (/^#{1,6}\s/.test(line) || /^\s*\**\s*2[.)]\s/.test(line)) break; // next section
+    const t = line.trim();
+    if (t) body.push(t);
+    if (body.length >= 6) break;
+  }
+  return body.join('\n');
+}
+
 /** Conventions frontmatter + the report body — mirror of note.ts composeNote for reports. */
 export function composeReportNote(report: string, date: string, topicSlug: string): string {
   const frontmatter = yamlStringify({
@@ -112,6 +127,9 @@ export function investmentAuditJob(
       } catch {
         return { ok: false, items: 0, message: `claude run produced no reports/${today}.md` };
       }
+
+      const summary = summaryFromReport(report);
+      if (summary) db.setSetting('audit_summary', JSON.stringify({ date: today, text: summary }));
 
       // Deliberate clobber: a same-day "Run now" replaces the day's report.
       const notePath = `${cfg.INVEST_VAULT_FOLDER}/${today}_audit.md`;

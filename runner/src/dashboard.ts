@@ -9,7 +9,7 @@ import type { ClaudeAuth } from './claude.js';
 import { FAILURE_ALERT_THRESHOLD, type JobScheduler } from './scheduler.js';
 import { IgLoginSession, checkSession } from './ig.js';
 import type { Instrument, RunnerDb, RunRow, Transaction } from './db.js';
-import { derivePositions, positionViews, valueSeries } from './portfolio.js';
+import { composePortfolioJson, derivePositions, positionViews, valueSeries } from './portfolio.js';
 import type { PositionView, ValuePoint } from './portfolio.js';
 import { fetchYahooClose } from './yahoo.js';
 
@@ -35,15 +35,8 @@ export function buildDashboard(
   app.disable('x-powered-by');
   app.use(express.json({ limit: '16kb' }));
 
-  // Optional basic auth (user `brain`). LAN-only by deployment, but defense in depth is cheap.
-  if (cfg.DASHBOARD_PASSWORD) {
-    const expected = 'Basic ' + Buffer.from(`brain:${cfg.DASHBOARD_PASSWORD}`).toString('base64');
-    app.use((req: Request, res: Response, next: NextFunction) => {
-      if (req.headers.authorization === expected) return next();
-      res.set('WWW-Authenticate', 'Basic realm="brain-runner"').status(401).send('Auth required');
-    });
-  }
-
+  // No auth of its own: the runner publishes no port — the only way in is brain-mcp's
+  // /ui/runner/ proxy, which requires an unscoped OIDC session (see src/http.ts there).
   const isSecure = (req: Request): boolean =>
     req.secure || req.headers['x-forwarded-proto'] === 'https';
 
@@ -52,7 +45,7 @@ export function buildDashboard(
   const requireTls = (req: Request, res: Response, next: NextFunction): void => {
     if (isSecure(req) || cfg.ALLOW_INSECURE_AUTH) return next();
     res.status(403).json({
-      error: 'Credentials over plain HTTP refused. Front the dashboard with TLS (NPM) or set ALLOW_INSECURE_AUTH=true for first-boot LAN setup.',
+      error: 'Credentials over plain HTTP refused. Front brain-mcp with TLS (NPM) or set ALLOW_INSECURE_AUTH=true for first-boot LAN setup.',
     });
   };
 
@@ -167,7 +160,8 @@ export function buildDashboard(
 
   // --- Portfolio -----------------------------------------------------------------------
   // The investment ledger: instruments + transactions in, derived positions/PRU/value
-  // history out. Writes here carry no credentials, so basic auth suffices (no requireTls).
+  // history out. Writes here carry no credentials, so no requireTls — the OIDC-gated
+  // proxy (or brain-mcp's adapter, same network) is the only caller.
   const settingJson = (key: string, fallback: unknown): unknown => {
     try {
       return JSON.parse(db.getSetting(key) ?? '');
@@ -190,6 +184,12 @@ export function buildDashboard(
         transactions,
         positions: positionViews(instruments, transactions, snapshots),
         series: valueSeries(transactions, snapshots),
+        summary: (() => {
+          const raw = settingJson('audit_summary', null) as { date?: unknown; text?: unknown } | null;
+          return raw && typeof raw.date === 'string' && typeof raw.text === 'string' && raw.text
+            ? { date: raw.date, text: raw.text }
+            : undefined;
+        })(),
         settingsJson: JSON.stringify(
           {
             profile: settingJson('profile', {}),
@@ -201,6 +201,17 @@ export function buildDashboard(
         ),
       }),
     );
+  });
+
+  // Machine-readable portfolio for brain-mcp's `runner` adapter: the exact JSON the audit
+  // prompt reads, plus the value history the dashboard chart plots and the raw ledger rows
+  // (ids included — edit_transaction on the MCP side targets a row by id).
+  app.get('/portfolio.json', (_req: Request, res: Response) => {
+    res.json({
+      ...composePortfolioJson(db),
+      series: valueSeries(db.transactions(), db.snapshots()),
+      transactions: db.transactions(),
+    });
   });
 
   const TxBody = z.object({
@@ -919,6 +930,8 @@ interface PortfolioPageState {
   transactions: Transaction[];
   positions: PositionView[];
   series: ValuePoint[];
+  /** Latest audit's "Resume executif" (section 1) — rendered under the value chart. */
+  summary?: { date: string; text: string } | undefined;
   /** Pretty-printed {profile, reddit_subs, news_rss} for the settings textarea. */
   settingsJson: string;
 }
@@ -928,7 +941,7 @@ function chartSvg(series: ValuePoint[]): string {
   if (series.length < 2) {
     return `<div style="padding:34px 20px;text-align:center">
       <div style="font:600 13.5px/1.3 var(--sans);color:var(--tx2)">Not enough history yet</div>
-      <div style="font:500 12px/1.5 var(--sans);color:var(--tx3);margin-top:5px">The value chart appears once two audit runs have snapshotted quotes.</div>
+      <div style="font:500 12px/1.5 var(--sans);color:var(--tx3);margin-top:5px">The value chart appears once quotes have been snapshotted on two different days.</div>
     </div>`;
   }
   const W = 720, H = 210, L = 68, R = 18, T = 16, B = 30;
@@ -1025,9 +1038,13 @@ function renderPortfolioPage(s: PortfolioPageState): string {
 
   <section>
     <div class="sechead"><h2>Portfolio value</h2><span class="secmeta">${
-      last ? `${eur(last.total)} on ${esc(last.date)} · ${s.series.length} snapshots` : 'from daily audit snapshots'
+      last ? `${eur(last.total)} on ${esc(last.date)} · ${s.series.length} snapshots` : 'from daily quote snapshots'
     }</span></div>
     <div class="card">${chartSvg(s.series)}</div>
+    ${s.summary ? `<div class="card" style="margin-top:10px;padding:13px 18px">
+      <div style="font:600 10.5px/1 var(--sans);letter-spacing:.07em;text-transform:uppercase;color:var(--tx3)">Audit summary · ${esc(s.summary.date)}</div>
+      <div style="font:500 12.5px/1.65 var(--sans);color:var(--tx2);margin-top:7px;white-space:pre-line">${esc(s.summary.text)}</div>
+    </div>` : ''}
   </section>
 
   <section>
@@ -1158,7 +1175,7 @@ async function fillPrice(){
   const r=await fetch('portfolio/price?ticker='+encodeURIComponent(t)+'&date='+encodeURIComponent(d)).then(r=>r.json()).catch(()=>({}));
   if(typeof r.price!=='number'){$('tx-price-hint').textContent='';return}
   priceAuto=String(r.price);p.value=priceAuto;
-  $('tx-price-hint').textContent='close '+r.asOf+(r.source==='snapshot'?' · from audit snapshot':'');
+  $('tx-price-hint').textContent='close '+r.asOf+(r.source==='snapshot'?' · from local snapshot':'');
 }
 const show=(id,on)=>$(id)&&$(id).classList.toggle('hidden',!on);
 let matches=[],chosen=-1;

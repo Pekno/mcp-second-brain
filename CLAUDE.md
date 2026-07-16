@@ -185,6 +185,13 @@ These are tested in [`test/security.test.ts`](test/security.test.ts) and
 
 In scope: Obsidian read/write, Paperless + GitHub + Immich **read/gather** (Immich: photo search by
 recognized people / place / time + CLIP smart search via `search_photos`/`get_photo`), the
+brain-runner portfolio ([`src/adapters/runner.ts`](src/adapters/runner.ts)): **gather** via routed
+search over the runner's `/portfolio.json` (positions/PRU/quotes/value history) plus a bounded
+**ledger-write** tier via the source-specific tools in [`src/tools/portfolio.ts`](src/tools/portfolio.ts)
+(`get_portfolio` — the structured read incl. ledger-row ids — plus `record_transaction`,
+`edit_transaction` — confirm-gated per invariant #4 — and `upsert_instrument` incl. watchlist lines;
+add/edit only, deliberately NO delete or settings writes, and the runner re-validates every write; `external: false` deliberately: same-stack first-party service where the
+ledger originates, so `high` finance topics can route to it), the
 **tag-write tier** (Paperless + Immich: create + additively attach tags via `tag_resource`; Obsidian
 note tags), taxonomy with sub-topic
 hierarchy, routed search, per-topic (layered) personas, conventions, security, the **agenda tier**

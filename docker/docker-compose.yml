@@ -32,6 +32,9 @@ services:
       TOPIC_SCOPE_BY_AUDIENCE: ${TOPIC_SCOPE_BY_AUDIENCE:-}
       # brain-runner ops dashboard proxied at /ui/runner (unscoped /ui sessions only) —
       # same-stack DNS name; empty disables the proxy (and hides the JOBS link).
+      # RUNNER_URL also enables the `runner` adapter (gather-only portfolio search).
+      # The runner publishes no port: this proxy is its ONLY entry, so the OIDC session
+      # is its auth — no password of its own.
       RUNNER_URL: ${RUNNER_URL:-http://brain-runner:8766}
       OBSIDIAN_API_URL: ${OBSIDIAN_API_URL}
       OBSIDIAN_API_KEY: ${OBSIDIAN_API_KEY}
@@ -62,8 +65,10 @@ services:
     restart: unless-stopped
 
   # brain-runner: scheduled LLM-enrichment jobs (Instagram bookmark summarizer) + the
-  # auth/status dashboard at :8766. brain-mcp itself makes no LLM calls (TDD §14) — this
+  # auth/status dashboard. brain-mcp itself makes no LLM calls (TDD §14) — this
   # container is the "external agentic runtime" that design assumed, now first-party.
+  # NO published port: the dashboard is reachable ONLY through brain-mcp's /ui/runner/
+  # proxy (OIDC sign-in, unscoped sessions), so the runner needs no password of its own.
   # Claude billing is the SUBSCRIPTION: sign in via the dashboard (ANTHROPIC_API_KEY is
   # deliberately never set here). Instagram sign-in also happens on the dashboard; both
   # credentials persist only inside the runner-state volume.
@@ -78,9 +83,9 @@ services:
       WHISPER_MODEL: ${WHISPER_MODEL:-small} # `base` if the NAS CPU struggles
       INTERVAL_MINUTES: "240"
       JITTER_MINUTES: "60"
-      DASHBOARD_PASSWORD: ${RUNNER_DASHBOARD_PASSWORD:-}
-      # Credential endpoints refuse plain HTTP unless this is true — front :8766 with NPM/TLS
-      # like /mcp, or set it for first-boot setup from the LAN and unset it after.
+      # Credential endpoints refuse plain HTTP unless this is true. Behind NPM/TLS the
+      # proxy forwards x-forwarded-proto=https, so leave it unset; set it only for
+      # first-boot setup while brain-mcp is still plain-HTTP LAN, then unset it.
       ALLOW_INSECURE_AUTH: ${RUNNER_ALLOW_INSECURE_AUTH:-}
       NTFY_URL: ${NTFY_URL:-}
       NTFY_TOKEN: ${NTFY_TOKEN:-}
@@ -102,8 +107,7 @@ services:
       # priced between audit runs. Minutes between Yahoo fetches; 0 disables. Default 60.
       QUOTES_INTERVAL_MINUTES: ${QUOTES_INTERVAL_MINUTES:-60}
       TZ: ${TZ:-Europe/Paris}
-    ports:
-      - "${BIND_ADDR:-127.0.0.1}:8766:8766" # dashboard — same binding rules as :8765 above
+    # No ports: — docker-network-only. Browsers come in via brain-mcp's /ui/runner/ proxy.
     volumes:
       - runner-state:/state # claude token, IG session, runner.db, processed.json, staging
       - whisper-cache:/models # ggml model (~466 MB), downloaded on first run

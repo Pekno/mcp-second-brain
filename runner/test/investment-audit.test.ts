@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { composeReportNote, investmentAuditJob, snapshotsFromData } from '../src/jobs/investment-audit.js';
+import { composeReportNote, investmentAuditJob, snapshotsFromData, summaryFromReport } from '../src/jobs/investment-audit.js';
 import { loadConfig } from '../src/config.js';
 import { ClaudeAuth } from '../src/claude.js';
 import { RunnerDb } from '../src/db.js';
@@ -71,6 +71,30 @@ describe('snapshotsFromData', () => {
     ]);
     expect(snapshotsFromData('{nope', '2026-07-16')).toEqual([]);
     expect(snapshotsFromData('{}', '2026-07-16')).toEqual([]);
+  });
+});
+
+describe('summaryFromReport', () => {
+  it('extracts section 1 up to the next section, blank lines dropped', () => {
+    const report = [
+      '# Audit portefeuille — 2026-07-16',
+      '',
+      '## 1. Resume executif',
+      '',
+      "Prochaine meilleure action : rien a faire aujourd'hui.",
+      'Le portefeuille progresse de 0,4 %.',
+      '',
+      '## 2. Mes positions aujourd’hui',
+      'PSP5 …',
+    ].join('\n');
+    expect(summaryFromReport(report)).toBe(
+      "Prochaine meilleure action : rien a faire aujourd'hui.\nLe portefeuille progresse de 0,4 %.",
+    );
+  });
+
+  it('handles plain numbered headings, accents, and a missing section', () => {
+    expect(summaryFromReport('1. Résumé exécutif\nRAS.\n2. Mes positions\nx')).toBe('RAS.');
+    expect(summaryFromReport('no sections here')).toBe('');
   });
 });
 

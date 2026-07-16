@@ -186,8 +186,6 @@ async function handle(
     const headers: Record<string, string> = { 'x-brain-graph-url': '/ui' };
     if (req.headers['content-type']) headers['content-type'] = String(req.headers['content-type']);
     if (req.headers['x-forwarded-proto']) headers['x-forwarded-proto'] = String(req.headers['x-forwarded-proto']);
-    // Pass basic-auth through so a DASHBOARD_PASSWORD-protected runner still works via the proxy.
-    if (req.headers.authorization) headers['authorization'] = req.headers.authorization;
     try {
       const upstream = await fetch(target, {
         method,
