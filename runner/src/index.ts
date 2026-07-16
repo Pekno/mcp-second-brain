@@ -11,6 +11,7 @@ import type { JobStatus } from './jobs/types.js';
 import { instagramBookmarksJob } from './jobs/instagram-bookmarks.js';
 import { dailyBriefingJob } from './jobs/daily-briefing.js';
 import { investmentAuditJob } from './jobs/investment-audit.js';
+import { quotesJob } from './jobs/quotes.js';
 
 /**
  * brain-runner boot: the stack's LLM-runtime companion to brain-mcp. The MCP server
@@ -30,6 +31,8 @@ scheduler.register(instagramBookmarksJob(cfg, vault, auth));
 // Jobs #2/#3 exist only when scheduled — set their HH:MM env to enable.
 if (cfg.BRIEFING_TIME) scheduler.register(dailyBriefingJob(cfg, auth));
 if (cfg.INVEST_TIME) scheduler.register(investmentAuditJob(cfg, vault, auth, db));
+// Job #4 is deterministic (no Claude) and self-dormant without instruments — on unless disabled.
+if (cfg.QUOTES_INTERVAL_MINUTES > 0) scheduler.register(quotesJob(cfg, db));
 
 const app = buildDashboard(cfg, auth, scheduler, db);
 app.listen(cfg.DASHBOARD_PORT, () => {

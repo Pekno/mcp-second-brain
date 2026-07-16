@@ -68,6 +68,16 @@ export function valueSeries(transactions: Transaction[], snapshots: Snapshot[]):
   return points;
 }
 
+/** Latest snapshot per ticker (by date) — the "current quote" both views join against. */
+function latestByTicker(snapshots: Snapshot[]): Map<string, Snapshot> {
+  const latest = new Map<string, Snapshot>();
+  for (const s of snapshots) {
+    const prev = latest.get(s.ticker);
+    if (!prev || s.date > prev.date) latest.set(s.ticker, s);
+  }
+  return latest;
+}
+
 export interface PositionView extends Position {
   name: string;
   bucket: string;
@@ -86,11 +96,7 @@ export function positionViews(
   snapshots: Snapshot[],
 ): PositionView[] {
   const positions = derivePositions(transactions);
-  const latest = new Map<string, Snapshot>();
-  for (const s of snapshots) {
-    const prev = latest.get(s.ticker);
-    if (!prev || s.date > prev.date) latest.set(s.ticker, s);
-  }
+  const latest = latestByTicker(snapshots);
   return instruments.map((i) => {
     const p = positions.get(i.ticker) ?? { ticker: i.ticker, quantity: 0, pru: null, detenu: false };
     const snap = latest.get(i.ticker) ?? null;
@@ -124,12 +130,14 @@ export function composePortfolioJson(db: RunnerDb): Record<string, unknown> {
   };
   const profile = parse('profile', {}) as Record<string, unknown>;
   const positions = derivePositions(db.transactions());
+  const latest = latestByTicker(db.snapshots());
   const round3 = (n: number): number => Math.round(n * 1000) / 1000;
   return {
     ...profile,
     positions: db.instruments().map((i) => {
       const p = positions.get(i.ticker);
       const held = (p?.quantity ?? 0) > 0;
+      const snap = latest.get(i.ticker);
       return {
         ticker: i.ticker,
         name: i.name,
@@ -140,6 +148,8 @@ export function composePortfolioJson(db: RunnerDb): Record<string, unknown> {
         detenu: held,
         quantite: held ? round3(p!.quantity) : null,
         pru: held && p!.pru !== null ? round3(p!.pru) : null,
+        // Pre-collected by the quotes job — the audit agent copies it and only re-fetches gaps.
+        quote: snap ? { price: snap.price, currency: snap.currency, as_of: snap.date, source: snap.source } : null,
       };
     }),
     reddit_subs: parse('reddit_subs', []),

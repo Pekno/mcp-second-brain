@@ -139,6 +139,25 @@ describe('portfolio endpoints', () => {
     expect(badDate.status).toBe(400);
   });
 
+  it('edits a transaction in place; sell check excludes the edited tx itself', async () => {
+    const tx = db.transactions().find((t) => t.ticker === 'PSP5')!;
+    // Turn the 61-share buy into a 61-share sell: held-check must not count the old buy.
+    const flip = await post(`/portfolio/tx/${tx.id}`, { at: tx.at, ticker: 'PSP5', side: 'sell', quantity: 61, unitPrice: 60 });
+    expect(flip.status).toBe(400); // nothing else held → oversell
+
+    const countBefore = db.transactions().length;
+    const edit = await post(`/portfolio/tx/${tx.id}`, { at: '2026-07-10', ticker: 'PSP5', side: 'buy', quantity: 50, unitPrice: 52, note: 'fixed' });
+    expect(edit.status).toBe(200);
+    const after = db.transactions().find((t) => t.id === tx.id)!;
+    expect(after).toMatchObject({ at: '2026-07-10', quantity: 50, unitPrice: 52, note: 'fixed' });
+    expect(db.transactions()).toHaveLength(countBefore); // updated, not duplicated
+
+    expect((await post('/portfolio/tx/9999', { at: '2026-07-10', ticker: 'PSP5', side: 'buy', quantity: 1, unitPrice: 1 })).status).toBe(404);
+    // Restore the ledger the later tests (price lookup) assume.
+    const back = await post(`/portfolio/tx/${tx.id}`, { at: tx.at, ticker: 'PSP5', side: 'buy', quantity: 61, unitPrice: 51.984 });
+    expect(back.status).toBe(200);
+  });
+
   it('price lookup: last close at/before the date; snapshot fallback when Yahoo is blocked', async () => {
     // PSP5 chart has closes on 07-14 (50), 07-15 (51.5), 07-17 (99): a 07-16 tx gets 07-15's close.
     const yahoo = await fetch(`${base}/portfolio/price?ticker=PSP5&date=2026-07-16`);

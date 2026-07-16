@@ -218,6 +218,16 @@ export class RunnerDb {
     return Number(res.lastInsertRowid);
   }
 
+  updateTransaction(t: Transaction): boolean {
+    const res = this.db
+      .prepare(
+        `UPDATE transactions SET at=@at, ticker=@ticker, side=@side, quantity=@quantity,
+           unit_price=@unitPrice, fees=@fees, note=@note WHERE id=@id`,
+      )
+      .run(t);
+    return res.changes > 0;
+  }
+
   snapshots(): Snapshot[] {
     return this.db.prepare('SELECT * FROM snapshots ORDER BY date, ticker').all() as Snapshot[];
   }

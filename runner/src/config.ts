@@ -59,6 +59,12 @@ const schema = z.object({
   INVEST_VAULT_FOLDER: z.string().default('Finance/Investments'),
   /** Topic slug stamped into the reports' `domain:` frontmatter — register via create_topic. */
   INVEST_TOPIC_SLUG: z.string().default('finance/investments'),
+  /**
+   * Deterministic Yahoo quote poller (job #4): minutes between fetches, 0 = disabled.
+   * On by default — it is free (no Claude) and dormant while no instrument has a
+   * yahoo_symbol; the daily audit agent stays the fallback quote source.
+   */
+  QUOTES_INTERVAL_MINUTES: z.coerce.number().int().nonnegative().default(60),
 });
 
 export type RunnerConfig = z.infer<typeof schema>;

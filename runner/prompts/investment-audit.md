@@ -6,19 +6,25 @@ promets rien. Travaille dans le dossier courant : `portfolio.json` (le
 portefeuille et le profil de l'utilisateur), `data/` (les faits collectes,
 un JSON date par jour) et `reports/` (les rapports precedents).
 
-## Etape 1 — Collecte des faits (par l'agent, via le web)
-Il n'y a PAS de collecteur automatique : c'est toi qui recuperes les faits du
-jour avec tes outils WebSearch / WebFetch. (L'IP du serveur est souvent bloquee
-par Yahoo, Reddit et la presse ; tes outils web, eux, passent par une autre
-infrastructure et ne sont generalement PAS bloques — c'est pour ca que la
-collecte se fait par l'agent.)
+## Etape 1 — Collecte des faits
+Les cours sont deja PRE-COLLECTES : un collecteur automatique (Yahoo Finance,
+cote serveur) tourne toute la journee et alimente `portfolio.json` — chaque
+position y porte un objet `quote` (`price`, `currency`, `as_of`, `source`)
+avec le dernier cours connu. Le reste (Reddit, news, veille web) reste a
+recuperer par toi via WebSearch / WebFetch.
 
 Lis d'abord `portfolio.json`, puis renseigne `data/AAAA-MM-JJ.json` :
 
-- **Cours** : pour CHAQUE position, recupere le dernier cours de cloture, la
-  variation en %, la devise et la DATE du cours, depuis une source financiere
-  primaire et coherente par ticker (page Yahoo Finance `yahoo_symbol`,
-  Boursorama, JustETF...). Note l'URL source et l'horodatage de recuperation.
+- **Cours** : recopie pour chaque position le `quote` pre-collecte de
+  `portfolio.json` dans la cle `quotes` du JSON du jour (price, currency,
+  as_of, source ; `change_pct` est optionnel — laisse-le null si tu ne
+  recollectes pas). NE recollecte PAS un cours deja present et frais. Ne
+  recupere un cours via WebSearch / WebFetch QUE si le `quote` d'une position
+  est absent (`null`) ou perime — `as_of` anterieur au dernier jour de bourse
+  (la veille ouvree) : le collecteur serveur est parfois bloque par Yahoo, tu
+  es le filet de securite. Pour ces cours recollectes seulement, note l'URL
+  source et l'horodatage de recuperation. Si ni le pre-collecte ni le web ne
+  donnent une valeur propre : `"status": "indisponible"` et `price: null`.
 - **Reddit** : pour chaque sub de `reddit_subs`, recupere les sujets "hot" du
   jour (titres, lien ; score/nombre de commentaires seulement si tu les vois
   reellement sur la page — sinon laisse-les nuls, ne les invente pas).
@@ -50,7 +56,9 @@ Forme indicative du JSON (adapte au besoin, mais garde la provenance) :
 
 **Discipline absolue sur les chiffres** (regle non negociable) : tout chiffre
 ecrit dans le JSON doit provenir d'une source verifiable, datee, et dont l'URL
-est notee. Si tu ne peux pas obtenir une valeur propre pour une position, mets
+est notee. Les cours pre-collectes de `portfolio.json` satisfont cette regle
+(source et date `as_of` fournies par le collecteur) — recopie-les tels quels.
+Si tu ne peux pas obtenir une valeur propre pour une position, mets
 `"status": "indisponible"` et `price: null` ; tu ecriras "Donnees insuffisantes"
 dans le rapport. JAMAIS de cours estime, plausible ou interpole.
 

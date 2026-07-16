@@ -11,6 +11,7 @@ import { IgLoginSession, checkSession } from './ig.js';
 import type { Instrument, RunnerDb, RunRow, Transaction } from './db.js';
 import { derivePositions, positionViews, valueSeries } from './portfolio.js';
 import type { PositionView, ValuePoint } from './portfolio.js';
+import { fetchYahooClose } from './yahoo.js';
 
 /**
  * The shared status + auth page — the one browser-facing surface of the runner. Both
@@ -212,26 +213,52 @@ export function buildDashboard(
     note: z.string().default(''),
   });
 
+  // Shared add/edit checks; excludeId keeps an edited sell from counting itself as held.
+  const txError = (t: z.infer<typeof TxBody>, excludeId?: number): string | null => {
+    if (!db.instruments().some((i) => i.ticker === t.ticker)) {
+      return `Unknown instrument '${t.ticker}' — add it below first.`;
+    }
+    if (t.side === 'sell') {
+      const held =
+        derivePositions(db.transactions().filter((x) => x.id !== excludeId)).get(t.ticker)?.quantity ?? 0;
+      if (t.quantity > held) return `Cannot sell ${t.quantity} ${t.ticker}: only ${held} held.`;
+    }
+    return null;
+  };
+
   app.post('/portfolio/tx', (req: Request, res: Response) => {
     const parsed = TxBody.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ') });
       return;
     }
-    const t = parsed.data;
-    if (!db.instruments().some((i) => i.ticker === t.ticker)) {
-      res.status(400).json({ error: `Unknown instrument '${t.ticker}' — add it below first.` });
+    const err = txError(parsed.data);
+    if (err) {
+      res.status(400).json({ error: err });
       return;
     }
-    if (t.side === 'sell') {
-      const held = derivePositions(db.transactions()).get(t.ticker)?.quantity ?? 0;
-      if (t.quantity > held) {
-        res.status(400).json({ error: `Cannot sell ${t.quantity} ${t.ticker}: only ${held} held.` });
-        return;
-      }
+    db.addTransaction(parsed.data);
+    log.info('transaction recorded', { ticker: parsed.data.ticker, side: parsed.data.side, quantity: parsed.data.quantity });
+    res.json({ ok: true });
+  });
+
+  app.post('/portfolio/tx/:id', (req: Request, res: Response) => {
+    const id = Number(req.params.id);
+    const parsed = TxBody.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ') });
+      return;
     }
-    db.addTransaction(t);
-    log.info('transaction recorded', { ticker: t.ticker, side: t.side, quantity: t.quantity });
+    const err = txError(parsed.data, id);
+    if (err) {
+      res.status(400).json({ error: err });
+      return;
+    }
+    if (!db.updateTransaction({ id, ...parsed.data })) {
+      res.status(404).json({ error: `Transaction #${id} not found.` });
+      return;
+    }
+    log.info('transaction updated', { id, ticker: parsed.data.ticker, side: parsed.data.side, quantity: parsed.data.quantity });
     res.json({ ok: true });
   });
 
@@ -287,35 +314,10 @@ export function buildDashboard(
       res.status(404).json({ error: `Unknown instrument '${ticker}'.` });
       return;
     }
-    const end = Date.parse(`${date}T23:59:59Z`);
     try {
       if (!instr.yahooSymbol) throw new Error('no yahoo symbol on this instrument');
-      // 8-day window so weekends/holidays still yield the previous close.
-      const start = Math.floor((end - 8 * 86_400_000) / 1000);
-      const r = await lookupFetch(
-        `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(instr.yahooSymbol)}?period1=${start}&period2=${Math.floor(end / 1000)}&interval=1d`,
-        { headers: { 'User-Agent': 'Mozilla/5.0' } },
-      );
-      if (!r.ok) throw new Error(`Yahoo chart HTTP ${r.status}`);
-      const data = (await r.json()) as {
-        chart?: { result?: Array<{ timestamp?: number[]; indicators?: { quote?: Array<{ close?: Array<number | null> }> }; meta?: { currency?: string } }> };
-      };
-      const chart = data.chart?.result?.[0];
-      const ts = chart?.timestamp ?? [];
-      const closes = chart?.indicators?.quote?.[0]?.close ?? [];
-      let best: { t: number; c: number } | null = null;
-      for (let i = 0; i < ts.length; i++) {
-        const c = closes[i];
-        const t = ts[i];
-        if (typeof c === 'number' && t !== undefined && t * 1000 <= end) best = { t, c };
-      }
-      if (!best) throw new Error('no close in window');
-      res.json({
-        price: Math.round(best.c * 10_000) / 10_000,
-        asOf: new Date(best.t * 1000).toISOString().slice(0, 10),
-        currency: chart?.meta?.currency ?? 'EUR',
-        source: 'yahoo',
-      });
+      const q = await fetchYahooClose(instr.yahooSymbol, date, lookupFetch);
+      res.json({ price: q.price, asOf: q.asOf, currency: q.currency, source: 'yahoo' });
     } catch (e) {
       const snap = db
         .snapshots()
@@ -1004,6 +1006,7 @@ function renderPortfolioPage(s: PortfolioPageState): string {
       <td class="num">${eur(t.unitPrice)}</td>
       <td class="num">${t.fees ? eur(t.fees) : '—'}</td>
       <td style="color:var(--tx3)">${esc(t.note)}</td>
+      <td class="num"><button class="btn" style="padding:2px 9px" title="Edit in the form above" data-tx="${esc(JSON.stringify(t))}" onclick="editTx(this)">✎</button></td>
     </tr>`,
     )
     .join('');
@@ -1053,7 +1056,10 @@ function renderPortfolioPage(s: PortfolioPageState): string {
         <div class="field"><label>Fees €</label><input id="tx-fees" class="input" type="number" min="0" step="any" placeholder="0"></div>
       </div>
       <div class="field" style="margin-top:10px"><label>Note (optional)</label><input id="tx-note" class="input" placeholder="ex: renforcement mensuel"></div>
-      <button class="cta" style="margin-top:12px" onclick="addTx()">Add transaction</button>
+      <div style="display:flex;gap:8px;margin-top:12px">
+        <button id="tx-btn" class="cta" onclick="addTx()">Add transaction</button>
+        <button id="tx-cancel" class="btn hidden" onclick="refresh()">Cancel edit</button>
+      </div>
       <div id="tx-msg" class="msg"></div>
     </section>
 
@@ -1101,7 +1107,7 @@ function renderPortfolioPage(s: PortfolioPageState): string {
     <div class="card scroll">${
       s.transactions.length
         ? `<table class="grid"><thead><tr>
-            <th>Date</th><th>Side</th><th>Ticker</th><th class="num">Qty</th><th class="num">Unit price</th><th class="num">Fees</th><th>Note</th>
+            <th>Date</th><th>Side</th><th>Ticker</th><th class="num">Qty</th><th class="num">Unit price</th><th class="num">Fees</th><th>Note</th><th></th>
           </tr></thead><tbody>${txRows}</tbody></table>`
         : `<div style="padding:34px 20px;text-align:center">
             <div style="font:600 13.5px/1.3 var(--sans);color:var(--tx2)">No transactions yet</div>
@@ -1130,10 +1136,19 @@ const refresh=()=>location.reload();
 function setGlyph(){var b=$('theme-btn');if(b)b.textContent=document.documentElement.getAttribute('data-theme')==='dark'?'☀':'☾'}
 function toggleTheme(){var r=document.documentElement,t=r.getAttribute('data-theme')==='dark'?'light':'dark';r.setAttribute('data-theme',t);try{localStorage.setItem('br-theme',t)}catch(e){}setGlyph()}
 function toggleFb(id){$(id).classList.toggle('hidden');$(id+'-btn').classList.toggle('open')}
+let editId=null;
 async function addTx(){
-  const r=await post('portfolio/tx',{at:$('tx-at').value,ticker:$('tx-ticker').value,side:$('tx-side').value,
+  const r=await post('portfolio/tx'+(editId?'/'+editId:''),{at:$('tx-at').value,ticker:$('tx-ticker').value,side:$('tx-side').value,
     quantity:$('tx-qty').value,unitPrice:$('tx-price').value,fees:$('tx-fees').value||0,note:$('tx-note').value});
   if(r.ok)refresh();else $('tx-msg').textContent=r.error||'failed';
+}
+function editTx(btn){
+  const t=JSON.parse(btn.dataset.tx);
+  editId=t.id;
+  $('tx-at').value=t.at;$('tx-ticker').value=t.ticker;$('tx-side').value=t.side;
+  $('tx-qty').value=t.quantity;$('tx-price').value=t.unitPrice;$('tx-fees').value=t.fees||'';$('tx-note').value=t.note;
+  $('tx-btn').textContent='Save transaction';$('tx-cancel').classList.remove('hidden');$('tx-msg').textContent='';
+  $('tx-btn').scrollIntoView({block:'center',behavior:'smooth'});
 }
 let priceAuto='';
 async function fillPrice(){

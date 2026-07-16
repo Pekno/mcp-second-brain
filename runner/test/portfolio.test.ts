@@ -109,6 +109,9 @@ describe('composePortfolioJson', () => {
     db.upsertInstrument({ ticker: 'PSP5', name: 'Amundi PEA S&P 500', isin: 'FR0011871128', yahooSymbol: 'PSP5.PA', bucket: 'US', role: 'coeur US', watch: 0 });
     db.upsertInstrument({ ticker: 'WSEM', name: 'Some piste', isin: '', yahooSymbol: 'WSEM.PA', bucket: 'Europe', role: 'piste', watch: 1 });
     db.addTransaction({ at: '2026-01-05', ticker: 'PSP5', side: 'buy', quantity: 61, unitPrice: 51.984, fees: 0, note: '' });
+    // Two snapshots: the quote fed to the agent must be the latest one.
+    db.upsertSnapshot({ date: '2026-01-09', ticker: 'PSP5', price: 51.2, currency: 'EUR', source: 'yahoo' });
+    db.upsertSnapshot({ date: '2026-01-10', ticker: 'PSP5', price: 52.75, currency: 'EUR', source: 'yahoo' });
 
     const json = composePortfolioJson(db) as {
       currency: string;
@@ -124,7 +127,8 @@ describe('composePortfolioJson', () => {
 
     const held = json.positions.find((p) => p.ticker === 'PSP5')!;
     expect(held).toMatchObject({ detenu: true, quantite: 61, pru: 51.984, yahoo_symbol: 'PSP5.PA', bucket: 'US' });
+    expect(held.quote).toEqual({ price: 52.75, currency: 'EUR', as_of: '2026-01-10', source: 'yahoo' });
     const piste = json.positions.find((p) => p.ticker === 'WSEM')!;
-    expect(piste).toMatchObject({ detenu: false, quantite: null, pru: null });
+    expect(piste).toMatchObject({ detenu: false, quantite: null, pru: null, quote: null });
   });
 });
