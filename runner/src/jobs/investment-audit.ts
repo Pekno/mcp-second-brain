@@ -5,6 +5,7 @@ import type { Job, JobResult } from './types.js';
 import { runClaude } from '../claude.js';
 import type { ClaudeAuth } from '../claude.js';
 import { normalizeTag } from '../note.js';
+import { notify } from '../scheduler.js';
 import { composePortfolioJson } from '../portfolio.js';
 import type { RunnerDb, Snapshot } from '../db.js';
 import type { VaultClient } from '../vault.js';
@@ -116,6 +117,14 @@ export function investmentAuditJob(
       const notePath = `${cfg.INVEST_VAULT_FOLDER}/${today}_audit.md`;
       await vault.putNote(notePath, composeReportNote(report, today, cfg.INVEST_TOPIC_SLUG));
       log.info('audit note written', { note: notePath });
+      await notify(
+        { url: cfg.NTFY_URL, token: cfg.NTFY_TOKEN },
+        `Audit portefeuille — ${today}`,
+        // ntfy shows ~4 KB inline; the full report lives in the vault note anyway.
+        report.trim().slice(0, 4000),
+        fetch,
+        'brain,chart_with_upwards_trend',
+      );
       return { ok: true, items: 1, notes: [notePath] };
     },
   };
