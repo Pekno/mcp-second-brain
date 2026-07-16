@@ -2,12 +2,15 @@ import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
+import { z } from 'zod';
 import { log } from './log.js';
 import type { RunnerConfig } from './config.js';
 import type { ClaudeAuth } from './claude.js';
 import { FAILURE_ALERT_THRESHOLD, type JobScheduler } from './scheduler.js';
-import { RECENT_NOTES_CAP } from './jobs/types.js';
 import { IgLoginSession, checkSession } from './ig.js';
+import type { Instrument, RunnerDb, RunRow, Transaction } from './db.js';
+import { derivePositions, positionViews, valueSeries } from './portfolio.js';
+import type { PositionView, ValuePoint } from './portfolio.js';
 
 /**
  * The shared status + auth page — the one browser-facing surface of the runner. Both
@@ -24,6 +27,8 @@ export function buildDashboard(
   cfg: RunnerConfig,
   auth: ClaudeAuth,
   scheduler: JobScheduler,
+  db: RunnerDb,
+  lookupFetch: typeof fetch = fetch,
 ): express.Express {
   const app = express();
   app.disable('x-powered-by');
@@ -64,6 +69,7 @@ export function buildDashboard(
       graphUrl: typeof graphHeader === 'string' ? graphHeader : undefined,
       credsAllowed: isSecure(req) || cfg.ALLOW_INSECURE_AUTH,
       jobs: scheduler.snapshot(),
+      runs: db.latestRuns(200),
       claude: token
         ? {
             signedIn: true,
@@ -158,6 +164,221 @@ export function buildDashboard(
     res.status(started ? 202 : 409).json({ started });
   });
 
+  // --- Portfolio -----------------------------------------------------------------------
+  // The investment ledger: instruments + transactions in, derived positions/PRU/value
+  // history out. Writes here carry no credentials, so basic auth suffices (no requireTls).
+  const settingJson = (key: string, fallback: unknown): unknown => {
+    try {
+      return JSON.parse(db.getSetting(key) ?? '');
+    } catch {
+      return fallback;
+    }
+  };
+
+  app.get('/portfolio', (req: Request, res: Response) => {
+    const graphHeader = req.headers['x-brain-graph-url'];
+    const instruments = db.instruments();
+    const transactions = db.transactions();
+    const snapshots = db.snapshots();
+    res.type('html').send(
+      renderPortfolioPage({
+        host: req.headers.host ?? `brain-runner:${cfg.DASHBOARD_PORT}`,
+        graphUrl: typeof graphHeader === 'string' ? graphHeader : undefined,
+        credsAllowed: isSecure(req) || cfg.ALLOW_INSECURE_AUTH,
+        instruments,
+        transactions,
+        positions: positionViews(instruments, transactions, snapshots),
+        series: valueSeries(transactions, snapshots),
+        settingsJson: JSON.stringify(
+          {
+            profile: settingJson('profile', {}),
+            reddit_subs: settingJson('reddit_subs', []),
+            news_rss: settingJson('news_rss', []),
+          },
+          null,
+          2,
+        ),
+      }),
+    );
+  });
+
+  const TxBody = z.object({
+    at: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'date must be YYYY-MM-DD'),
+    ticker: z.string().min(1),
+    side: z.enum(['buy', 'sell']),
+    quantity: z.coerce.number().positive(),
+    unitPrice: z.coerce.number().nonnegative(),
+    fees: z.coerce.number().nonnegative().default(0),
+    note: z.string().default(''),
+  });
+
+  app.post('/portfolio/tx', (req: Request, res: Response) => {
+    const parsed = TxBody.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ') });
+      return;
+    }
+    const t = parsed.data;
+    if (!db.instruments().some((i) => i.ticker === t.ticker)) {
+      res.status(400).json({ error: `Unknown instrument '${t.ticker}' — add it below first.` });
+      return;
+    }
+    if (t.side === 'sell') {
+      const held = derivePositions(db.transactions()).get(t.ticker)?.quantity ?? 0;
+      if (t.quantity > held) {
+        res.status(400).json({ error: `Cannot sell ${t.quantity} ${t.ticker}: only ${held} held.` });
+        return;
+      }
+    }
+    db.addTransaction(t);
+    log.info('transaction recorded', { ticker: t.ticker, side: t.side, quantity: t.quantity });
+    res.json({ ok: true });
+  });
+
+  // ISIN → listing lookup via Yahoo Finance search, so instruments are added from the
+  // authoritative identifier instead of hand-typed symbols. Fields stay editable client-side:
+  // when Yahoo blocks the server IP (it sometimes does), manual entry still works.
+  app.get('/portfolio/lookup', async (req: Request, res: Response) => {
+    const isin = String(req.query.isin ?? '').trim().toUpperCase();
+    if (!/^[A-Z]{2}[A-Z0-9]{9}[0-9]$/.test(isin)) {
+      res.status(400).json({ error: `'${isin}' is not an ISIN (12 chars, e.g. FR0011871128).` });
+      return;
+    }
+    try {
+      const r = await lookupFetch(
+        `https://query1.finance.yahoo.com/v1/finance/search?q=${isin}&quotesCount=6&newsCount=0`,
+        { headers: { 'User-Agent': 'Mozilla/5.0' } },
+      );
+      if (!r.ok) throw new Error(`Yahoo search HTTP ${r.status}`);
+      const data = (await r.json()) as {
+        quotes?: Array<{ symbol?: string; shortname?: string; longname?: string; exchDisp?: string; exchange?: string; quoteType?: string }>;
+      };
+      const results = (data.quotes ?? [])
+        .filter((q) => q.symbol)
+        .map((q) => ({
+          symbol: q.symbol as string,
+          name: q.longname || q.shortname || '',
+          exchange: q.exchDisp || q.exchange || '',
+          type: q.quoteType || '',
+        }))
+        // Euronext Paris first — the PEA-relevant listing when an ISIN trades on several venues.
+        .sort((a, b) => Number(b.symbol.endsWith('.PA')) - Number(a.symbol.endsWith('.PA')));
+      if (results.length === 0) {
+        res.status(404).json({ error: `No listing found for ${isin}.` });
+        return;
+      }
+      res.json({ isin, results });
+    } catch (e) {
+      res.status(502).json({ error: `Lookup failed (${(e as Error).message}) — fill the fields manually.` });
+    }
+  });
+
+  // Closing price of an instrument on (or last trading day before) a date — the tx form's
+  // unit-price default. Yahoo daily chart first; the local snapshot table as fallback.
+  app.get('/portfolio/price', async (req: Request, res: Response) => {
+    const ticker = String(req.query.ticker ?? '').trim().toUpperCase();
+    const date = String(req.query.date ?? '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      res.status(400).json({ error: 'date must be YYYY-MM-DD' });
+      return;
+    }
+    const instr = db.instruments().find((i) => i.ticker === ticker);
+    if (!instr) {
+      res.status(404).json({ error: `Unknown instrument '${ticker}'.` });
+      return;
+    }
+    const end = Date.parse(`${date}T23:59:59Z`);
+    try {
+      if (!instr.yahooSymbol) throw new Error('no yahoo symbol on this instrument');
+      // 8-day window so weekends/holidays still yield the previous close.
+      const start = Math.floor((end - 8 * 86_400_000) / 1000);
+      const r = await lookupFetch(
+        `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(instr.yahooSymbol)}?period1=${start}&period2=${Math.floor(end / 1000)}&interval=1d`,
+        { headers: { 'User-Agent': 'Mozilla/5.0' } },
+      );
+      if (!r.ok) throw new Error(`Yahoo chart HTTP ${r.status}`);
+      const data = (await r.json()) as {
+        chart?: { result?: Array<{ timestamp?: number[]; indicators?: { quote?: Array<{ close?: Array<number | null> }> }; meta?: { currency?: string } }> };
+      };
+      const chart = data.chart?.result?.[0];
+      const ts = chart?.timestamp ?? [];
+      const closes = chart?.indicators?.quote?.[0]?.close ?? [];
+      let best: { t: number; c: number } | null = null;
+      for (let i = 0; i < ts.length; i++) {
+        const c = closes[i];
+        const t = ts[i];
+        if (typeof c === 'number' && t !== undefined && t * 1000 <= end) best = { t, c };
+      }
+      if (!best) throw new Error('no close in window');
+      res.json({
+        price: Math.round(best.c * 10_000) / 10_000,
+        asOf: new Date(best.t * 1000).toISOString().slice(0, 10),
+        currency: chart?.meta?.currency ?? 'EUR',
+        source: 'yahoo',
+      });
+    } catch (e) {
+      const snap = db
+        .snapshots()
+        .filter((s) => s.ticker === ticker && s.date <= date)
+        .sort((a, b) => a.date.localeCompare(b.date))
+        .pop();
+      if (snap) {
+        res.json({ price: snap.price, asOf: snap.date, currency: snap.currency, source: 'snapshot' });
+        return;
+      }
+      res.status(502).json({ error: `No price found (${(e as Error).message}).` });
+    }
+  });
+
+  const InstrumentBody = z.object({
+    ticker: z.string().min(1).max(16),
+    name: z.string().min(1),
+    isin: z.string().default(''),
+    yahooSymbol: z.string().default(''),
+    /** Free grouping label — allocation benchmarks are the profile's business, not the app's. */
+    bucket: z.string().max(40).default(''),
+    role: z.string().default(''),
+    watch: z.boolean().default(false),
+  });
+
+  app.post('/portfolio/instrument', (req: Request, res: Response) => {
+    const parsed = InstrumentBody.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ') });
+      return;
+    }
+    const i = parsed.data;
+    db.upsertInstrument({ ...i, ticker: i.ticker.toUpperCase().trim(), watch: i.watch ? 1 : 0 });
+    log.info('instrument upserted', { ticker: i.ticker });
+    res.json({ ok: true });
+  });
+
+  const SettingsBody = z.object({
+    profile: z.record(z.unknown()),
+    reddit_subs: z.array(z.string()),
+    news_rss: z.array(z.string()),
+  });
+
+  app.post('/portfolio/settings', (req: Request, res: Response) => {
+    let raw: unknown;
+    try {
+      raw = JSON.parse(String((req.body as { settings?: string }).settings ?? ''));
+    } catch {
+      res.status(400).json({ error: 'Settings must be valid JSON.' });
+      return;
+    }
+    const parsed = SettingsBody.safeParse(raw);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ') });
+      return;
+    }
+    db.setSetting('profile', JSON.stringify(parsed.data.profile));
+    db.setSetting('reddit_subs', JSON.stringify(parsed.data.reddit_subs));
+    db.setSetting('news_rss', JSON.stringify(parsed.data.news_rss));
+    log.info('portfolio settings updated');
+    res.json({ ok: true });
+  });
+
   return app;
 }
 
@@ -169,6 +390,8 @@ interface PageState {
   /** TLS (or the explicit override) — when false, credential forms render disabled with a hint. */
   credsAllowed: boolean;
   jobs: ReturnType<JobScheduler['snapshot']>;
+  /** Recent run history from the DB — the produced-notes list is derived from it. */
+  runs: RunRow[];
   claude: { signedIn: boolean; obtainedAt: string; hasRefresh: boolean; daysLeft: number | null };
   ig: { ok: boolean; username?: string; checkedAt?: string };
 }
@@ -180,6 +403,10 @@ const esc = (s: string): string =>
 const localTs = (iso: string): string => new Date(iso).toLocaleString('sv-SE').slice(0, 16);
 
 const GUARD_TEXT = 'Front with TLS or enable the first-boot override to submit credentials over plain HTTP.';
+
+/** Money for the portfolio page — fr-FR grouping, plain € suffix (no NBSP surprises). */
+const eur = (n: number): string =>
+  `${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
 
 /** Aggregate health for the strip at the top: worst job first, then account nags. */
 function health(s: PageState): { level: 'ok' | 'warn' | 'bad'; title: string; detail: string; pushSent: boolean } {
@@ -261,6 +488,179 @@ function jobRow(j: PageState['jobs'][number]): string {
   </div>`;
 }
 
+/** Shared stylesheet — one look for the jobs page and the portfolio page. */
+const CSS = `
+  :root{
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+    --gap:16px;
+    --bg:#0d1015;--bg2:#090c11;--card:#141922;--card2:#1a212c;--line:#222a35;--line2:#2c3543;--inset:#0b0e13;
+    --tx:#e8edf3;--tx2:#93a0b0;--tx3:#5c6774;
+    --ok:#40c98a;--okbg:rgba(64,201,138,.13);--okln:rgba(64,201,138,.32);
+    --warn:#e0a54a;--warnbg:rgba(224,165,74,.13);--warnln:rgba(224,165,74,.34);
+    --bad:#f0616d;--badbg:rgba(240,97,109,.13);--badln:rgba(240,97,109,.38);
+    --accent:#6b78f0;--accent-h:#7f8bf5;--accent-soft:rgba(107,120,240,.16);--accent-tx:#fff;
+    --brain:#ff6faf;--brain-glow:rgba(255,111,175,.35);
+    --shadow:0 1px 0 rgba(255,255,255,.02),0 6px 22px rgba(0,0,0,.34);
+    --shadow-sm:0 1px 3px rgba(0,0,0,.3);
+  }
+  [data-theme="light"]{
+    --bg:#eef1f6;--bg2:#e6eaf1;--card:#ffffff;--card2:#f4f6fa;--line:#e1e6ee;--line2:#d2d9e4;--inset:#f2f4f8;
+    --tx:#1b212b;--tx2:#586472;--tx3:#8a95a3;
+    --ok:#159a5f;--okbg:rgba(21,154,95,.1);--okln:rgba(21,154,95,.26);
+    --warn:#b3781a;--warnbg:rgba(179,120,26,.1);--warnln:rgba(179,120,26,.3);
+    --bad:#d63a48;--badbg:rgba(214,58,72,.09);--badln:rgba(214,58,72,.3);
+    --accent:#4d5ce6;--accent-h:#3f4ed8;--accent-soft:rgba(77,92,230,.1);
+    --brain:#e8559a;--brain-glow:rgba(232,85,154,.28);
+    --shadow:0 1px 2px rgba(20,30,50,.05),0 6px 18px rgba(20,30,50,.07);
+    --shadow-sm:0 1px 2px rgba(20,30,50,.06);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg)}
+  body{color:var(--tx);font-family:var(--sans);-webkit-font-smoothing:antialiased;min-height:100vh}
+  a{color:var(--accent);text-decoration:none}
+  a:hover{color:var(--accent-h);text-decoration:underline}
+  input::placeholder{color:var(--tx3)}
+  ::-webkit-scrollbar{width:10px;height:10px}
+  ::-webkit-scrollbar-thumb{background:var(--line2);border-radius:6px}
+  ::-webkit-scrollbar-track{background:transparent}
+  @keyframes br-pulse{0%,100%{opacity:.5;transform:scale(.9)}50%{opacity:1;transform:scale(1.35)}}
+  @keyframes br-ring{0%{box-shadow:0 0 0 0 var(--badln)}70%{box-shadow:0 0 0 10px rgba(240,97,109,0)}100%{box-shadow:0 0 0 0 rgba(240,97,109,0)}}
+  @keyframes br-bar{0%{transform:translateX(-100%)}100%{transform:translateX(320%)}}
+  @keyframes br-in{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
+  .wrap{max-width:960px;margin:0 auto;padding:22px 20px 60px}
+  .hidden{display:none!important}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);overflow:hidden}
+  .panel{background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:16px 17px;animation:br-in .3s ease}
+  .sechead{display:flex;align-items:baseline;gap:10px;margin:var(--gap) 0 9px}
+  .sechead h2{font:700 13px/1 var(--sans);letter-spacing:.02em;margin:0}
+  .secmeta{font:600 10.5px/1 var(--mono);color:var(--tx3);letter-spacing:.05em}
+  .th{font:600 10.5px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--tx3)}
+  .jobhead{display:grid;grid-template-columns:1.7fr 1.15fr 1.15fr 1.15fr .55fr auto;gap:14px;padding:11px 16px;border-bottom:1px solid var(--line);background:var(--card2)}
+  .jobrow{display:grid;grid-template-columns:1.7fr 1.15fr 1.15fr 1.15fr .55fr auto;gap:14px;padding:14px 16px;align-items:center;border-top:1px solid var(--line)}
+  .badrow{background:var(--badbg)}
+  .failring{box-shadow:inset 3px 0 0 var(--bad)}
+  .notehead{grid-template-columns:1fr 1.4fr 3fr;padding:10px 16px}
+  .noterow{display:grid;grid-template-columns:1fr 1.4fr 3fr;gap:14px;padding:11px 16px;border-top:1px solid var(--line);align-items:center}
+  .dot{display:inline-block;width:8px;height:8px;border-radius:50%;flex:none}
+  .stat{display:inline-flex;align-items:center;gap:6px;font:600 12px/1 var(--sans)}
+  .submsg{font:500 11px/1.4 var(--sans);margin-top:4px;max-width:260px}
+  .runbar{position:relative;width:26px;height:5px;border-radius:3px;background:var(--accent-soft);overflow:hidden;display:inline-block}
+  .runbar span{position:absolute;top:0;left:0;height:100%;width:35%;border-radius:3px;background:var(--accent);animation:br-bar 1.1s linear infinite}
+  .btn{background:var(--accent);color:var(--accent-tx);border:0;border-radius:8px;padding:7px 14px;font:600 12px var(--sans);cursor:pointer;white-space:nowrap}
+  .btn:hover{background:var(--accent-h)}
+  .cta{display:inline-block;width:100%;text-align:center;background:var(--accent);color:var(--accent-tx);border:0;border-radius:8px;padding:9px 15px;font:600 13px var(--sans);cursor:pointer;transition:background .12s}
+  .cta:hover{background:var(--accent-h)}
+  .ghost{background:transparent;color:var(--tx2);border:1px solid var(--line2);border-radius:8px;padding:7px 13px;font:600 12px var(--sans);cursor:pointer}
+  .ghost:hover{color:var(--tx);border-color:var(--tx3)}
+  .input{width:100%;background:var(--inset);border:1px solid var(--line2);border-radius:8px;color:var(--tx);font:500 13px var(--sans);padding:9px 11px;outline:none}
+  .input:focus{border-color:var(--accent)}
+  .banner{display:flex;align-items:flex-start;gap:10px;border-radius:10px;padding:11px 13px;border:1px solid var(--line)}
+  .b-ok{background:var(--okbg);border-color:var(--okln)}
+  .b-warn{background:var(--warnbg);border-color:var(--warnln)}
+  .b-bad{background:var(--badbg);border-color:var(--badln)}
+  .guard{margin-top:9px;font:500 11px/1.45 var(--sans);color:var(--warn);background:var(--warnbg);border:1px solid var(--warnln);border-radius:8px;padding:8px 10px}
+  .guarded{opacity:.42;pointer-events:none;filter:saturate(.4)}
+  .fbbtn{display:flex;align-items:center;gap:7px;background:none;border:0;padding:0;cursor:pointer;font:600 11px/1 var(--mono);color:var(--tx3);letter-spacing:.04em}
+  .fbbtn:hover{color:var(--tx2)}
+  .caret{display:inline-block;transition:transform .15s}
+  .fbbtn.open .caret{transform:rotate(90deg)}
+  .fbbody{margin-top:11px;animation:br-in .2s ease}
+  .fbhint{font:500 11.5px/1.5 var(--sans);color:var(--tx3);margin:0 0 9px}
+  .fbhint code{font:600 11px var(--mono);color:var(--tx2);background:var(--inset);padding:2px 6px;border-radius:5px}
+  .fallback{margin-top:15px;padding-top:14px;border-top:1px dashed var(--line)}
+  .cardhead{display:flex;align-items:center;gap:9px;margin-bottom:14px}
+  .cardhead h2{font:700 14px/1 var(--sans);margin:0}
+  .cardtag{font:600 10px/1 var(--mono);color:var(--tx3);letter-spacing:.05em;margin-left:auto}
+  .steps{display:flex;align-items:center;gap:8px;font:600 11px/1 var(--mono);color:var(--tx3);margin-bottom:11px}
+  .stepnum{width:18px;height:18px;border-radius:50%;background:var(--accent);color:#fff;display:inline-flex;align-items:center;justify-content:center;font:700 11px var(--sans)}
+  .stepline{flex:1;height:1px;background:var(--line)}
+  .steplink{display:flex;align-items:center;gap:9px;background:var(--inset);border:1px solid var(--line2);border-radius:9px;padding:10px 12px;font:500 12px var(--mono);word-break:break-all}
+  .msg{margin-top:9px;font:500 12px/1.45 var(--sans);color:var(--bad);white-space:pre-wrap}
+  .msg:empty{display:none}
+  .cols2{display:grid;grid-template-columns:1fr 1fr;gap:var(--gap);margin-top:var(--gap)}
+  @media(max-width:760px){.cols2{grid-template-columns:1fr}}
+  @media(max-width:600px){
+    .jobhead{display:none!important}
+    .jobrow{grid-template-columns:1fr!important;row-gap:2px!important;padding:13px 15px!important}
+    .jobrow .cell{display:flex!important;justify-content:space-between!important;align-items:center;gap:12px;padding:3px 0}
+    .jobrow .cell::before{content:attr(data-l);color:var(--tx3);font:600 10.5px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase}
+    .jobrow .cell-act{padding-top:9px!important}
+    .noterow{grid-template-columns:1fr!important;row-gap:3px!important}
+    .noterow .ncell::before{content:attr(data-l);color:var(--tx3);font:600 10px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;margin-right:8px}
+  }
+  table.grid{width:100%;border-collapse:collapse}
+  .grid th{font:600 10.5px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--tx3);text-align:left;padding:11px 14px;background:var(--card2);border-bottom:1px solid var(--line);white-space:nowrap}
+  .grid td{padding:11px 14px;border-top:1px solid var(--line);font:500 12.5px/1.4 var(--sans)}
+  .grid th.num,.grid td.num{text-align:right;font-family:var(--mono)}
+  .scroll{overflow-x:auto}
+  .field{display:flex;flex-direction:column;gap:5px;min-width:0}
+  .field label{font:600 10.5px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--tx3)}
+  .formgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+  textarea.input{font-family:var(--mono);font-size:12px;line-height:1.5;min-height:220px;resize:vertical}
+`;
+
+/** Document head shared by every dashboard page (theme bootstrap + the stylesheet). */
+const PAGE_HEAD = (title: string): string => `<!doctype html>
+<html lang="en" data-theme="dark"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${title}</title>
+<script>try{var t=localStorage.getItem('br-theme');if(t)document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
+<style>${CSS}</style></head><body>`;
+
+/**
+ * Shared page header. Proxied under /ui/runner it merges into the SECOND BRAIN navbar
+ * (GRAPH | JOBS | PORTFOLIO); standalone it keeps the brain-runner identity with the same
+ * tabs. All links are relative so the same markup works at / and under the proxy prefix.
+ */
+function pageHeader(
+  host: string,
+  credsAllowed: boolean,
+  graphUrl: string | undefined,
+  active: 'jobs' | 'portfolio',
+): string {
+  const tab = (label: string, href: string, isActive: boolean): string =>
+    isActive
+      ? `<span style="padding:7px 13px;border-radius:7px;font:600 11px var(--mono);letter-spacing:.1em;background:var(--accent-soft);color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)">${label}</span>`
+      : `<a href="${esc(href)}" style="padding:7px 13px;border-radius:7px;font:600 11px var(--mono);letter-spacing:.1em;color:var(--tx3);text-decoration:none">${label}</a>`;
+  const nav = `<nav style="display:flex;gap:2px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:3px;flex:none">
+      ${graphUrl ? tab('GRAPH', graphUrl, false) : ''}
+      ${tab('JOBS', './', active === 'jobs')}
+      ${tab('PORTFOLIO', active === 'jobs' ? 'portfolio' : './portfolio', active === 'portfolio')}
+    </nav>`;
+
+  const headerRight = `<div style="display:flex;align-items:center;gap:9px;margin-left:auto">
+      <div style="display:inline-flex;align-items:center;gap:7px;background:var(--card);border:1px solid var(--line);border-radius:9px;padding:7px 11px;box-shadow:var(--shadow-sm)">
+        <span class="dot" style="width:7px;height:7px;background:${credsAllowed ? 'var(--ok)' : 'var(--warn)'};box-shadow:0 0 7px ${credsAllowed ? 'var(--ok)' : 'var(--warn)'}"></span>
+        <span style="font:600 11.5px/1 var(--mono);color:var(--tx2)">${esc(host)}</span>
+      </div>
+      <button id="theme-btn" title="Toggle theme" onclick="toggleTheme()" style="width:38px;height:38px;border-radius:9px;background:var(--card);border:1px solid var(--line);color:var(--tx2);font-size:15px;cursor:pointer;box-shadow:var(--shadow-sm);display:flex;align-items:center;justify-content:center">☀</button>
+    </div>`;
+
+  const identity = graphUrl
+    ? `<div style="display:flex;align-items:center;gap:11px;min-width:0">
+      <div style="width:11px;height:11px;border-radius:50%;background:#5ee9d8;box-shadow:0 0 14px #38d6c6,0 0 4px #fff;animation:br-pulse 2.6s ease-in-out infinite;flex:none"></div>
+      <div style="line-height:1.1;min-width:0">
+        <div style="font:700 14px/1 var(--sans);letter-spacing:.14em">SECOND BRAIN</div>
+        <div style="font:500 10px/1.4 var(--mono);color:var(--tx3);letter-spacing:.1em;margin-top:3px">JOB&nbsp;RUNNER</div>
+      </div>
+    </div>`
+    : `<div style="position:relative;width:46px;height:46px;border-radius:13px;background:var(--card);border:1px solid var(--line);display:flex;align-items:center;justify-content:center;box-shadow:var(--shadow-sm);flex:none">
+      <div style="position:absolute;inset:-1px;border-radius:13px;background:radial-gradient(circle at 50% 42%,var(--brain-glow),transparent 68%)"></div>
+      <span style="font-size:24px;position:relative;filter:saturate(1.1)">🧠</span>
+    </div>
+    <div style="line-height:1.15;min-width:0">
+      <div style="font:700 20px/1 var(--sans);letter-spacing:-.01em">brain-runner</div>
+      <div style="font:500 11.5px/1.3 var(--mono);color:var(--tx3);margin-top:4px">self-hosted · scheduled AI jobs</div>
+    </div>`;
+
+  return `<header style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:var(--gap)">
+    ${identity}
+    ${nav}
+    ${headerRight}
+  </header>`;
+}
+
 function renderPage(s: PageState): string {
   const h = health(s);
   const hln = h.level === 'bad' ? 'var(--badln)' : h.level === 'warn' ? 'var(--warnln)' : 'var(--okln)';
@@ -280,13 +680,11 @@ function renderPage(s: PageState): string {
     const href = `obsidian://open?vault=${encodeURIComponent(s.vaultName)}&file=${encodeURIComponent(p.replace(/\.md$/, ''))}`;
     return `<a href="${esc(href)}" title="${esc(p)}" style="font:500 12.5px/1.4 var(--sans);word-break:break-word">${name}<span style="color:var(--tx3);margin-left:6px;font-size:11px">↗</span></a>`;
   };
-  const noteRows = s.jobs
-    .flatMap((j) => j.recentNotes.map((n) => ({ job: j.id, ...n })))
-    .sort((a, b) => b.at.localeCompare(a.at));
+  const noteRows = s.runs.flatMap((r) => r.notes.map((path) => ({ job: r.job, at: r.at, path })));
   const totalItems = s.jobs.reduce((n, j) => n + j.totalItems, 0);
   const notesMeta = noteRows.length
-    ? `${noteRows.length} of ${totalItems} · newest first · capped at ${RECENT_NOTES_CAP}`
-    : `capped at ${RECENT_NOTES_CAP}`;
+    ? `${noteRows.length} of ${totalItems} · newest first`
+    : 'run history';
   const notesBody = noteRows.length
     ? `<div class="jobhead notehead">
         <div class="th">Run</div><div class="th">Job</div><div class="th">Note</div>
@@ -391,150 +789,9 @@ function renderPage(s: PageState): string {
 
   const jobsHtml = s.jobs.map(jobRow).join('');
 
-  // Right side of the header is identical in both variants: transport pill + theme toggle.
-  const headerRight = `<div style="display:flex;align-items:center;gap:9px;margin-left:auto">
-      <div style="display:inline-flex;align-items:center;gap:7px;background:var(--card);border:1px solid var(--line);border-radius:9px;padding:7px 11px;box-shadow:var(--shadow-sm)">
-        <span class="dot" style="width:7px;height:7px;background:${s.credsAllowed ? 'var(--ok)' : 'var(--warn)'};box-shadow:0 0 7px ${s.credsAllowed ? 'var(--ok)' : 'var(--warn)'}"></span>
-        <span style="font:600 11.5px/1 var(--mono);color:var(--tx2)">${esc(s.host)}</span>
-      </div>
-      <button id="theme-btn" title="Toggle theme" onclick="toggleTheme()" style="width:38px;height:38px;border-radius:9px;background:var(--card);border:1px solid var(--line);color:var(--tx2);font-size:15px;cursor:pointer;box-shadow:var(--shadow-sm);display:flex;align-items:center;justify-content:center">☀</button>
-    </div>`;
+  const header = pageHeader(s.host, s.credsAllowed, s.graphUrl, 'jobs');
 
-  // Proxied under /ui/runner: merge into the SECOND BRAIN navbar (GRAPH | JOBS tabs, JOBS
-  // active) so the graph and this page read as one app. Standalone: the brain-runner header.
-  const header = s.graphUrl
-    ? `<header style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:var(--gap)">
-    <div style="display:flex;align-items:center;gap:11px;min-width:0">
-      <div style="width:11px;height:11px;border-radius:50%;background:#5ee9d8;box-shadow:0 0 14px #38d6c6,0 0 4px #fff;animation:br-pulse 2.6s ease-in-out infinite;flex:none"></div>
-      <div style="line-height:1.1;min-width:0">
-        <div style="font:700 14px/1 var(--sans);letter-spacing:.14em">SECOND BRAIN</div>
-        <div style="font:500 10px/1.4 var(--mono);color:var(--tx3);letter-spacing:.1em;margin-top:3px">JOB&nbsp;RUNNER</div>
-      </div>
-    </div>
-    <nav style="display:flex;gap:2px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:3px;flex:none">
-      <a href="${esc(s.graphUrl)}" style="padding:7px 13px;border-radius:7px;font:600 11px var(--mono);letter-spacing:.1em;color:var(--tx3);text-decoration:none">GRAPH</a>
-      <span style="padding:7px 13px;border-radius:7px;font:600 11px var(--mono);letter-spacing:.1em;background:var(--accent-soft);color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)">JOBS</span>
-    </nav>
-    ${headerRight}
-  </header>`
-    : `<header style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:var(--gap)">
-    <div style="position:relative;width:46px;height:46px;border-radius:13px;background:var(--card);border:1px solid var(--line);display:flex;align-items:center;justify-content:center;box-shadow:var(--shadow-sm);flex:none">
-      <div style="position:absolute;inset:-1px;border-radius:13px;background:radial-gradient(circle at 50% 42%,var(--brain-glow),transparent 68%)"></div>
-      <span style="font-size:24px;position:relative;filter:saturate(1.1)">🧠</span>
-    </div>
-    <div style="line-height:1.15;min-width:0">
-      <div style="font:700 20px/1 var(--sans);letter-spacing:-.01em">brain-runner</div>
-      <div style="font:500 11.5px/1.3 var(--mono);color:var(--tx3);margin-top:4px">self-hosted · scheduled AI jobs</div>
-    </div>
-    ${headerRight}
-  </header>`;
-
-  return `<!doctype html>
-<html lang="en" data-theme="dark"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>brain-runner</title>
-<script>try{var t=localStorage.getItem('br-theme');if(t)document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
-<style>
-  :root{
-    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
-    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
-    --gap:16px;
-    --bg:#0d1015;--bg2:#090c11;--card:#141922;--card2:#1a212c;--line:#222a35;--line2:#2c3543;--inset:#0b0e13;
-    --tx:#e8edf3;--tx2:#93a0b0;--tx3:#5c6774;
-    --ok:#40c98a;--okbg:rgba(64,201,138,.13);--okln:rgba(64,201,138,.32);
-    --warn:#e0a54a;--warnbg:rgba(224,165,74,.13);--warnln:rgba(224,165,74,.34);
-    --bad:#f0616d;--badbg:rgba(240,97,109,.13);--badln:rgba(240,97,109,.38);
-    --accent:#6b78f0;--accent-h:#7f8bf5;--accent-soft:rgba(107,120,240,.16);--accent-tx:#fff;
-    --brain:#ff6faf;--brain-glow:rgba(255,111,175,.35);
-    --shadow:0 1px 0 rgba(255,255,255,.02),0 6px 22px rgba(0,0,0,.34);
-    --shadow-sm:0 1px 3px rgba(0,0,0,.3);
-  }
-  [data-theme="light"]{
-    --bg:#eef1f6;--bg2:#e6eaf1;--card:#ffffff;--card2:#f4f6fa;--line:#e1e6ee;--line2:#d2d9e4;--inset:#f2f4f8;
-    --tx:#1b212b;--tx2:#586472;--tx3:#8a95a3;
-    --ok:#159a5f;--okbg:rgba(21,154,95,.1);--okln:rgba(21,154,95,.26);
-    --warn:#b3781a;--warnbg:rgba(179,120,26,.1);--warnln:rgba(179,120,26,.3);
-    --bad:#d63a48;--badbg:rgba(214,58,72,.09);--badln:rgba(214,58,72,.3);
-    --accent:#4d5ce6;--accent-h:#3f4ed8;--accent-soft:rgba(77,92,230,.1);
-    --brain:#e8559a;--brain-glow:rgba(232,85,154,.28);
-    --shadow:0 1px 2px rgba(20,30,50,.05),0 6px 18px rgba(20,30,50,.07);
-    --shadow-sm:0 1px 2px rgba(20,30,50,.06);
-  }
-  *{box-sizing:border-box}
-  html,body{margin:0;background:var(--bg)}
-  body{color:var(--tx);font-family:var(--sans);-webkit-font-smoothing:antialiased;min-height:100vh}
-  a{color:var(--accent);text-decoration:none}
-  a:hover{color:var(--accent-h);text-decoration:underline}
-  input::placeholder{color:var(--tx3)}
-  ::-webkit-scrollbar{width:10px;height:10px}
-  ::-webkit-scrollbar-thumb{background:var(--line2);border-radius:6px}
-  ::-webkit-scrollbar-track{background:transparent}
-  @keyframes br-pulse{0%,100%{opacity:.5;transform:scale(.9)}50%{opacity:1;transform:scale(1.35)}}
-  @keyframes br-ring{0%{box-shadow:0 0 0 0 var(--badln)}70%{box-shadow:0 0 0 10px rgba(240,97,109,0)}100%{box-shadow:0 0 0 0 rgba(240,97,109,0)}}
-  @keyframes br-bar{0%{transform:translateX(-100%)}100%{transform:translateX(320%)}}
-  @keyframes br-in{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
-  .wrap{max-width:960px;margin:0 auto;padding:22px 20px 60px}
-  .hidden{display:none!important}
-  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);overflow:hidden}
-  .panel{background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:16px 17px;animation:br-in .3s ease}
-  .sechead{display:flex;align-items:baseline;gap:10px;margin:var(--gap) 0 9px}
-  .sechead h2{font:700 13px/1 var(--sans);letter-spacing:.02em;margin:0}
-  .secmeta{font:600 10.5px/1 var(--mono);color:var(--tx3);letter-spacing:.05em}
-  .th{font:600 10.5px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--tx3)}
-  .jobhead{display:grid;grid-template-columns:1.7fr 1.15fr 1.15fr 1.15fr .55fr auto;gap:14px;padding:11px 16px;border-bottom:1px solid var(--line);background:var(--card2)}
-  .jobrow{display:grid;grid-template-columns:1.7fr 1.15fr 1.15fr 1.15fr .55fr auto;gap:14px;padding:14px 16px;align-items:center;border-top:1px solid var(--line)}
-  .badrow{background:var(--badbg)}
-  .failring{box-shadow:inset 3px 0 0 var(--bad)}
-  .notehead{grid-template-columns:1fr 1.4fr 3fr;padding:10px 16px}
-  .noterow{display:grid;grid-template-columns:1fr 1.4fr 3fr;gap:14px;padding:11px 16px;border-top:1px solid var(--line);align-items:center}
-  .dot{display:inline-block;width:8px;height:8px;border-radius:50%;flex:none}
-  .stat{display:inline-flex;align-items:center;gap:6px;font:600 12px/1 var(--sans)}
-  .submsg{font:500 11px/1.4 var(--sans);margin-top:4px;max-width:260px}
-  .runbar{position:relative;width:26px;height:5px;border-radius:3px;background:var(--accent-soft);overflow:hidden;display:inline-block}
-  .runbar span{position:absolute;top:0;left:0;height:100%;width:35%;border-radius:3px;background:var(--accent);animation:br-bar 1.1s linear infinite}
-  .btn{background:var(--accent);color:var(--accent-tx);border:0;border-radius:8px;padding:7px 14px;font:600 12px var(--sans);cursor:pointer;white-space:nowrap}
-  .btn:hover{background:var(--accent-h)}
-  .cta{display:inline-block;width:100%;text-align:center;background:var(--accent);color:var(--accent-tx);border:0;border-radius:8px;padding:9px 15px;font:600 13px var(--sans);cursor:pointer;transition:background .12s}
-  .cta:hover{background:var(--accent-h)}
-  .ghost{background:transparent;color:var(--tx2);border:1px solid var(--line2);border-radius:8px;padding:7px 13px;font:600 12px var(--sans);cursor:pointer}
-  .ghost:hover{color:var(--tx);border-color:var(--tx3)}
-  .input{width:100%;background:var(--inset);border:1px solid var(--line2);border-radius:8px;color:var(--tx);font:500 13px var(--sans);padding:9px 11px;outline:none}
-  .input:focus{border-color:var(--accent)}
-  .banner{display:flex;align-items:flex-start;gap:10px;border-radius:10px;padding:11px 13px;border:1px solid var(--line)}
-  .b-ok{background:var(--okbg);border-color:var(--okln)}
-  .b-warn{background:var(--warnbg);border-color:var(--warnln)}
-  .b-bad{background:var(--badbg);border-color:var(--badln)}
-  .guard{margin-top:9px;font:500 11px/1.45 var(--sans);color:var(--warn);background:var(--warnbg);border:1px solid var(--warnln);border-radius:8px;padding:8px 10px}
-  .guarded{opacity:.42;pointer-events:none;filter:saturate(.4)}
-  .fbbtn{display:flex;align-items:center;gap:7px;background:none;border:0;padding:0;cursor:pointer;font:600 11px/1 var(--mono);color:var(--tx3);letter-spacing:.04em}
-  .fbbtn:hover{color:var(--tx2)}
-  .caret{display:inline-block;transition:transform .15s}
-  .fbbtn.open .caret{transform:rotate(90deg)}
-  .fbbody{margin-top:11px;animation:br-in .2s ease}
-  .fbhint{font:500 11.5px/1.5 var(--sans);color:var(--tx3);margin:0 0 9px}
-  .fbhint code{font:600 11px var(--mono);color:var(--tx2);background:var(--inset);padding:2px 6px;border-radius:5px}
-  .fallback{margin-top:15px;padding-top:14px;border-top:1px dashed var(--line)}
-  .cardhead{display:flex;align-items:center;gap:9px;margin-bottom:14px}
-  .cardhead h2{font:700 14px/1 var(--sans);margin:0}
-  .cardtag{font:600 10px/1 var(--mono);color:var(--tx3);letter-spacing:.05em;margin-left:auto}
-  .steps{display:flex;align-items:center;gap:8px;font:600 11px/1 var(--mono);color:var(--tx3);margin-bottom:11px}
-  .stepnum{width:18px;height:18px;border-radius:50%;background:var(--accent);color:#fff;display:inline-flex;align-items:center;justify-content:center;font:700 11px var(--sans)}
-  .stepline{flex:1;height:1px;background:var(--line)}
-  .steplink{display:flex;align-items:center;gap:9px;background:var(--inset);border:1px solid var(--line2);border-radius:9px;padding:10px 12px;font:500 12px var(--mono);word-break:break-all}
-  .msg{margin-top:9px;font:500 12px/1.45 var(--sans);color:var(--bad);white-space:pre-wrap}
-  .msg:empty{display:none}
-  .cols2{display:grid;grid-template-columns:1fr 1fr;gap:var(--gap);margin-top:var(--gap)}
-  @media(max-width:760px){.cols2{grid-template-columns:1fr}}
-  @media(max-width:600px){
-    .jobhead{display:none!important}
-    .jobrow{grid-template-columns:1fr!important;row-gap:2px!important;padding:13px 15px!important}
-    .jobrow .cell{display:flex!important;justify-content:space-between!important;align-items:center;gap:12px;padding:3px 0}
-    .jobrow .cell::before{content:attr(data-l);color:var(--tx3);font:600 10.5px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase}
-    .jobrow .cell-act{padding-top:9px!important}
-    .noterow{grid-template-columns:1fr!important;row-gap:3px!important}
-    .noterow .ncell::before{content:attr(data-l);color:var(--tx3);font:600 10px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;margin-right:8px}
-  }
-</style></head><body>
+  return PAGE_HEAD('brain-runner') + `
 <div class="wrap">
 
   ${header}
@@ -646,6 +903,281 @@ async function igCookie(){var v=$('ig-sessionid').value;$('ig-sessionid').value=
 async function igCode(){igHandle(await post('auth/ig/code',{code:$('ig-code').value}))}
 function igStartOver(){show('ig-code-wrap',false);show('ig-form-wrap',true)}
 setGlyph();
+</script>
+</body></html>`;
+}
+
+// --- Portfolio page --------------------------------------------------------------------
+
+interface PortfolioPageState {
+  host: string;
+  graphUrl?: string | undefined;
+  credsAllowed: boolean;
+  instruments: Instrument[];
+  transactions: Transaction[];
+  positions: PositionView[];
+  series: ValuePoint[];
+  /** Pretty-printed {profile, reddit_subs, news_rss} for the settings textarea. */
+  settingsJson: string;
+}
+
+/** Hand-rolled SVG line chart of total value over time — no chart lib, page stays self-contained. */
+function chartSvg(series: ValuePoint[]): string {
+  if (series.length < 2) {
+    return `<div style="padding:34px 20px;text-align:center">
+      <div style="font:600 13.5px/1.3 var(--sans);color:var(--tx2)">Not enough history yet</div>
+      <div style="font:500 12px/1.5 var(--sans);color:var(--tx3);margin-top:5px">The value chart appears once two audit runs have snapshotted quotes.</div>
+    </div>`;
+  }
+  const W = 720, H = 210, L = 68, R = 18, T = 16, B = 30;
+  const totals = series.map((p) => p.total);
+  const vMin = Math.min(...totals), vMax = Math.max(...totals);
+  const pad = (vMax - vMin) * 0.1 || Math.max(1, vMax * 0.02);
+  const lo = vMin - pad, hi = vMax + pad;
+  const x = (i: number): number => L + (i * (W - L - R)) / (series.length - 1);
+  const y = (v: number): number => T + ((hi - v) * (H - T - B)) / (hi - lo);
+  const pts = series.map((p, i) => `${x(i).toFixed(1)},${y(p.total).toFixed(1)}`);
+  const area = `M${x(0).toFixed(1)},${(H - B).toFixed(1)} L${pts.join(' L')} L${x(series.length - 1).toFixed(1)},${(H - B).toFixed(1)} Z`;
+  const grid = [vMin, (vMin + vMax) / 2, vMax]
+    .map(
+      (v) => `<line x1="${L}" x2="${W - R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" stroke="var(--line)" stroke-dasharray="3 4"/>
+    <text x="${L - 8}" y="${(y(v) + 3.5).toFixed(1)}" text-anchor="end" font-size="10" font-family="ui-monospace,monospace" fill="var(--tx3)">${Math.round(v).toLocaleString('en-US')}</text>`,
+    )
+    .join('');
+  const first = series[0]!, last = series[series.length - 1]!;
+  return `<div class="scroll" style="padding:10px 6px 4px"><svg viewBox="0 0 ${W} ${H}" style="width:100%;min-width:560px;height:auto;display:block" role="img" aria-label="Portfolio value over time">
+    ${grid}
+    <path d="${area}" fill="var(--accent-soft)"/>
+    <polyline points="${pts.join(' ')}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+    <circle cx="${x(series.length - 1).toFixed(1)}" cy="${y(last.total).toFixed(1)}" r="3.5" fill="var(--accent)"/>
+    <text x="${L}" y="${H - 8}" font-size="10" font-family="ui-monospace,monospace" fill="var(--tx3)">${esc(first.date)}</text>
+    <text x="${W - R}" y="${H - 8}" text-anchor="end" font-size="10" font-family="ui-monospace,monospace" fill="var(--tx3)">${esc(last.date)}</text>
+  </svg></div>`;
+}
+
+function renderPortfolioPage(s: PortfolioPageState): string {
+  const header = pageHeader(s.host, s.credsAllowed, s.graphUrl, 'portfolio');
+  const today = new Date().toISOString().slice(0, 10);
+
+  const held = s.positions.filter((p) => p.detenu);
+  const totalValue = held.reduce((n, p) => n + (p.value ?? 0), 0);
+  const totalPnl = held.reduce((n, p) => n + (p.pnl ?? 0), 0);
+  const last = s.series[s.series.length - 1];
+
+  const pnlCell = (pnl: number | null, pct: number | null): string => {
+    if (pnl === null) return '<td class="num" style="color:var(--tx3)">—</td>';
+    const col = pnl >= 0 ? 'var(--ok)' : 'var(--bad)';
+    const pctTxt = pct !== null ? ` <span style="color:var(--tx3)">(${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%)</span>` : '';
+    return `<td class="num" style="color:${col}">${pnl >= 0 ? '+' : ''}${eur(pnl)}${pctTxt}</td>`;
+  };
+
+  const positionRows = s.positions
+    .slice()
+    .sort((a, b) => Number(b.detenu) - Number(a.detenu) || (b.value ?? 0) - (a.value ?? 0))
+    .map((p) => {
+      const instr = s.instruments.find((i) => i.ticker === p.ticker);
+      const watchTag = instr?.watch
+        ? ' <span style="font:600 9.5px/1 var(--mono);letter-spacing:.06em;color:var(--warn);background:var(--warnbg);border:1px solid var(--warnln);border-radius:8px;padding:2px 6px;vertical-align:middle">PISTE</span>'
+        : '';
+      return `<tr>
+      <td style="font:600 12.5px var(--mono)">${esc(p.ticker)}${watchTag}</td>
+      <td style="min-width:0"><div>${esc(p.name)}</div>${instr?.role ? `<div style="font:500 11px/1.3 var(--sans);color:var(--tx3);margin-top:2px">${esc(instr.role)}</div>` : ''}</td>
+      <td>${esc(p.bucket) || '<span style="color:var(--tx3)">—</span>'}</td>
+      <td class="num">${p.detenu ? p.quantity : '—'}</td>
+      <td class="num">${p.pru !== null ? eur(p.pru) : '—'}</td>
+      <td class="num">${p.latestPrice !== null ? `${eur(p.latestPrice)} <span style="color:var(--tx3)">${esc(p.latestPriceDate ?? '')}</span>` : '—'}</td>
+      <td class="num">${p.value !== null ? eur(p.value) : '—'}</td>
+      ${pnlCell(p.pnl, p.pnlPct)}
+    </tr>`;
+    })
+    .join('');
+
+  const txRows = s.transactions
+    .slice()
+    .reverse()
+    .map(
+      (t) => `<tr>
+      <td style="font:500 12px var(--mono);color:var(--tx2)">${esc(t.at)}</td>
+      <td><span style="font:600 11px/1 var(--mono);letter-spacing:.05em;color:${t.side === 'buy' ? 'var(--ok)' : 'var(--bad)'}">${t.side.toUpperCase()}</span></td>
+      <td style="font:600 12.5px var(--mono)">${esc(t.ticker)}</td>
+      <td class="num">${t.quantity}</td>
+      <td class="num">${eur(t.unitPrice)}</td>
+      <td class="num">${t.fees ? eur(t.fees) : '—'}</td>
+      <td style="color:var(--tx3)">${esc(t.note)}</td>
+    </tr>`,
+    )
+    .join('');
+
+  const tickerOptions = s.instruments
+    .map((i) => `<option value="${esc(i.ticker)}">${esc(i.ticker)} — ${esc(i.name)}</option>`)
+    .join('');
+  const bucketOptions = [...new Set(s.instruments.map((i) => i.bucket).filter(Boolean))]
+    .map((b) => `<option value="${esc(b)}"></option>`)
+    .join('');
+
+  return PAGE_HEAD('brain-runner · portfolio') + `
+<div class="wrap">
+
+  ${header}
+
+  <section>
+    <div class="sechead"><h2>Portfolio value</h2><span class="secmeta">${
+      last ? `${eur(last.total)} on ${esc(last.date)} · ${s.series.length} snapshots` : 'from daily audit snapshots'
+    }</span></div>
+    <div class="card">${chartSvg(s.series)}</div>
+  </section>
+
+  <section>
+    <div class="sechead"><h2>Positions</h2><span class="secmeta">${held.length} held · ${eur(totalValue)} · P&amp;L ${totalPnl >= 0 ? '+' : ''}${eur(totalPnl)}</span></div>
+    <div class="card scroll">${
+      s.positions.length
+        ? `<table class="grid"><thead><tr>
+            <th>Ticker</th><th>Name</th><th>Bucket</th><th class="num">Qty</th><th class="num">PRU</th><th class="num">Last price</th><th class="num">Value</th><th class="num">P&amp;L</th>
+          </tr></thead><tbody>${positionRows}</tbody></table>`
+        : `<div style="padding:34px 20px;text-align:center">
+            <div style="font:600 13.5px/1.3 var(--sans);color:var(--tx2)">No instruments yet</div>
+            <div style="font:500 12px/1.5 var(--sans);color:var(--tx3);margin-top:5px">Add an instrument below, then record your opening buys.</div>
+          </div>`
+    }</div>
+  </section>
+
+  <div class="cols2">
+    <section class="panel">
+      <div class="cardhead"><h2>Record a transaction</h2><span class="cardtag">ledger entry</span></div>
+      <div class="formgrid">
+        <div class="field"><label>Date</label><input id="tx-at" class="input" type="date" value="${today}" onchange="fillPrice()"></div>
+        <div class="field"><label>Instrument</label><select id="tx-ticker" class="input" onchange="fillPrice()">${tickerOptions || '<option value="">— add one first —</option>'}</select></div>
+        <div class="field"><label>Side</label><select id="tx-side" class="input"><option value="buy">Buy</option><option value="sell">Sell</option></select></div>
+        <div class="field"><label>Quantity</label><input id="tx-qty" class="input" type="number" min="0" step="any" placeholder="10"></div>
+        <div class="field"><label>Unit price €</label><input id="tx-price" class="input" type="number" min="0" step="any" placeholder="auto"><span id="tx-price-hint" style="font:500 10.5px/1.3 var(--mono);color:var(--tx3)"></span></div>
+        <div class="field"><label>Fees €</label><input id="tx-fees" class="input" type="number" min="0" step="any" placeholder="0"></div>
+      </div>
+      <div class="field" style="margin-top:10px"><label>Note (optional)</label><input id="tx-note" class="input" placeholder="ex: renforcement mensuel"></div>
+      <button class="cta" style="margin-top:12px" onclick="addTx()">Add transaction</button>
+      <div id="tx-msg" class="msg"></div>
+    </section>
+
+    <section class="panel">
+      <div class="cardhead"><h2>Add / edit instrument</h2><span class="cardtag">by ISIN · upsert by ticker</span></div>
+      <div class="field"><label>ISIN</label>
+        <div style="display:flex;gap:8px">
+          <input id="in-isin" class="input" placeholder="FR0011871128" style="font-family:var(--mono)">
+          <button class="btn" style="padding:0 15px;flex:none" onclick="lookupIsin()">Fetch</button>
+        </div>
+      </div>
+      <div id="in-found" class="banner b-ok hidden" style="margin-top:11px">
+        <span style="font-size:14px;font-weight:700;color:var(--ok);line-height:1.3">✓</span>
+        <div style="min-width:0">
+          <div id="in-found-name" style="font:600 12.5px/1.4 var(--sans)"></div>
+          <div id="in-found-sym" style="font:500 11.5px/1.4 var(--mono);color:var(--tx2);margin-top:2px"></div>
+        </div>
+      </div>
+      <div id="in-match-wrap" class="field hidden" style="margin-top:10px"><label>Listing (Paris first)</label><select id="in-match" class="input" onchange="fillMatch(this.value)"></select></div>
+      <div class="formgrid" style="margin-top:10px">
+        <div class="field"><label>Bucket (optional grouping)</label><input id="in-bucket" class="input" list="bucket-list" placeholder="ex: US, Europe, Tech…"><datalist id="bucket-list">${bucketOptions}</datalist></div>
+        <div class="field"><label>Role (optional)</label><input id="in-role" class="input" placeholder="ex: coeur, satellite…"></div>
+      </div>
+      <label style="display:flex;align-items:center;gap:8px;margin-top:11px;font:500 12px var(--sans);color:var(--tx2)">
+        <input id="in-watch" type="checkbox"> Watchlist only (a "piste" — never held, still audited)
+      </label>
+      <button class="cta" style="margin-top:12px" onclick="addInstr()">Save instrument</button>
+      <div id="in-msg" class="msg"></div>
+      <div class="fallback">
+        <button id="in-fb-btn" class="fbbtn" onclick="toggleFb('in-fb')"><span class="caret">▸</span>MANUAL ENTRY (LOOKUP DOWN)</button>
+        <div id="in-fb" class="fbbody hidden">
+          <p class="fbhint">Only when the ISIN lookup is unreachable: enter the listing yourself. Filled fields here override the fetched ones.</p>
+          <div class="formgrid">
+            <div class="field"><label>Ticker</label><input id="in-ticker" class="input" placeholder="PSP5"></div>
+            <div class="field"><label>Yahoo symbol</label><input id="in-yahoo" class="input" placeholder="PSP5.PA"></div>
+            <div class="field" style="grid-column:1/-1"><label>Name</label><input id="in-name" class="input" placeholder="Amundi PEA S&amp;P 500 UCITS ETF Acc"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <section>
+    <div class="sechead"><h2>Transactions</h2><span class="secmeta">${s.transactions.length} recorded · newest first</span></div>
+    <div class="card scroll">${
+      s.transactions.length
+        ? `<table class="grid"><thead><tr>
+            <th>Date</th><th>Side</th><th>Ticker</th><th class="num">Qty</th><th class="num">Unit price</th><th class="num">Fees</th><th>Note</th>
+          </tr></thead><tbody>${txRows}</tbody></table>`
+        : `<div style="padding:34px 20px;text-align:center">
+            <div style="font:600 13.5px/1.3 var(--sans);color:var(--tx2)">No transactions yet</div>
+            <div style="font:500 12px/1.5 var(--sans);color:var(--tx3);margin-top:5px">Record your opening buys to seed quantities and PRU.</div>
+          </div>`
+    }</div>
+  </section>
+
+  <section class="panel" style="margin-top:var(--gap)">
+    <button id="set-fb-btn" class="fbbtn" onclick="toggleFb('set-fb')"><span class="caret">▸</span>INVESTOR PROFILE &amp; SOURCES (JSON)</button>
+    <div id="set-fb" class="fbbody hidden">
+      <p class="fbhint">Read by the daily audit: <code>profile</code> (objectif, strategie, allocation…), <code>reddit_subs</code>, <code>news_rss</code>.</p>
+      <textarea id="set-json" class="input" spellcheck="false">${esc(s.settingsJson)}</textarea>
+      <button class="cta" style="margin-top:11px" onclick="saveSettings()">Save settings</button>
+      <div id="set-msg" class="msg"></div>
+    </div>
+  </section>
+
+  <div style="text-align:center;margin-top:26px;font:500 11px/1.5 var(--mono);color:var(--tx3)">brain-runner · portfolio ledger · ${esc(s.host)}</div>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+const post=(url,body)=>fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})}).then(r=>r.json());
+const refresh=()=>location.reload();
+function setGlyph(){var b=$('theme-btn');if(b)b.textContent=document.documentElement.getAttribute('data-theme')==='dark'?'☀':'☾'}
+function toggleTheme(){var r=document.documentElement,t=r.getAttribute('data-theme')==='dark'?'light':'dark';r.setAttribute('data-theme',t);try{localStorage.setItem('br-theme',t)}catch(e){}setGlyph()}
+function toggleFb(id){$(id).classList.toggle('hidden');$(id+'-btn').classList.toggle('open')}
+async function addTx(){
+  const r=await post('portfolio/tx',{at:$('tx-at').value,ticker:$('tx-ticker').value,side:$('tx-side').value,
+    quantity:$('tx-qty').value,unitPrice:$('tx-price').value,fees:$('tx-fees').value||0,note:$('tx-note').value});
+  if(r.ok)refresh();else $('tx-msg').textContent=r.error||'failed';
+}
+let priceAuto='';
+async function fillPrice(){
+  const t=$('tx-ticker').value,d=$('tx-at').value,p=$('tx-price');
+  if(!t||!d)return;
+  if(p.value&&p.value!==priceAuto)return; // hand-typed price wins — never clobber it
+  const r=await fetch('portfolio/price?ticker='+encodeURIComponent(t)+'&date='+encodeURIComponent(d)).then(r=>r.json()).catch(()=>({}));
+  if(typeof r.price!=='number'){$('tx-price-hint').textContent='';return}
+  priceAuto=String(r.price);p.value=priceAuto;
+  $('tx-price-hint').textContent='close '+r.asOf+(r.source==='snapshot'?' · from audit snapshot':'');
+}
+const show=(id,on)=>$(id)&&$(id).classList.toggle('hidden',!on);
+let matches=[],chosen=-1;
+async function lookupIsin(){
+  $('in-msg').textContent='';
+  const r=await fetch('portfolio/lookup?isin='+encodeURIComponent($('in-isin').value)).then(r=>r.json());
+  if(r.error){$('in-msg').textContent=r.error;show('in-found',false);show('in-match-wrap',false);return}
+  matches=r.results;
+  const sel=$('in-match');sel.innerHTML='';
+  matches.forEach((m,i)=>sel.add(new Option(m.symbol+' · '+m.name+' · '+m.exchange,i)));
+  show('in-match-wrap',matches.length>1);
+  fillMatch(0);
+}
+function fillMatch(i){chosen=+i;const m=matches[chosen];if(!m)return;
+  $('in-found-name').textContent=m.name||m.symbol;
+  $('in-found-sym').textContent=m.symbol+' · '+m.exchange;
+  show('in-found',true);
+}
+async function addInstr(){
+  const manual=$('in-ticker').value.trim();
+  const m=matches[chosen];
+  const src=manual?{ticker:manual,yahooSymbol:$('in-yahoo').value.trim(),name:$('in-name').value.trim()}
+    :m?{ticker:m.symbol.split('.')[0],yahooSymbol:m.symbol,name:m.name||m.symbol}:null;
+  if(!src){$('in-msg').textContent='Fetch the ISIN first (or open manual entry below).';return}
+  const r=await post('portfolio/instrument',{...src,isin:$('in-isin').value.trim().toUpperCase(),
+    bucket:$('in-bucket').value,role:$('in-role').value,watch:$('in-watch').checked});
+  if(r.ok)refresh();else $('in-msg').textContent=r.error||'failed';
+}
+async function saveSettings(){
+  const r=await post('portfolio/settings',{settings:$('set-json').value});
+  if(r.ok)refresh();else $('set-msg').textContent=r.error||'failed';
+}
+setGlyph();
+fillPrice();
 </script>
 </body></html>`;
 }

@@ -1,0 +1,89 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { composeReportNote, investmentAuditJob, snapshotsFromData } from '../src/jobs/investment-audit.js';
+import { loadConfig } from '../src/config.js';
+import { ClaudeAuth } from '../src/claude.js';
+import { RunnerDb } from '../src/db.js';
+import type { VaultClient } from '../src/vault.js';
+
+const baseEnv = {
+  OBSIDIAN_API_URL: 'https://vault.example:27124',
+  OBSIDIAN_API_KEY: 'k',
+  INVEST_TIME: '19:30',
+};
+
+const tmpDb = async (): Promise<RunnerDb> =>
+  new RunnerDb(path.join(await fs.mkdtemp(path.join(os.tmpdir(), 'runner-db-')), 'runner.db'));
+
+// Neither the weekend skip nor the dormant path may ever reach the vault or Claude.
+const explodingVault = new Proxy({}, { get: () => () => { throw new Error('vault must not be touched'); } }) as VaultClient;
+
+const jobFor = async (db: RunnerDb) => {
+  const cfg = loadConfig(baseEnv as NodeJS.ProcessEnv);
+  return investmentAuditJob(cfg, explodingVault, new ClaudeAuth(cfg.STATE_DIR), db);
+};
+
+afterEach(() => vi.useRealTimers());
+
+describe('investment-audit job', () => {
+  it('is scheduled daily at INVEST_TIME', async () => {
+    const job = await jobFor(await tmpDb());
+    expect(job.id).toBe('investment-audit');
+    expect(job.atTime).toBe('19:30');
+  });
+
+  it('rejects a malformed INVEST_TIME at config load', () => {
+    expect(() => loadConfig({ ...baseEnv, INVEST_TIME: '25:99' } as NodeJS.ProcessEnv)).toThrow('INVEST_TIME');
+  });
+
+  it('skips weekends without touching Claude or the vault', async () => {
+    vi.useFakeTimers({ now: new Date('2026-07-18T19:30:00'), toFake: ['Date'] }); // a Saturday
+    const result = await (await jobFor(await tmpDb())).run();
+    expect(result.ok).toBe(true);
+    expect(result.items).toBe(0);
+    expect(result.message).toContain('weekend');
+  });
+
+  it('runs dormant (ok, no alert) while no position is held', async () => {
+    vi.useFakeTimers({ now: new Date('2026-07-16T19:30:00'), toFake: ['Date'] }); // a Thursday
+    const db = await tmpDb();
+    db.upsertInstrument({ ticker: 'WSEM', name: 'piste only', isin: '', yahooSymbol: '', bucket: 'Europe', role: '', watch: 1 });
+    const result = await (await jobFor(db)).run();
+    expect(result.ok).toBe(true);
+    expect(result.items).toBe(0);
+    expect(result.message).toContain('dormant');
+  });
+});
+
+describe('snapshotsFromData', () => {
+  it('keeps sourced ok quotes, drops indisponible/null/absent prices and bad JSON', () => {
+    const raw = JSON.stringify({
+      quotes: {
+        PSP5: { price: 24.13, currency: 'EUR', source: 'https://finance.yahoo.com/quote/PSP5.PA', status: 'ok' },
+        PCEU: { price: null, status: 'indisponible' },
+        AI: { status: 'ok' }, // no price
+      },
+    });
+    expect(snapshotsFromData(raw, '2026-07-16')).toEqual([
+      { date: '2026-07-16', ticker: 'PSP5', price: 24.13, currency: 'EUR', source: 'https://finance.yahoo.com/quote/PSP5.PA' },
+    ]);
+    expect(snapshotsFromData('{nope', '2026-07-16')).toEqual([]);
+    expect(snapshotsFromData('{}', '2026-07-16')).toEqual([]);
+  });
+});
+
+describe('composeReportNote', () => {
+  it('stamps conventions frontmatter (domain, agent-generated, normalized tags)', () => {
+    const note = composeReportNote('# Resume executif\n\nRien a faire.', '2026-07-16', 'finance/investments');
+    const [, fm, body] = note.split('---\n');
+    expect(fm).toContain('domain:\n  - finance/investments');
+    expect(fm).toContain('agent-generated: true');
+    expect(fm).toContain('type: report');
+    expect(fm).toContain('- finance');
+    expect(fm).toContain('- investments');
+    expect(fm).toContain('created: 2026-07-16');
+    expect(body).toContain('# Resume executif');
+  });
+});

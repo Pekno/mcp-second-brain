@@ -91,11 +91,18 @@ services:
       BRIEFING_TIME: ${BRIEFING_TIME:-}
       BRAIN_MCP_URL: ${BRAIN_MCP_URL:-http://brain-mcp:8765/mcp}
       BRAIN_MCP_TOKEN: ${BRAIN_MCP_TOKEN:-}
+      # Daily investment audit (job #3): Claude web-collects quotes/news/Reddit, analyzes
+      # the portfolio from the runner DB, writes the report to the vault. Empty
+      # INVEST_TIME = job disabled; weekends skip automatically. Manage the ledger on the
+      # dashboard /portfolio page. Register INVEST_TOPIC_SLUG via create_topic first.
+      INVEST_TIME: ${INVEST_TIME:-}
+      INVEST_VAULT_FOLDER: ${INVEST_VAULT_FOLDER:-Finance/Investments}
+      INVEST_TOPIC_SLUG: ${INVEST_TOPIC_SLUG:-finance/investments}
       TZ: ${TZ:-Europe/Paris}
     ports:
       - "${BIND_ADDR:-127.0.0.1}:8766:8766" # dashboard — same binding rules as :8765 above
     volumes:
-      - runner-state:/state # claude token, IG session, processed.json, staging
+      - runner-state:/state # claude token, IG session, runner.db, processed.json, staging
       - whisper-cache:/models # ggml model (~466 MB), downloaded on first run
     cpus: "2" # whisper is CPU-hungry; don't starve brain-mcp/Immich
     mem_limit: 2g

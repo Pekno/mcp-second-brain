@@ -168,6 +168,8 @@ export interface RunClaudeOptions {
   mcpConfigPath?: string;
   /** e.g. "mcp__brain__*" — headless runs need explicit tool permission. */
   allowedTools?: string;
+  /** Working directory for file-writing runs (default: neutral homedir, no CLAUDE.md discovery). */
+  cwd?: string;
 }
 
 export async function runClaude(
@@ -199,7 +201,7 @@ export async function runClaude(
     try {
       const { stdout } = await execFileP(cfg.CLAUDE_BIN, args, {
         env,
-        cwd: os.homedir(), // neutral cwd: no CLAUDE.md auto-discovery
+        cwd: opts.cwd ?? os.homedir(), // neutral cwd by default: no CLAUDE.md auto-discovery
         timeout: timeoutMs,
         maxBuffer: 10 * 1024 * 1024,
         encoding: 'utf8',

@@ -1,0 +1,335 @@
+import Database from 'better-sqlite3';
+import type { JobResult, JobStatus } from './jobs/types.js';
+
+/**
+ * The runner's SQLite store — portfolio ledger (instruments, transactions, daily quote
+ * snapshots, investor profile) plus durable job run history (replacing the capped
+ * jobs.json). Same posture as the brain's TopicStore: better-sqlite3 (sync, native —
+ * `npm rebuild` on a Node major bump) and the schema inlined as a string because tsc
+ * copies no non-TS files into dist.
+ */
+
+const SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS instruments (
+  ticker        TEXT PRIMARY KEY,
+  name          TEXT NOT NULL,
+  isin          TEXT NOT NULL DEFAULT '',
+  yahoo_symbol  TEXT NOT NULL DEFAULT '',
+  bucket        TEXT NOT NULL DEFAULT '',
+  role          TEXT NOT NULL DEFAULT '',
+  watch         INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS transactions (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  at          TEXT NOT NULL,
+  ticker      TEXT NOT NULL REFERENCES instruments(ticker),
+  side        TEXT NOT NULL CHECK (side IN ('buy','sell')),
+  quantity    REAL NOT NULL CHECK (quantity > 0),
+  unit_price  REAL NOT NULL CHECK (unit_price >= 0),
+  fees        REAL NOT NULL DEFAULT 0 CHECK (fees >= 0),
+  note        TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS snapshots (
+  date      TEXT NOT NULL,
+  ticker    TEXT NOT NULL,
+  price     REAL NOT NULL,
+  currency  TEXT NOT NULL DEFAULT 'EUR',
+  source    TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (date, ticker)
+);
+CREATE TABLE IF NOT EXISTS job_runs (
+  id       INTEGER PRIMARY KEY AUTOINCREMENT,
+  job      TEXT NOT NULL,
+  at       TEXT NOT NULL,
+  ok       INTEGER NOT NULL,
+  items    INTEGER NOT NULL DEFAULT 0,
+  message  TEXT NOT NULL DEFAULT '',
+  notes    TEXT NOT NULL DEFAULT '[]'
+);
+CREATE INDEX IF NOT EXISTS idx_job_runs_job ON job_runs (job, id);
+CREATE TABLE IF NOT EXISTS settings (
+  key    TEXT PRIMARY KEY,
+  value  TEXT NOT NULL
+);
+`;
+
+/**
+ * Neutral investor-profile defaults (seeded once; personalize on the dashboard portfolio
+ * page). Anything strategy-specific — a diversification benchmark like a 50/50 US/Europe
+ * `reference_allocation`, a tax wrapper in `fiscalite` — belongs to the USER's profile
+ * JSON, never to the software: the audit prompt reads these fields conditionally.
+ */
+const DEFAULT_PROFILE = {
+  currency: 'EUR',
+  objectif: 'Faire croitre le capital sur le long terme.',
+  // Optional per-bucket benchmark, e.g. {"US": 0.5, "Europe": 0.5}. Purely informative
+  // when present — the audit reports drift as information, never as a rule to enforce.
+  reference_allocation: null,
+  allocation_policy:
+    "libre — aucune regle d'allocation imposee. Si reference_allocation est renseignee, c'est un simple repere de " +
+    'diversification a reporter comme information, jamais une contrainte.',
+  risk_tolerance: 'moderee',
+  horizon: 'long terme',
+  fiscalite: '',
+  strategie: '',
+};
+const DEFAULT_REDDIT_SUBS = ['vossous', 'vosfinances'];
+const DEFAULT_NEWS_RSS = [
+  'https://www.boursorama.com/rss/actualites/',
+  'https://www.lesechos.fr/rss/rss_marches.xml',
+];
+
+export interface Instrument {
+  ticker: string;
+  name: string;
+  isin: string;
+  yahooSymbol: string;
+  /** Free-form grouping label (e.g. "US", "Europe", "Tech") the profile's allocation notes may reference. */
+  bucket: string;
+  role: string;
+  /** 1 = watchlist "piste" (never held), 0 = a real portfolio line. */
+  watch: number;
+}
+
+export interface Transaction {
+  id: number;
+  at: string; // YYYY-MM-DD
+  ticker: string;
+  side: 'buy' | 'sell';
+  quantity: number;
+  unitPrice: number;
+  fees: number;
+  note: string;
+}
+
+export interface Snapshot {
+  date: string; // YYYY-MM-DD
+  ticker: string;
+  price: number;
+  currency: string;
+  source: string;
+}
+
+export interface RunRow {
+  id: number;
+  job: string;
+  at: string;
+  ok: boolean;
+  items: number;
+  message: string;
+  notes: string[];
+}
+
+interface InstrumentRow {
+  ticker: string;
+  name: string;
+  isin: string;
+  yahoo_symbol: string;
+  bucket: string;
+  role: string;
+  watch: number;
+}
+interface TxRow {
+  id: number;
+  at: string;
+  ticker: string;
+  side: string;
+  quantity: number;
+  unit_price: number;
+  fees: number;
+  note: string;
+}
+interface JobRunRow {
+  id: number;
+  job: string;
+  at: string;
+  ok: number;
+  items: number;
+  message: string;
+  notes: string;
+}
+
+export class RunnerDb {
+  private readonly db: Database.Database;
+
+  constructor(file: string) {
+    this.db = new Database(file);
+    this.db.pragma('journal_mode = WAL');
+    this.db.exec(SCHEMA_SQL);
+    const seed = this.db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)');
+    seed.run('profile', JSON.stringify(DEFAULT_PROFILE));
+    seed.run('reddit_subs', JSON.stringify(DEFAULT_REDDIT_SUBS));
+    seed.run('news_rss', JSON.stringify(DEFAULT_NEWS_RSS));
+  }
+
+  close(): void {
+    this.db.close();
+  }
+
+  // --- portfolio -----------------------------------------------------------------------
+
+  instruments(): Instrument[] {
+    const rows = this.db.prepare('SELECT * FROM instruments ORDER BY ticker').all() as InstrumentRow[];
+    return rows.map((r) => ({
+      ticker: r.ticker,
+      name: r.name,
+      isin: r.isin,
+      yahooSymbol: r.yahoo_symbol,
+      bucket: r.bucket,
+      role: r.role,
+      watch: r.watch,
+    }));
+  }
+
+  upsertInstrument(i: Instrument): void {
+    this.db
+      .prepare(
+        `INSERT INTO instruments (ticker, name, isin, yahoo_symbol, bucket, role, watch)
+         VALUES (@ticker, @name, @isin, @yahooSymbol, @bucket, @role, @watch)
+         ON CONFLICT(ticker) DO UPDATE SET
+           name=@name, isin=@isin, yahoo_symbol=@yahooSymbol, bucket=@bucket, role=@role, watch=@watch`,
+      )
+      .run(i);
+  }
+
+  transactions(): Transaction[] {
+    const rows = this.db
+      .prepare('SELECT * FROM transactions ORDER BY at, id')
+      .all() as TxRow[];
+    return rows.map((r) => ({
+      id: r.id,
+      at: r.at,
+      ticker: r.ticker,
+      side: r.side as 'buy' | 'sell',
+      quantity: r.quantity,
+      unitPrice: r.unit_price,
+      fees: r.fees,
+      note: r.note,
+    }));
+  }
+
+  addTransaction(t: Omit<Transaction, 'id'>): number {
+    const res = this.db
+      .prepare(
+        `INSERT INTO transactions (at, ticker, side, quantity, unit_price, fees, note)
+         VALUES (@at, @ticker, @side, @quantity, @unitPrice, @fees, @note)`,
+      )
+      .run(t);
+    return Number(res.lastInsertRowid);
+  }
+
+  snapshots(): Snapshot[] {
+    return this.db.prepare('SELECT * FROM snapshots ORDER BY date, ticker').all() as Snapshot[];
+  }
+
+  upsertSnapshot(s: Snapshot): void {
+    this.db
+      .prepare(
+        `INSERT INTO snapshots (date, ticker, price, currency, source)
+         VALUES (@date, @ticker, @price, @currency, @source)
+         ON CONFLICT(date, ticker) DO UPDATE SET price=@price, currency=@currency, source=@source`,
+      )
+      .run(s);
+  }
+
+  getSetting(key: string): string | null {
+    const row = this.db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as
+      | { value: string }
+      | undefined;
+    return row?.value ?? null;
+  }
+
+  setSetting(key: string, value: string): void {
+    this.db
+      .prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+      .run(key, value);
+  }
+
+  // --- job run history -----------------------------------------------------------------
+
+  recordRun(job: string, at: string, result: JobResult): void {
+    this.db
+      .prepare('INSERT INTO job_runs (job, at, ok, items, message, notes) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(job, at, result.ok ? 1 : 0, result.items, result.message ?? '', JSON.stringify(result.notes ?? []));
+  }
+
+  /** Newest-first run rows (dashboard history + produced-notes list). */
+  latestRuns(limit = 100): RunRow[] {
+    const rows = this.db
+      .prepare('SELECT * FROM job_runs ORDER BY id DESC LIMIT ?')
+      .all(limit) as JobRunRow[];
+    return rows.map((r) => ({
+      id: r.id,
+      job: r.job,
+      at: r.at,
+      ok: r.ok === 1,
+      items: r.items,
+      message: r.message,
+      notes: JSON.parse(r.notes) as string[],
+    }));
+  }
+
+  /** Seed the scheduler's in-memory status for one job from its persisted history. */
+  jobStats(job: string): JobStatus {
+    const totals = this.db
+      .prepare('SELECT COALESCE(SUM(items), 0) AS total FROM job_runs WHERE job = ?')
+      .get(job) as { total: number };
+    const recent = this.db
+      .prepare('SELECT * FROM job_runs WHERE job = ? ORDER BY id DESC LIMIT 50')
+      .all(job) as JobRunRow[];
+    let consecutiveFailures = 0;
+    for (const r of recent) {
+      if (r.ok === 1) break;
+      consecutiveFailures++;
+    }
+    const last = recent[0];
+    return {
+      consecutiveFailures,
+      totalItems: totals.total,
+      ...(last && {
+        lastRunAt: last.at,
+        lastResult: {
+          ok: last.ok === 1,
+          items: last.items,
+          ...(last.message && { message: last.message }),
+          notes: JSON.parse(last.notes) as string[],
+        },
+      }),
+    };
+  }
+
+  /**
+   * One-time import of the legacy jobs.json status map — only when job_runs is empty.
+   * Per job: one synthetic run per distinct note timestamp (preserves the notes list and
+   * when each landed), a remainder row so totalItems survives, and N failed rows so the
+   * trailing-failure count seeds correctly. The file itself is left in place.
+   */
+  importLegacyStatus(status: Record<string, JobStatus & { recentNotes?: Array<{ path: string; at: string }> }>): void {
+    const count = this.db.prepare('SELECT COUNT(*) AS n FROM job_runs').get() as { n: number };
+    if (count.n > 0) return;
+    const insert = this.db.prepare(
+      'INSERT INTO job_runs (job, at, ok, items, message, notes) VALUES (?, ?, ?, ?, ?, ?)',
+    );
+    const importAll = this.db.transaction(() => {
+      for (const [job, s] of Object.entries(status)) {
+        const byAt = new Map<string, string[]>();
+        for (const n of s.recentNotes ?? []) {
+          byAt.set(n.at, [...(byAt.get(n.at) ?? []), n.path]);
+        }
+        let imported = 0;
+        for (const [at, paths] of [...byAt.entries()].sort()) {
+          insert.run(job, at, 1, paths.length, 'imported from jobs.json', JSON.stringify(paths));
+          imported += paths.length;
+        }
+        const remainder = (s.totalItems ?? 0) - imported;
+        if (remainder > 0) {
+          insert.run(job, s.lastRunAt ?? new Date().toISOString(), 1, remainder, 'imported totals from jobs.json', '[]');
+        }
+        for (let i = 0; i < (s.consecutiveFailures ?? 0); i++) {
+          insert.run(job, s.lastRunAt ?? new Date().toISOString(), 0, 0, s.lastResult?.message ?? 'imported failure', '[]');
+        }
+      }
+    });
+    importAll();
+  }
+}

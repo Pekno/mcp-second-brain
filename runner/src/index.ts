@@ -1,11 +1,16 @@
+import path from 'node:path';
 import { loadConfig } from './config.js';
 import { log } from './log.js';
 import { VaultClient } from './vault.js';
 import { ClaudeAuth } from './claude.js';
+import { RunnerDb } from './db.js';
 import { JobScheduler } from './scheduler.js';
 import { buildDashboard } from './dashboard.js';
+import { loadJson } from './jobs/types.js';
+import type { JobStatus } from './jobs/types.js';
 import { instagramBookmarksJob } from './jobs/instagram-bookmarks.js';
 import { dailyBriefingJob } from './jobs/daily-briefing.js';
+import { investmentAuditJob } from './jobs/investment-audit.js';
 
 /**
  * brain-runner boot: the stack's LLM-runtime companion to brain-mcp. The MCP server
@@ -16,13 +21,17 @@ const cfg = loadConfig();
 
 const vault = new VaultClient(cfg.OBSIDIAN_API_URL, cfg.OBSIDIAN_API_KEY);
 const auth = new ClaudeAuth(cfg.STATE_DIR);
-const scheduler = new JobScheduler(cfg.STATE_DIR, { url: cfg.NTFY_URL, token: cfg.NTFY_TOKEN });
+const db = new RunnerDb(path.join(cfg.STATE_DIR, 'runner.db'));
+// One-time: carry the legacy jobs.json history into the DB (no-op once job_runs has rows).
+db.importLegacyStatus(await loadJson<Record<string, JobStatus>>(path.join(cfg.STATE_DIR, 'jobs.json'), {}));
+const scheduler = new JobScheduler(db, { url: cfg.NTFY_URL, token: cfg.NTFY_TOKEN });
 
 scheduler.register(instagramBookmarksJob(cfg, vault, auth));
-// Job #2 exists only when scheduled — set BRIEFING_TIME (HH:MM) to enable.
+// Jobs #2/#3 exist only when scheduled — set their HH:MM env to enable.
 if (cfg.BRIEFING_TIME) scheduler.register(dailyBriefingJob(cfg, auth));
+if (cfg.INVEST_TIME) scheduler.register(investmentAuditJob(cfg, vault, auth, db));
 
-const app = buildDashboard(cfg, auth, scheduler);
+const app = buildDashboard(cfg, auth, scheduler, db);
 app.listen(cfg.DASHBOARD_PORT, () => {
   log.info('dashboard listening', { port: cfg.DASHBOARD_PORT });
 });

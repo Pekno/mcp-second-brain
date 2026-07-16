@@ -1,0 +1,122 @@
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { stringify as yamlStringify } from 'yaml';
+import type { Job, JobResult } from './types.js';
+import { runClaude } from '../claude.js';
+import type { ClaudeAuth } from '../claude.js';
+import { normalizeTag } from '../note.js';
+import { composePortfolioJson } from '../portfolio.js';
+import type { RunnerDb, Snapshot } from '../db.js';
+import type { VaultClient } from '../vault.js';
+import type { RunnerConfig } from '../config.js';
+import { log } from '../log.js';
+
+/**
+ * Job #3: the daily investment audit — claude-pea moved in-house. Claude collects the
+ * day's facts itself (WebSearch/WebFetch ride Anthropic's infra, so Yahoo/Reddit don't
+ * 403 the container IP), analyzes them against the portfolio derived from the runner DB,
+ * and writes data/ + reports/ into a work dir on the state volume (past reports feed the
+ * prompt's continuity step). The report lands in the vault as a conventions note; each
+ * "ok" quote is snapshotted into the DB for the dashboard's value-over-time chart.
+ */
+
+/** Quote entries of the day's data JSON that are snapshot-worthy (sourced, priced). */
+export function snapshotsFromData(raw: string, date: string): Snapshot[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  const quotes = (parsed as { quotes?: Record<string, unknown> }).quotes ?? {};
+  const snapshots: Snapshot[] = [];
+  for (const [ticker, q] of Object.entries(quotes)) {
+    const quote = q as { price?: unknown; currency?: unknown; source?: unknown; status?: unknown };
+    if (typeof quote.price !== 'number' || quote.status === 'indisponible') continue;
+    snapshots.push({
+      date,
+      ticker,
+      price: quote.price,
+      currency: typeof quote.currency === 'string' ? quote.currency : 'EUR',
+      source: typeof quote.source === 'string' ? quote.source : '',
+    });
+  }
+  return snapshots;
+}
+
+/** Conventions frontmatter + the report body — mirror of note.ts composeNote for reports. */
+export function composeReportNote(report: string, date: string, topicSlug: string): string {
+  const frontmatter = yamlStringify({
+    domain: [topicSlug],
+    type: 'report',
+    status: 'active',
+    created: date,
+    'agent-generated': true,
+    tags: topicSlug.split('/').map(normalizeTag).filter(Boolean),
+  }).trimEnd();
+  return `---\n${frontmatter}\n---\n\n${report.trim()}\n`;
+}
+
+export function investmentAuditJob(
+  cfg: RunnerConfig,
+  vault: VaultClient,
+  auth: ClaudeAuth,
+  db: RunnerDb,
+): Job {
+  return {
+    id: 'investment-audit',
+    description: `audit portefeuille → note vault · weekdays ${cfg.INVEST_TIME}`,
+    intervalMinutes: 24 * 60, // fallback cadence; atTime drives the schedule
+    jitterMinutes: 0,
+    atTime: cfg.INVEST_TIME,
+    async run(): Promise<JobResult> {
+      const now = new Date();
+      const day = now.getDay();
+      if (day === 0 || day === 6) {
+        return { ok: true, items: 0, message: 'weekend — marchés fermés, pas d’audit' };
+      }
+      const portfolio = composePortfolioJson(db);
+      const held = (portfolio.positions as Array<{ detenu: boolean }>).filter((p) => p.detenu);
+      if (held.length === 0) {
+        return {
+          ok: true,
+          items: 0,
+          message: 'dormant — no held positions; add transactions on the /portfolio page',
+        };
+      }
+
+      const workDir = path.join(cfg.STATE_DIR, 'invest');
+      await fs.mkdir(path.join(workDir, 'data'), { recursive: true });
+      await fs.mkdir(path.join(workDir, 'reports'), { recursive: true });
+      await fs.writeFile(path.join(workDir, 'portfolio.json'), JSON.stringify(portfolio, null, 2), 'utf8');
+
+      const prompt = await fs.readFile(path.resolve('prompts/investment-audit.md'), 'utf8');
+      // 30 min: agent-side web collection + analysis is by far the runner's longest run.
+      await runClaude(prompt, cfg, auth, 1_800_000, {
+        cwd: workDir,
+        allowedTools: 'Read,Write,Glob,WebSearch,WebFetch',
+      });
+
+      const today = now.toISOString().slice(0, 10);
+      const dataRaw = await fs
+        .readFile(path.join(workDir, 'data', `${today}.json`), 'utf8')
+        .catch(() => '');
+      const snapshots = snapshotsFromData(dataRaw, today);
+      for (const s of snapshots) db.upsertSnapshot(s);
+      log.info('quotes snapshotted', { count: snapshots.length });
+
+      let report: string;
+      try {
+        report = await fs.readFile(path.join(workDir, 'reports', `${today}.md`), 'utf8');
+      } catch {
+        return { ok: false, items: 0, message: `claude run produced no reports/${today}.md` };
+      }
+
+      // Deliberate clobber: a same-day "Run now" replaces the day's report.
+      const notePath = `${cfg.INVEST_VAULT_FOLDER}/${today}_audit.md`;
+      await vault.putNote(notePath, composeReportNote(report, today, cfg.INVEST_TOPIC_SLUG));
+      log.info('audit note written', { note: notePath });
+      return { ok: true, items: 1, notes: [notePath] };
+    },
+  };
+}

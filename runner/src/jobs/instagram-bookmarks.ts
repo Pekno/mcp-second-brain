@@ -28,7 +28,7 @@ export function instagramBookmarksJob(cfg: RunnerConfig, vault: VaultClient, aut
   const stagingDir = path.join(cfg.STATE_DIR, 'staging');
 
   async function loadPrompt(): Promise<string> {
-    return fs.readFile(path.resolve('prompts/summarize.txt'), 'utf8');
+    return fs.readFile(path.resolve('prompts/summarize.md'), 'utf8');
   }
 
   async function deriveTitle(summary: string): Promise<string> {

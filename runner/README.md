@@ -3,7 +3,9 @@
 Scheduled LLM-enrichment jobs for the second brain, plus the auth/status dashboard.
 Job #1: **Instagram bookmark summarizer** — saved reels → transcribed → summarized →
 conventions-compliant notes in the vault (`Bookmarks/Instagram/{date}_{slug}.md` + the
-mp4 in `media/`, embedded and playable in Obsidian).
+mp4 in `media/`, embedded and playable in Obsidian). Job #2: **daily briefing** (below).
+Job #3: **investment audit** — the [claude-pea](https://github.com/Pekno/claude-pea) daily
+portfolio audit moved in-house, reports delivered to the vault, ledger on `/portfolio`.
 
 ## The boundary (read this before adding jobs)
 
@@ -81,6 +83,27 @@ and map it in brain-mcp's `TOPIC_SCOPE_BY_AUDIENCE` so the recap only sees inten
 If your IdP only issues short-lived tokens, say so — the job can grow a client-credentials
 refresh, it just isn't built until needed. This *complements* brain-mcp's factual ntfy
 digest; disable that one (`DIGEST_TIME` empty) if two morning pushes is one too many.
+
+## Job #3: investment audit (claude-pea, in-house)
+
+Set `INVEST_TIME` (HH:MM, container-local — 19:30 fits after Euronext close) to schedule
+it; weekends skip automatically. Each run, Claude collects the day's facts **itself** with
+WebSearch/WebFetch (quotes from Yahoo/Boursorama per `yahoo_symbol`, news from the
+`news_rss` feeds, Reddit hot topics — those tools ride Anthropic's infra, which is why the
+container IP doesn't get 403'd), analyzes them against the portfolio, and writes the dated
+report into the vault (`INVEST_VAULT_FOLDER`, default `Finance/Investments`, topic
+`INVEST_TOPIC_SLUG` — register it via `create_topic` first, like the bookmarks topics).
+
+The portfolio itself lives in the runner's SQLite DB (`/state/runner.db`) and is managed on
+the dashboard **/portfolio** page: instruments, buy/sell transactions (quantity + PRU are
+*derived* from the ledger — PRU is the weighted-average buy price incl. fees), the investor
+profile JSON, and a value-over-time chart fed by the quote snapshots each audit run stores.
+The prompt's continuity step reads previous reports from `/state/invest/reports/`. The job
+runs **dormant** until at least one position is held. The DB also persists every job's run
+history + produced notes (it replaced `jobs.json`, which is imported once on first boot).
+
+Note: `better-sqlite3` is a native module — a Node major-version bump in the image needs
+`npm rebuild` (same caveat as brain-mcp).
 
 ## Adding a source (YouTube, …)
 

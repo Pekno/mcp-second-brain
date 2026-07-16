@@ -3,9 +3,11 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { JobScheduler, msUntilNext, nextDelayMs, notify, FAILURE_ALERT_THRESHOLD } from '../src/scheduler.js';
+import { RunnerDb } from '../src/db.js';
 import type { Job } from '../src/jobs/types.js';
 
 const tmpDir = (): Promise<string> => fs.mkdtemp(path.join(os.tmpdir(), 'runner-test-'));
+const tmpDb = async (): Promise<RunnerDb> => new RunnerDb(path.join(await tmpDir(), 'runner.db'));
 
 describe('nextDelayMs', () => {
   it('interval + 0..jitter, deterministic with injected rand', () => {
@@ -60,9 +62,9 @@ describe('JobScheduler', () => {
     return job;
   }
 
-  it('trigger runs the job, updates status, persists it', async () => {
-    const dir = await tmpDir();
-    const sched = new JobScheduler(dir, {});
+  it('trigger runs the job, updates status, persists it to the DB', async () => {
+    const db = await tmpDb();
+    const sched = new JobScheduler(db, {});
     const job = fakeJob([{ ok: true, items: 3 }]);
     sched.register(job);
     expect(await sched.trigger('fake')).toBe(true);
@@ -73,15 +75,16 @@ describe('JobScheduler', () => {
       expect(snap.totalItems).toBe(3);
       expect(snap.consecutiveFailures).toBe(0);
     });
-    await vi.waitFor(async () => {
-      const persisted = JSON.parse(await fs.readFile(path.join(dir, 'jobs.json'), 'utf8'));
-      expect(persisted.fake.totalItems).toBe(3);
-    });
+    // Durable history: a fresh scheduler over the same DB seeds from it.
+    expect(db.jobStats('fake').totalItems).toBe(3);
+    const sched2 = new JobScheduler(db, {});
+    sched2.register(fakeJob([{ ok: true, items: 0 }]));
+    await sched2.start();
+    expect(sched2.snapshot()[0]!.totalItems).toBe(3);
   });
 
   it('counts consecutive failures and resets on success; unknown job → false', async () => {
-    const dir = await tmpDir();
-    const sched = new JobScheduler(dir, {});
+    const sched = new JobScheduler(await tmpDb(), {});
     const job = fakeJob([
       { ok: false, items: 0, message: 'boom' },
       { ok: false, items: 0, message: 'boom' },
@@ -98,9 +101,9 @@ describe('JobScheduler', () => {
     expect(await sched.trigger('nope')).toBe(false);
   });
 
-  it('records produced notes newest-first, capped', async () => {
-    const dir = await tmpDir();
-    const sched = new JobScheduler(dir, {});
+  it('records produced notes per run in the DB, newest run first', async () => {
+    const db = await tmpDb();
+    const sched = new JobScheduler(db, {});
     let n = 0;
     const job: Job = {
       id: 'writer',
@@ -111,17 +114,17 @@ describe('JobScheduler', () => {
     sched.register(job);
     for (let i = 0; i < 2; i++) {
       await sched.trigger('writer');
-      await vi.waitFor(() => expect(sched.snapshot()[0]!.recentNotes.length).toBe(i + 1));
+      await vi.waitFor(() => expect(db.latestRuns().length).toBe(i + 1));
     }
-    const notes = sched.snapshot()[0]!.recentNotes;
-    expect(notes[0]!.path).toBe('Bookmarks/Instagram/note-1.md'); // newest first
-    expect(notes[1]!.path).toBe('Bookmarks/Instagram/note-0.md');
-    expect(notes[0]!.at).toBeDefined();
+    const runs = db.latestRuns();
+    expect(runs[0]!.notes).toEqual(['Bookmarks/Instagram/note-1.md']); // newest first
+    expect(runs[1]!.notes).toEqual(['Bookmarks/Instagram/note-0.md']);
+    expect(runs[0]!.at).toBeDefined();
+    expect(runs[0]!.job).toBe('writer');
   });
 
   it('a throwing job is recorded as a failure, not a crash', async () => {
-    const dir = await tmpDir();
-    const sched = new JobScheduler(dir, {});
+    const sched = new JobScheduler(await tmpDb(), {});
     const job: Job = {
       id: 'boomer',
       intervalMinutes: 999,

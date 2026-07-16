@@ -28,17 +28,16 @@ export interface Job {
   run(): Promise<JobResult>;
 }
 
-/** Persisted per-job status, surfaced on the dashboard and kept across restarts. */
+/**
+ * Per-job status surfaced on the dashboard. Kept in memory and seeded from the DB's
+ * job_runs history at boot (db.ts) — produced notes live there too, per run, uncapped.
+ */
 export interface JobStatus {
   lastRunAt?: string;
   lastResult?: JobResult;
   consecutiveFailures: number;
   totalItems: number;
-  /** Rolling history of produced notes (newest first, capped) — what each run generated. */
-  recentNotes: Array<{ path: string; at: string }>;
 }
-
-export const RECENT_NOTES_CAP = 20;
 
 /** Read a JSON file, returning `fallback` when missing or corrupt (state is best-effort). */
 export async function loadJson<T>(file: string, fallback: T): Promise<T> {

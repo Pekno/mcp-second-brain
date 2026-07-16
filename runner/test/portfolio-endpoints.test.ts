@@ -1,0 +1,185 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { buildDashboard } from '../src/dashboard.js';
+import { loadConfig } from '../src/config.js';
+import { ClaudeAuth } from '../src/claude.js';
+import { JobScheduler } from '../src/scheduler.js';
+import { RunnerDb } from '../src/db.js';
+
+/** The dashboard's portfolio endpoints, exercised over real HTTP on an ephemeral port. */
+describe('portfolio endpoints', () => {
+  let server: Server;
+  let base: string;
+  let db: RunnerDb;
+
+  beforeAll(async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'runner-dash-'));
+    const cfg = loadConfig({
+      OBSIDIAN_API_URL: 'https://vault.example:27124',
+      OBSIDIAN_API_KEY: 'k',
+      STATE_DIR: dir,
+    } as NodeJS.ProcessEnv);
+    db = new RunnerDb(path.join(dir, 'runner.db'));
+    // Yahoo search stub: multi-listing ISIN, empty result, and a 403-blocked IP.
+    const yahooStub = (async (url: string | URL | Request) => {
+      const u = String(url);
+      if (u.includes('FR0011871128')) {
+        return new Response(
+          JSON.stringify({
+            quotes: [
+              { symbol: 'PSP5.DE', longname: 'Amundi PEA S&P 500 (XETRA)', exchDisp: 'XETRA', quoteType: 'ETF' },
+              { symbol: 'PSP5.PA', longname: 'Amundi PEA S&P 500 ESG UCITS ETF Acc', exchDisp: 'Paris', quoteType: 'ETF' },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (u.includes('XX0000000000')) return new Response(JSON.stringify({ quotes: [] }), { status: 200 });
+      if (u.includes('/v8/finance/chart/PSP5.PA')) {
+        const ts = (d: string): number => Math.floor(Date.parse(d) / 1000);
+        return new Response(
+          JSON.stringify({
+            chart: {
+              result: [
+                {
+                  timestamp: [ts('2026-07-14T16:00:00Z'), ts('2026-07-15T16:00:00Z'), ts('2026-07-17T16:00:00Z')],
+                  indicators: { quote: [{ close: [50, 51.5, 99] }] },
+                  meta: { currency: 'EUR' },
+                },
+              ],
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('blocked', { status: 403 });
+    }) as typeof fetch;
+    const app = buildDashboard(cfg, new ClaudeAuth(dir), new JobScheduler(db, {}), db, yahooStub);
+    server = app.listen(0);
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+
+  afterAll(() => {
+    server.close();
+  });
+
+  const post = (url: string, body: unknown): Promise<Response> =>
+    fetch(`${base}${url}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+
+  it('GET / still renders the jobs page after the shared-head refactor', async () => {
+    const res = await fetch(`${base}/`);
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain('Jobs');
+    expect(html).toContain('PORTFOLIO'); // nav tab to the new page
+    expect(html).toContain('--sans:'); // the shared stylesheet made it into <head>
+  });
+
+  it('GET /portfolio renders the page', async () => {
+    const res = await fetch(`${base}/portfolio`);
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain('Portfolio value');
+    expect(html).toContain('Record a transaction');
+  });
+
+  it('GET /portfolio renders chart + P&L once transactions and snapshots exist', async () => {
+    db.upsertInstrument({ ticker: 'AI', name: 'Air Liquide', isin: '', yahooSymbol: 'AI.PA', bucket: 'Europe', role: '', watch: 0 });
+    db.addTransaction({ at: '2026-07-01', ticker: 'AI', side: 'buy', quantity: 4, unitPrice: 175.47, fees: 0, note: '' });
+    db.upsertSnapshot({ date: '2026-07-15', ticker: 'AI', price: 180, currency: 'EUR', source: 's' });
+    db.upsertSnapshot({ date: '2026-07-16', ticker: 'AI', price: 182, currency: 'EUR', source: 's' });
+    const html = await (await fetch(`${base}/portfolio`)).text();
+    expect(html).toContain('<svg'); // ≥2 snapshots → the value chart renders
+    expect(html).toContain('Air Liquide');
+    expect(html).toContain('182.00'); // latest snapshot price in the positions table
+    expect(html).toContain('728.00'); // value = 4 × 182
+  });
+
+  it('instrument upsert + buy happy path', async () => {
+    const instr = await post('/portfolio/instrument', {
+      ticker: 'psp5', // normalized to upper-case
+      name: 'Amundi PEA S&P 500',
+      isin: 'FR0011871128',
+      yahooSymbol: 'PSP5.PA',
+      bucket: 'US',
+      role: 'coeur US',
+      watch: false,
+    });
+    expect(instr.status).toBe(200);
+    expect(db.instruments().some((i) => i.ticker === 'PSP5')).toBe(true);
+
+    const buy = await post('/portfolio/tx', {
+      at: '2026-07-16',
+      ticker: 'PSP5',
+      side: 'buy',
+      quantity: 61,
+      unitPrice: 51.984,
+    });
+    expect(buy.status).toBe(200);
+    expect(db.transactions().filter((t) => t.ticker === 'PSP5')).toHaveLength(1);
+  });
+
+  it('rejects unknown instruments, oversells and malformed bodies', async () => {
+    const unknown = await post('/portfolio/tx', { at: '2026-07-16', ticker: 'NOPE', side: 'buy', quantity: 1, unitPrice: 1 });
+    expect(unknown.status).toBe(400);
+
+    const oversell = await post('/portfolio/tx', { at: '2026-07-16', ticker: 'PSP5', side: 'sell', quantity: 999, unitPrice: 60 });
+    expect(oversell.status).toBe(400);
+    expect(((await oversell.json()) as { error: string }).error).toContain('only 61 held');
+
+    const badDate = await post('/portfolio/tx', { at: '16/07/2026', ticker: 'PSP5', side: 'buy', quantity: 1, unitPrice: 1 });
+    expect(badDate.status).toBe(400);
+  });
+
+  it('price lookup: last close at/before the date; snapshot fallback when Yahoo is blocked', async () => {
+    // PSP5 chart has closes on 07-14 (50), 07-15 (51.5), 07-17 (99): a 07-16 tx gets 07-15's close.
+    const yahoo = await fetch(`${base}/portfolio/price?ticker=PSP5&date=2026-07-16`);
+    expect(yahoo.status).toBe(200);
+    expect(await yahoo.json()).toMatchObject({ price: 51.5, asOf: '2026-07-15', source: 'yahoo' });
+
+    // AI's chart URL is 403-blocked by the stub → falls back to the audit snapshot (182 on 07-16).
+    const snap = await fetch(`${base}/portfolio/price?ticker=AI&date=2026-07-20`);
+    expect(snap.status).toBe(200);
+    expect(await snap.json()).toMatchObject({ price: 182, asOf: '2026-07-16', source: 'snapshot' });
+
+    expect((await fetch(`${base}/portfolio/price?ticker=NOPE&date=2026-07-16`)).status).toBe(404);
+    expect((await fetch(`${base}/portfolio/price?ticker=PSP5&date=16/07/2026`)).status).toBe(400);
+    // Blocked AND no snapshot at/before the date → 502.
+    expect((await fetch(`${base}/portfolio/price?ticker=AI&date=2026-07-01`)).status).toBe(502);
+  });
+
+  it('ISIN lookup: Paris listing first, invalid/unknown/blocked handled', async () => {
+    const ok = await fetch(`${base}/portfolio/lookup?isin=fr0011871128`);
+    expect(ok.status).toBe(200);
+    const body = (await ok.json()) as { isin: string; results: Array<{ symbol: string; name: string }> };
+    expect(body.isin).toBe('FR0011871128');
+    expect(body.results[0]!.symbol).toBe('PSP5.PA'); // .PA sorted ahead of XETRA
+    expect(body.results[0]!.name).toContain('Amundi');
+
+    expect((await fetch(`${base}/portfolio/lookup?isin=nope`)).status).toBe(400);
+    expect((await fetch(`${base}/portfolio/lookup?isin=XX0000000000`)).status).toBe(404);
+
+    const blocked = await fetch(`${base}/portfolio/lookup?isin=IE000I8KRLL9`);
+    expect(blocked.status).toBe(502);
+    expect(((await blocked.json()) as { error: string }).error).toContain('manually');
+  });
+
+  it('settings round-trip with validation', async () => {
+    const bad = await post('/portfolio/settings', { settings: '{nope' });
+    expect(bad.status).toBe(400);
+
+    const ok = await post('/portfolio/settings', {
+      settings: JSON.stringify({ profile: { objectif: 'long terme' }, reddit_subs: ['vosfinances'], news_rss: [] }),
+    });
+    expect(ok.status).toBe(200);
+    expect(JSON.parse(db.getSetting('profile')!)).toEqual({ objectif: 'long terme' });
+  });
+});

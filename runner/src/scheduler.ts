@@ -1,15 +1,15 @@
-import path from 'node:path';
 import { log } from './log.js';
-import { loadJson, saveJson, RECENT_NOTES_CAP } from './jobs/types.js';
 import type { Job, JobResult, JobStatus } from './jobs/types.js';
+import type { RunnerDb } from './db.js';
 
-const emptyStatus = (): JobStatus => ({ consecutiveFailures: 0, totalItems: 0, recentNotes: [] });
+const emptyStatus = (): JobStatus => ({ consecutiveFailures: 0, totalItems: 0 });
 
 /**
  * Per-job setTimeout chain — same pattern as the server's digest scheduler (a cron dep
  * for "every N minutes ± jitter" would be overkill). Jitter keeps the Instagram access
- * pattern non-robotic. Status is persisted to /state/jobs.json for the dashboard, and
- * repeated failures raise one ntfy alert instead of failing silently.
+ * pattern non-robotic. Every finished run is appended to the DB's job_runs table (the
+ * dashboard's history + produced-notes source), and repeated failures raise one ntfy
+ * alert instead of failing silently.
  */
 
 export const FAILURE_ALERT_THRESHOLD = 3;
@@ -57,15 +57,12 @@ export class JobScheduler {
   private readonly status = new Map<string, JobStatus>();
   private readonly running = new Set<string>();
   private readonly nextRunAt = new Map<string, string>();
-  private readonly statusFile: string;
 
   constructor(
-    stateDir: string,
+    private readonly db: RunnerDb,
     private readonly ntfy: NtfyConfig = {},
     private readonly rand: () => number = Math.random,
-  ) {
-    this.statusFile = path.join(stateDir, 'jobs.json');
-  }
+  ) {}
 
   register(job: Job): void {
     this.jobs.set(job.id, job);
@@ -73,11 +70,8 @@ export class JobScheduler {
   }
 
   async start(): Promise<void> {
-    const persisted = await loadJson<Record<string, JobStatus>>(this.statusFile, {});
-    for (const [id, s] of Object.entries(persisted)) {
-      // Spread over defaults: state files written by older versions lack newer fields.
-      if (this.status.has(id)) this.status.set(id, { ...emptyStatus(), ...s });
-    }
+    // Seed in-memory status from the durable run history.
+    for (const id of this.jobs.keys()) this.status.set(id, this.db.jobStats(id));
     // First run waits a full cycle: a container restart must not hammer Instagram,
     // and sign-ins happen on the dashboard first. "Run now" covers immediacy.
     for (const job of this.jobs.values()) this.arm(job, this.delayFor(job));
@@ -135,16 +129,12 @@ export class JobScheduler {
     s.lastResult = result;
     s.totalItems += result.items;
     s.consecutiveFailures = result.ok ? 0 : s.consecutiveFailures + 1;
-    if (result.notes?.length) {
-      s.recentNotes = [
-        ...result.notes.map((path) => ({ path, at: s.lastRunAt as string })),
-        ...s.recentNotes,
-      ].slice(0, RECENT_NOTES_CAP);
-    }
     this.status.set(job.id, s);
-    await saveJson(this.statusFile, Object.fromEntries(this.status)).catch((e) =>
-      log.warn('job status persist failed', { error: (e as Error).message }),
-    );
+    try {
+      this.db.recordRun(job.id, s.lastRunAt, result);
+    } catch (e) {
+      log.warn('job run persist failed', { error: (e as Error).message });
+    }
     log.info('job finished', { job: job.id, ok: result.ok, items: result.items, message: result.message });
     if (s.consecutiveFailures === FAILURE_ALERT_THRESHOLD) {
       await notify(

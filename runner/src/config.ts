@@ -49,6 +49,16 @@ const schema = z.object({
   BRAIN_MCP_URL: z.string().default(''),
   /** Bearer for /mcp (a dedicated IdP client for the runner; scope it via TOPIC_SCOPE_BY_AUDIENCE). */
   BRAIN_MCP_TOKEN: z.string().default(''),
+  /** Daily investment audit (job #3). Empty = job not scheduled. Container-local HH:MM; weekends skip. */
+  INVEST_TIME: z
+    .string()
+    .regex(/^([01]?\d|2[0-3]):[0-5]\d$/)
+    .or(z.literal(''))
+    .default(''),
+  /** Vault folder the daily audit reports land in. */
+  INVEST_VAULT_FOLDER: z.string().default('Finance/Investments'),
+  /** Topic slug stamped into the reports' `domain:` frontmatter — register via create_topic. */
+  INVEST_TOPIC_SLUG: z.string().default('finance/investments'),
 });
 
 export type RunnerConfig = z.infer<typeof schema>;
