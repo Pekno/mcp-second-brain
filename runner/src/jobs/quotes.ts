@@ -28,14 +28,20 @@ export function quotesJob(cfg: RunnerConfig, db: RunnerDb, fetchImpl: typeof fet
       const today = new Date().toISOString().slice(0, 10);
       let items = 0;
       const errors: string[] = [];
+      // One fetch per SYMBOL, not per instrument: the same fund held in two envelopes is two lines
+      // (own ticker, own PRU) sharing one quote — no reason to ask Yahoo for it twice.
+      const bySymbol = new Map<string, string[]>();
+      for (const i of instruments) bySymbol.set(i.yahooSymbol, [...(bySymbol.get(i.yahooSymbol) ?? []), i.ticker]);
       // ponytail: sequential on purpose — gentler on Yahoo, and portfolios are tiny.
-      for (const i of instruments) {
+      for (const [symbol, tickers] of bySymbol) {
         try {
-          const q = await fetchYahooClose(i.yahooSymbol, today, fetchImpl);
-          db.upsertSnapshot({ date: q.asOf, ticker: i.ticker, price: q.price, currency: q.currency, source: 'yahoo' });
-          items++;
+          const q = await fetchYahooClose(symbol, today, fetchImpl);
+          for (const ticker of tickers) {
+            db.upsertSnapshot({ date: q.asOf, ticker, price: q.price, currency: q.currency, source: 'yahoo' });
+            items++;
+          }
         } catch (e) {
-          errors.push(`${i.ticker}: ${(e as Error).message}`);
+          errors.push(`${tickers.join('/')}: ${(e as Error).message}`);
         }
       }
       return {

@@ -153,25 +153,45 @@ export interface AccountView extends Account {
   /** Σ value of the account's held lines (null quotes contribute 0). */
   value: number;
   lines: number;
-  /** value − contributed, and the same as a % of contributed — null until apports are known. */
+  /** Net money in: Σ buys − Σ sells over this account's ledger. Never stored — always derived. */
+  invested: number;
+  /** value − invested, and the same as a % — null while nothing has been invested. */
   pnl: number | null;
   pnlPct: number | null;
 }
 
 /**
- * Per-envelope totals. This P&L (value − apports) answers a different question from the sum of the
- * lines' latent P&L: it includes fees and any cash drag, so the two legitimately differ.
+ * Per-envelope totals.
+ *
+ * `invested` is what actually went in, read off the ledger: an arbitrage contributes zero (its sells
+ * fund its buys to the cent), a versement is buys only, management fees and withdrawals are sells
+ * only. So it sits slightly BELOW the provider's headline "apports" figure — by exactly the fees
+ * taken since inception — and this P&L is the one that counts them as the cost they are.
  */
-export function accountViews(accounts: Account[], positions: PositionView[]): AccountView[] {
+export function accountViews(
+  accounts: Account[],
+  positions: PositionView[],
+  transactions: Transaction[],
+): AccountView[] {
+  const accountOf = new Map(positions.map((p) => [p.ticker, p.account]));
+  const invested = new Map<string, number>();
+  for (const t of transactions) {
+    const id = accountOf.get(t.ticker);
+    if (id === undefined) continue;
+    const flow = t.quantity * t.unitPrice + t.fees;
+    invested.set(id, (invested.get(id) ?? 0) + (t.side === 'buy' ? flow : -flow));
+  }
   return accounts.map((a) => {
     const mine = positions.filter((p) => p.account === a.id && p.detenu);
     const value = mine.reduce((n, p) => n + (p.value ?? 0), 0);
+    const inv = invested.get(a.id) ?? 0;
     return {
       ...a,
       value,
       lines: mine.length,
-      pnl: a.contributed > 0 ? value - a.contributed : null,
-      pnlPct: a.contributed > 0 ? (value / a.contributed - 1) * 100 : null,
+      invested: inv,
+      pnl: inv > 0 ? value - inv : null,
+      pnlPct: inv > 0 ? (value / inv - 1) * 100 : null,
     };
   });
 }
@@ -198,14 +218,14 @@ export function composePortfolioJson(db: RunnerDb): Record<string, unknown> {
   const round2 = (n: number): number => Math.round(n * 100) / 100;
   return {
     ...profile,
-    accounts: accountViews(accounts, views).map((a) => ({
+    accounts: accountViews(accounts, views, db.transactions()).map((a) => ({
       id: a.id,
       label: a.label,
       kind: a.kind,
       currency: a.currency,
       managed: a.managed === 1,
       value: round2(a.value),
-      contributed: round2(a.contributed),
+      invested: round2(a.invested),
       pnl: a.pnl === null ? null : round2(a.pnl),
       pnl_pct: a.pnlPct === null ? null : round2(a.pnlPct),
     })),

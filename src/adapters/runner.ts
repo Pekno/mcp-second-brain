@@ -42,9 +42,9 @@ export interface RunnerLedgerRow {
 }
 
 /**
- * An envelope (PEA, CTO, assurance vie, PER, …) with its own totals. `contributed` is the net
- * apports figure the provider reports, so `pnl` (value − apports) includes fees and cash drag —
- * it legitimately differs from the sum of the lines' latent P&L. `managed` (gestion pilotée) is an
+ * An envelope (PEA, CTO, assurance vie, PER, …) with its own totals. `invested` is net money in,
+ * derived from the ledger (Σ buys − Σ sells), so `pnl` counts the fees taken since inception and
+ * legitimately differs from the sum of the lines' latent P&L. `managed` (gestion pilotée) is an
  * advice constraint, not a data one: the numbers are derived exactly as anywhere else.
  */
 export interface RunnerAccount {
@@ -54,7 +54,7 @@ export interface RunnerAccount {
   currency?: string;
   managed?: boolean;
   value: number;
-  contributed: number;
+  invested: number;
   pnl: number | null;
   pnl_pct: number | null;
 }
@@ -92,13 +92,20 @@ export interface RunnerInstrument {
   account?: string;
 }
 
+/** A candidate listing for an ISIN — `symbol` is what `upsert_instrument.yahoo_symbol` wants. */
+export interface RunnerListing {
+  symbol: string;
+  name: string;
+  exchange: string;
+  type: string;
+}
+
 /** An envelope for the write tier — mirrors the runner's AccountBody schema. */
 export interface RunnerAccountInput {
   id: string;
   label: string;
   kind?: string;
   currency?: string;
-  contributed?: number;
   managed?: boolean;
 }
 
@@ -178,6 +185,18 @@ export class RunnerAdapter implements Searchable {
     await this.post('/portfolio/account', account);
   }
 
+  /**
+   * ISIN → candidate listings (Yahoo search, then the Boursorama/Morningstar standby). Read-only:
+   * the one step of registering an instrument that needs an external index — a `0P…F` symbol is not
+   * guessable, and without it the quote poller skips the line entirely.
+   */
+  async lookupIsin(isin: string): Promise<RunnerListing[]> {
+    const res = await this.request(`/portfolio/lookup?isin=${encodeURIComponent(isin)}`);
+    const data = (await res.json().catch(() => ({}))) as { results?: RunnerListing[]; error?: string };
+    if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+    return data.results ?? [];
+  }
+
   async healthcheck(): Promise<HealthStatus> {
     try {
       const res = await this.request('/portfolio.json');
@@ -216,7 +235,7 @@ export class RunnerAdapter implements Searchable {
     for (const a of accounts) {
       const hay = `${a.label} ${a.kind ?? ''} ${a.id}`.toLowerCase();
       const parts = [`value ${fmt(a.value)}`];
-      if (a.contributed > 0) parts.push(`contributed ${fmt(a.contributed)}`);
+      if (a.invested > 0) parts.push(`invested ${fmt(a.invested)}`);
       if (a.pnl !== null) {
         parts.push(`P&L ${a.pnl >= 0 ? '+' : ''}${fmt(a.pnl)}${a.pnl_pct !== null ? ` (${a.pnl_pct >= 0 ? '+' : ''}${a.pnl_pct.toFixed(1)}%)` : ''}`);
       }
@@ -227,7 +246,7 @@ export class RunnerAdapter implements Searchable {
         excerpt: parts.join(' · '),
         uri: `${this.baseUrl}/portfolio?account=${encodeURIComponent(a.id)}`,
         score: tokens.some((t) => hay.includes(t)) ? 0.97 : 0.7,
-        meta: { account: a.id, kind: a.kind, managed: a.managed === true, value: a.value, contributed: a.contributed, pnl: a.pnl },
+        meta: { account: a.id, kind: a.kind, managed: a.managed === true, value: a.value, invested: a.invested, pnl: a.pnl },
       });
     }
     const last = (data.series ?? []).at(-1);

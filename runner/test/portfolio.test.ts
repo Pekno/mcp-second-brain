@@ -128,8 +128,8 @@ describe('accounts', () => {
 
   const seed = async (): Promise<RunnerDb> => {
     const db = await tmpDb();
-    db.upsertAccount({ id: 'per', label: 'Insurer Retirement PER', kind: 'per', currency: 'EUR', contributed: 6600, managed: 1 });
-    db.upsertAccount({ id: 'pea', label: 'PEA', kind: 'pea', currency: 'EUR', contributed: 0, managed: 0 });
+    db.upsertAccount({ id: 'per', label: 'Insurer Retirement PER', kind: 'per', currency: 'EUR', managed: 1 });
+    db.upsertAccount({ id: 'pea', label: 'PEA', kind: 'pea', currency: 'EUR', managed: 0 });
     db.upsertInstrument({ ticker: 'USFUND', name: 'US Equity Fund', isin: 'IE00B4L5Y983', yahooSymbol: '', bucket: 'US', role: '', watch: 0, account: 'per' });
     db.upsertInstrument({ ticker: 'PSP5', name: 'Amundi PEA S&P 500', isin: '', yahooSymbol: 'PSP5.PA', bucket: 'US', role: '', watch: 0, account: 'pea' });
     for (const [at, side, quantity, unitPrice] of USFUND) {
@@ -173,15 +173,23 @@ describe('accounts', () => {
     expect(views.find((v) => v.ticker === 'USFUND')!.latestPrice).toBe(123.43);
   });
 
-  it('reports account P&L against the provider-reported apports', async () => {
+  it('derives net money in from the ledger — arbitrages net out, fees do not', async () => {
     const db = await seed();
     const views = positionViews(db.instruments(), db.transactions(), db.snapshots());
-    const accounts = accountViews(db.accounts(), views);
-    const per = accounts.find((a) => a.id === 'per')!;
+    const per = accountViews(db.accounts(), views, db.transactions()).find((a) => a.id === 'per')!;
+    // Σ buys − Σ sells across the American Convictions lines of the relevé.
+    const expected = USFUND.reduce((n, [, side, q, p]) => n + (side === 'buy' ? q * p : -q * p), 0);
+    expect(per.invested).toBeCloseTo(expected, 5);
+    expect(per.pnl).toBeCloseTo(5076.52 - expected, 1);
     expect(per.lines).toBe(1);
-    expect(per.pnl).toBeCloseTo(5076.52 - 6600, 1);
-    // No apports recorded on the PEA yet → no account-level P&L invented.
-    expect(accounts.find((a) => a.id === 'pea')!.pnl).toBeNull();
+  });
+
+  it('invents no P&L for an account nothing was invested in', async () => {
+    const db = await tmpDb();
+    db.upsertAccount({ id: 'cto', label: 'CTO', kind: 'cto', currency: 'EUR', managed: 0 });
+    const empty = accountViews(db.accounts(), [], [])[0]!;
+    expect(empty.invested).toBe(0);
+    expect(empty.pnl).toBeNull();
   });
 
   it('cuts the value series down to one envelope', async () => {

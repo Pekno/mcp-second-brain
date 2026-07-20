@@ -11,12 +11,11 @@ import type { JobResult, JobStatus } from './jobs/types.js';
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS accounts (
-  id           TEXT PRIMARY KEY,
-  label        TEXT NOT NULL,
-  kind         TEXT NOT NULL DEFAULT '',
-  currency     TEXT NOT NULL DEFAULT 'EUR',
-  contributed  REAL NOT NULL DEFAULT 0,
-  managed      INTEGER NOT NULL DEFAULT 0
+  id        TEXT PRIMARY KEY,
+  label     TEXT NOT NULL,
+  kind      TEXT NOT NULL DEFAULT '',
+  currency  TEXT NOT NULL DEFAULT 'EUR',
+  managed   INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS instruments (
   ticker        TEXT PRIMARY KEY,
@@ -92,9 +91,9 @@ const DEFAULT_NEWS_RSS = [
  * An envelope holding instruments — PEA, CTO, assurance vie, PER, crypto exchange… Generic on
  * purpose: `kind` is a free label, nothing in the code branches on it.
  *
- * `contributed` is what the provider reports as net apports/retraits (a single running figure,
- * refreshed from a statement), NOT a flow journal: the money enters from outside the tracked
- * perimeter, so its origin is unknowable here. Account P&L = value − contributed.
+ * Deliberately carries no "apports" field: net money in is Σ buys − Σ sells over the account's own
+ * ledger (an arbitrage nets to zero, a versement is buys only, fees and withdrawals are sells only),
+ * so storing it would be a hand-maintained duplicate that goes stale at every statement.
  *
  * `managed` (gestion pilotée / robo) means the allocation is not yours — it bounds what may be
  * ADVISED (no line-by-line arbitrage: you cannot execute it), not what is computed. Positions and
@@ -106,7 +105,6 @@ export interface Account {
   label: string;
   kind: string;
   currency: string;
-  contributed: number;
   /** 1 = gestion pilotée: no line-by-line arbitrage advice (the user cannot execute it). */
   managed: number;
 }
@@ -215,10 +213,10 @@ export class RunnerDb {
   upsertAccount(a: Account): void {
     this.db
       .prepare(
-        `INSERT INTO accounts (id, label, kind, currency, contributed, managed)
-         VALUES (@id, @label, @kind, @currency, @contributed, @managed)
+        `INSERT INTO accounts (id, label, kind, currency, managed)
+         VALUES (@id, @label, @kind, @currency, @managed)
          ON CONFLICT(id) DO UPDATE SET
-           label=@label, kind=@kind, currency=@currency, contributed=@contributed, managed=@managed`,
+           label=@label, kind=@kind, currency=@currency, managed=@managed`,
       )
       .run(a);
   }

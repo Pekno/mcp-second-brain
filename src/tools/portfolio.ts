@@ -179,6 +179,40 @@ export const upsertInstrumentTool: ToolFactory = (ctx: ServerContext): ToolDef =
     }),
 });
 
+export const lookupInstrumentTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
+  name: 'lookup_instrument',
+  config: {
+    title: 'Resolve an ISIN to a quotable symbol (runner)',
+    description:
+      'Turn an ISIN into candidate listings, so an instrument is registered from the authoritative ' +
+      'identifier instead of a guessed symbol. Read-only. Call it before upsert_instrument and pass ' +
+      'the chosen `symbol` as `yahoo_symbol` — without one the quote poller skips the line and it ' +
+      'never gets priced. Euronext Paris listings come first when an ISIN trades on several venues; ' +
+      'a non-listed fund (FCPR, institutional share class) resolves to its Morningstar `0P…F` symbol ' +
+      'via the Boursorama standby. An empty result means no source carries it: register the line ' +
+      'with an empty yahoo_symbol and it will be valued off its own ledger rows instead.',
+    inputSchema: {
+      isin: z
+        .string()
+        .regex(/^[A-Z]{2}[A-Z0-9]{9}[0-9]$/i, 'must be a 12-character ISIN, e.g. FR0011871128')
+        .describe('ISIN to resolve, e.g. IE00B4L5Y983'),
+    },
+  },
+  handler: (args) =>
+    guard(async () => {
+      const runner = runnerOf(ctx);
+      if (!runner) return fail('adapter_unavailable', 'Runner adapter is not configured');
+      const isin = String(args.isin).toUpperCase();
+      try {
+        return ok({ isin, results: await runner.lookupIsin(isin) });
+      } catch (e) {
+        // Not-found and upstream-blocked are both "no symbol today" — the caller can still register
+        // the instrument without one, so this is a soft outcome rather than a failed call.
+        return ok({ isin, results: [], note: (e as Error).message });
+      }
+    }),
+});
+
 export const upsertAccountTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
   name: 'upsert_account',
   config: {
@@ -186,10 +220,11 @@ export const upsertAccountTool: ToolFactory = (ctx: ServerContext): ToolDef => (
     description:
       'Create or update an investment envelope — PEA, CTO, assurance vie, PER, exchange… — that ' +
       'instruments are filed under, so each one\'s value and P&L are tracked separately. Matched by ' +
-      '`id`; instruments and ledger rows are untouched. `contributed` is the NET apports figure the ' +
-      'provider reports (a single running number refreshed from a statement, not a flow journal): ' +
-      'account P&L = value − contributed. Set `managed: true` for gestion pilotée — the allocation is ' +
-      "not the user's, so the audit must not advise line-by-line arbitrages they cannot execute.",
+      '`id`; instruments and ledger rows are untouched. There is deliberately no "apports" field: net ' +
+      'money in is derived from the ledger (Σ buys − Σ sells, so an arbitrage nets to zero), which is ' +
+      'why it reads slightly below a provider\'s headline apports — by the fees taken since inception. ' +
+      "Set `managed: true` for gestion pilotée — the allocation is not the user's, so the audit must " +
+      'not advise line-by-line arbitrages they cannot execute.',
     inputSchema: {
       id: z
         .string()
@@ -200,8 +235,7 @@ export const upsertAccountTool: ToolFactory = (ctx: ServerContext): ToolDef => (
       label: z.string().min(1).describe('Display name, e.g. "Insurer Retirement PER"'),
       kind: z.string().max(24).default('').describe('Free label: pea, cto, av, per, crypto…'),
       currency: z.string().max(8).default('EUR'),
-      contributed: z.number().nonnegative().default(0).describe('Net apports/retraits as reported by the provider'),
-      managed: z.boolean().default(false).describe('true = gestion pilotée (per-line PRU suppressed)'),
+      managed: z.boolean().default(false).describe('true = gestion pilotée (no line-by-line arbitrage advice)'),
     },
   },
   handler: (args) =>
@@ -213,7 +247,6 @@ export const upsertAccountTool: ToolFactory = (ctx: ServerContext): ToolDef => (
         label: String(args.label),
         kind: String(args.kind ?? ''),
         currency: String(args.currency ?? 'EUR'),
-        contributed: Number(args.contributed ?? 0),
         managed: args.managed === true,
       };
       await runner.upsertAccount(account);
@@ -223,6 +256,7 @@ export const upsertAccountTool: ToolFactory = (ctx: ServerContext): ToolDef => (
 
 export const portfolioTools: ToolFactory[] = [
   getPortfolioTool,
+  lookupInstrumentTool,
   recordTransactionTool,
   editTransactionTool,
   upsertInstrumentTool,

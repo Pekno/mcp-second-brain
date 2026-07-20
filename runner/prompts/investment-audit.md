@@ -105,7 +105,7 @@ sujet actionnable, produis une conclusion operationnelle, pas une description.
 
 **Enveloppes (`accounts`).** Chaque ligne porte un champ `account` qui la rattache a une
 enveloppe listee dans `accounts` (PEA, CTO, assurance vie, PER…), avec sa `value`, ses
-apports nets (`contributed`) et sa P&L (`pnl`, `pnl_pct`). Raisonne par enveloppe autant
+apports nets (`invested`, deduits du ledger) et sa P&L (`pnl`, `pnl_pct`). Raisonne par enveloppe autant
 que globalement : la fiscalite, l'horizon et la liquidite different d'un contrat a l'autre.
 Une regle : une enveloppe `managed: true` est en gestion pilotee, l'utilisateur NE CHOISIT
 PAS ses supports. N'y recommande jamais d'arbitrage ligne a ligne — il ne peut pas
@@ -113,9 +113,11 @@ l'executer. Ce qui reste actionnable la-bas : le niveau de risque/profil, le ver
 programme, les frais, et la question d'y verser plus ou moins. Commente la performance, pas
 la selection. Les chiffres, eux, restent exacts comme ailleurs (`quantite`, `pru`) : une
 enveloppe pilotee a un vrai prix de revient des lors que son ledger porte les operations
-reelles. La `pnl` de l'enveloppe (valeur − apports) et la somme des plus-values latentes par
-ligne repondent a deux questions differentes — la premiere inclut les frais — donc un ecart
-entre les deux est normal, ne le presente pas comme une incoherence.
+reelles. La `pnl` de l'enveloppe (valeur − `invested`) et la somme des plus-values latentes par
+ligne repondent a deux questions differentes — la premiere inclut les frais preleves depuis
+l'origine — donc un ecart entre les deux est normal, ne le presente pas comme une incoherence.
+`invested` peut aussi differer legerement du chiffre d'apports affiche par l'assureur, pour la
+meme raison : ne signale pas cet ecart comme une erreur.
 
 **Allocation : repere, pas regle.** L'objectif premier est la performance long terme
 (`objectif`). Si `reference_allocation` est renseignee dans portfolio.json (une cible

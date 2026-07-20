@@ -117,8 +117,8 @@ describe('portfolio endpoints', () => {
   });
 
   it('account upsert, then instruments file under it — an unknown id is refused', async () => {
-    expect((await post('/portfolio/account', { id: 'av-life2', label: 'Insurer Life 2', kind: 'av', contributed: 7750, managed: true })).status).toBe(200);
-    expect(db.accounts()[0]).toMatchObject({ id: 'av-life2', contributed: 7750, managed: 1 });
+    expect((await post('/portfolio/account', { id: 'av-life2', label: 'Insurer Life 2', kind: 'av', managed: true })).status).toBe(200);
+    expect(db.accounts()[0]).toMatchObject({ id: 'av-life2', label: 'Insurer Life 2', managed: 1 });
 
     const bad = await post('/portfolio/instrument', { ticker: 'X', name: 'X', account: 'nope' });
     expect(bad.status).toBe(400);
@@ -152,6 +152,21 @@ describe('portfolio endpoints', () => {
     expect(partial.status).toBe(400);
     expect(((await partial.json()) as { error: string }).error).toContain('row 2');
     expect(db.transactions()).toHaveLength(before + 3); // the good first row rolled back with the bad one
+  });
+
+  it('the transaction picker separates the same fund held in two envelopes', async () => {
+    await post('/portfolio/account', { id: 'pea-b', label: 'PEA Boursorama', kind: 'pea' });
+    await post('/portfolio/account', { id: 'av-b', label: 'AV Spirit 2', kind: 'av' });
+    const line = { name: 'Amundi PEA S&P 500', isin: 'FR0011871128', yahooSymbol: 'PSP5.PA' };
+    await post('/portfolio/instrument', { ...line, ticker: 'PEA:PSP5', account: 'pea-b' });
+    await post('/portfolio/instrument', { ...line, ticker: 'AV:PSP5', account: 'av-b' });
+
+    const html = await (await fetch(`${base}/portfolio`)).text();
+    const select = /<select id="tx-ticker"[^>]*>([\s\S]*?)<\/select>/.exec(html)?.[1] ?? '';
+    expect(select).toContain('<optgroup label="PEA Boursorama"><option value="PEA:PSP5">');
+    expect(select).toContain('<optgroup label="AV Spirit 2"><option value="AV:PSP5">');
+    // Lines with no envelope are visibly parked rather than silently mixed in.
+    expect(select).toContain('<optgroup label="No account">');
   });
 
   it('instrument upsert + buy happy path', async () => {

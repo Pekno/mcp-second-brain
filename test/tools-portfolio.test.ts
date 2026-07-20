@@ -8,6 +8,7 @@ import {
   editTransactionTool,
   upsertInstrumentTool,
   upsertAccountTool,
+  lookupInstrumentTool,
 } from '../src/tools/portfolio.js';
 import type { ServerContext } from '../src/context.js';
 import { loadConfig } from '../src/config.js';
@@ -152,6 +153,29 @@ describe('upsert_instrument', () => {
   });
 });
 
+describe('lookup_instrument', () => {
+  it('resolves an ISIN to the symbol upsert_instrument needs', async () => {
+    ({ ctx, calls } = makeCtx(200, {
+      isin: 'FR0000000001',
+      results: [{ symbol: '0P0000DEMO.F', name: 'FCPR Oddo BHF Global Private Equity A2', exchange: 'Morningstar (via Boursorama)', type: 'MUTUALFUND' }],
+    }));
+    const res = await lookupInstrumentTool(ctx).handler({ isin: 'fr0000000001' });
+    expect(res.isError).toBeFalsy();
+    expect(calls[0]).toMatchObject({ url: 'http://runner:8766/portfolio/lookup?isin=FR0000000001', method: 'GET' });
+    const body = res.structuredContent as { results: Array<{ symbol: string }> };
+    expect(body.results[0]!.symbol).toBe('0P0000DEMO.F');
+  });
+
+  it('reports "no symbol" softly — the line is still registerable, priced off its ledger', async () => {
+    ({ ctx, calls } = makeCtx(404, { error: 'No listing found for FR0000000002 (Yahoo and Boursorama).' }));
+    const res = await lookupInstrumentTool(ctx).handler({ isin: 'FR0000000002' });
+    expect(res.isError).toBeFalsy(); // not a tool failure: an unquotable fund is a legitimate answer
+    const body = res.structuredContent as { results: unknown[]; note?: string };
+    expect(body.results).toEqual([]);
+    expect(body.note).toContain('No listing found');
+  });
+});
+
 describe('record_transaction (batch)', () => {
   it('posts a whole statement as one array body', async () => {
     const res = await recordTransactionTool(ctx).handler({
@@ -176,12 +200,11 @@ describe('record_transaction (batch)', () => {
 });
 
 describe('upsert_account', () => {
-  it('creates a managed envelope with its reported apports', async () => {
+  it('creates a managed envelope', async () => {
     const res = await upsertAccountTool(ctx).handler({
       id: 'per-insurer',
       label: 'Insurer Retirement PER',
       kind: 'per',
-      contributed: 6600,
       managed: true,
     });
     expect(res.isError).toBeFalsy();
@@ -191,7 +214,6 @@ describe('upsert_account', () => {
       label: 'Insurer Retirement PER',
       kind: 'per',
       currency: 'EUR',
-      contributed: 6600,
       managed: true,
     });
   });

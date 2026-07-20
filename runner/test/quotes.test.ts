@@ -66,6 +66,26 @@ describe('quotesJob', () => {
     expect(res).toMatchObject({ ok: true, items: 0 });
   });
 
+  it('fetches a shared symbol once and snapshots both lines — same fund, two envelopes', async () => {
+    const db = await tmpDb();
+    db.upsertAccount({ id: 'pea', label: 'PEA', kind: 'pea', currency: 'EUR', managed: 0 });
+    db.upsertAccount({ id: 'av', label: 'AV', kind: 'av', currency: 'EUR', managed: 0 });
+    db.upsertInstrument({ ticker: 'PEA:PSP5', name: 'S&P', isin: 'FR0011871128', yahooSymbol: 'PSP5.PA', bucket: 'US', role: '', watch: 0, account: 'pea' });
+    db.upsertInstrument({ ticker: 'AV:PSP5', name: 'S&P', isin: 'FR0011871128', yahooSymbol: 'PSP5.PA', bucket: 'US', role: '', watch: 0, account: 'av' });
+    let calls = 0;
+    const stub = (async (url: string | URL | Request) => {
+      if (!String(url).includes('/v8/finance/chart/PSP5.PA')) throw new Error(`unexpected fetch: ${String(url)}`);
+      calls++;
+      return chartResponse([['2026-07-16T16:00:00Z', 51.5]]);
+    }) as typeof fetch;
+
+    const res = await quotesJob(cfg, db, stub).run();
+    expect(calls).toBe(1); // one quote, not one per holder
+    expect(res).toMatchObject({ ok: true, items: 2 });
+    expect(db.snapshots().map((s) => s.ticker).sort()).toEqual(['AV:PSP5', 'PEA:PSP5']);
+    expect(db.snapshots().every((s) => s.price === 51.5)).toBe(true);
+  });
+
   it('upserts one snapshot per symbol-bearing instrument (watchlist included), skipping the rest', async () => {
     const db = await tmpDb();
     db.upsertInstrument({ ticker: 'PSP5', name: 'S&P', isin: '', yahooSymbol: 'PSP5.PA', bucket: 'US', role: '', watch: 0 });

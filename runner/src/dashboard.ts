@@ -190,7 +190,7 @@ export function buildDashboard(
         credsAllowed: isSecure(req) || cfg.ALLOW_INSECURE_AUTH,
         instruments,
         transactions,
-        accounts: accountViews(accounts, positions),
+        accounts: accountViews(accounts, positions, transactions),
         focus: focused,
         positions,
         series: valueSeries(transactions, snapshots, tickers),
@@ -414,8 +414,6 @@ export function buildDashboard(
     label: z.string().min(1),
     kind: z.string().max(24).default(''),
     currency: z.string().max(8).default('EUR'),
-    /** Net apports as the provider reports them — a single figure, refreshed from a statement. */
-    contributed: z.coerce.number().nonnegative().default(0),
     managed: z.boolean().default(false),
   });
 
@@ -1106,7 +1104,7 @@ function renderPortfolioPage(s: PortfolioPageState): string {
       <td style="color:var(--tx3)">${esc(a.kind) || '—'}</td>
       <td class="num">${a.lines}</td>
       <td class="num">${eur(a.value)}</td>
-      <td class="num">${a.contributed ? eur(a.contributed) : '<span style="color:var(--tx3)">—</span>'}</td>
+      <td class="num">${a.invested ? eur(a.invested) : '<span style="color:var(--tx3)">—</span>'}</td>
       ${pnlCell(a.pnl, a.pnlPct)}
       <td class="num"><button class="btn" style="padding:2px 9px" title="Edit in the form below" data-acc="${esc(JSON.stringify(a))}" onclick="editAcc(this)">✎</button></td>
     </tr>`,
@@ -1157,9 +1155,19 @@ function renderPortfolioPage(s: PortfolioPageState): string {
     )
     .join('');
 
-  const tickerOptions = s.instruments
-    .map((i) => `<option value="${esc(i.ticker)}">${esc(i.ticker)} — ${esc(i.name)}</option>`)
+  // Grouped by envelope: a transaction inherits its account from the instrument, so the picker is
+  // where that link has to be legible — otherwise two same-fund lines are indistinguishable.
+  const option = (i: Instrument): string =>
+    `<option value="${esc(i.ticker)}">${esc(i.ticker)} — ${esc(i.name)}</option>`;
+  const grouped = s.accounts
+    .map((a) => {
+      const lines = s.instruments.filter((i) => (i.account ?? '') === a.id);
+      return lines.length ? `<optgroup label="${esc(a.label)}">${lines.map(option).join('')}</optgroup>` : '';
+    })
     .join('');
+  const loose = s.instruments.filter((i) => !s.accounts.some((a) => a.id === (i.account ?? '')));
+  const tickerOptions =
+    grouped + (loose.length ? `<optgroup label="No account">${loose.map(option).join('')}</optgroup>` : '');
   const accountOptions = s.accounts
     .map((a) => `<option value="${esc(a.id)}">${esc(a.label)}</option>`)
     .join('');
@@ -1196,17 +1204,30 @@ function renderPortfolioPage(s: PortfolioPageState): string {
   <section>
     <div class="sechead"><h2>Accounts</h2><span class="secmeta">${
       s.accounts.length ? `${s.accounts.length} envelopes · click one to scope the chart` : 'PEA, CTO, assurance vie, PER…'
-    }</span></div>
+    } · <a href="#account-form" style="color:var(--accent);text-decoration:none">+ new</a></span></div>
     <div class="card scroll">${
       s.accounts.length
         ? `<table class="grid"><thead><tr>
-            <th>Account</th><th>Kind</th><th class="num">Lines</th><th class="num">Value</th><th class="num">Contributed</th><th class="num">P&amp;L</th><th></th>
+            <th>Account</th><th>Kind</th><th class="num">Lines</th><th class="num">Value</th><th class="num">Invested</th><th class="num">P&amp;L</th><th></th>
           </tr></thead><tbody>${accountRows}</tbody></table>`
         : `<div style="padding:30px 20px;text-align:center">
             <div style="font:600 13.5px/1.3 var(--sans);color:var(--tx2)">No accounts yet</div>
             <div style="font:500 12px/1.5 var(--sans);color:var(--tx3);margin-top:5px">Instruments work without one; create accounts to group them and track apports per envelope.</div>
           </div>`
     }</div>
+    <div class="panel" id="account-form" style="margin-top:10px">
+      <div class="cardhead"><h2>Add / edit account</h2><span class="cardtag">upsert by id</span></div>
+      <div class="formgrid">
+        <div class="field"><label>Id</label><input id="ac-id" class="input" placeholder="per-insurer" style="font-family:var(--mono)"></div>
+        <div class="field"><label>Label</label><input id="ac-label" class="input" placeholder="Insurer Retirement PER"></div>
+        <div class="field"><label>Kind</label><input id="ac-kind" class="input" placeholder="pea, cto, av, per…"></div>
+      </div>
+      <label style="display:flex;align-items:center;gap:8px;margin-top:11px;font:500 12px var(--sans);color:var(--tx2)">
+        <input id="ac-managed" type="checkbox"> Gestion pilotée (the audit won't advise line-by-line arbitrages you can't execute)
+      </label>
+      <button class="cta" style="margin-top:12px" onclick="addAcc()">Save account</button>
+      <div id="ac-msg" class="msg"></div>
+    </div>
   </section>
 
   <section>
@@ -1297,21 +1318,6 @@ function renderPortfolioPage(s: PortfolioPageState): string {
   </section>
 
   <section class="panel" style="margin-top:var(--gap)">
-    <div class="cardhead"><h2>Add / edit account</h2><span class="cardtag">upsert by id</span></div>
-    <div class="formgrid">
-      <div class="field"><label>Id</label><input id="ac-id" class="input" placeholder="per-insurer" style="font-family:var(--mono)"></div>
-      <div class="field"><label>Label</label><input id="ac-label" class="input" placeholder="Insurer Retirement PER"></div>
-      <div class="field"><label>Kind</label><input id="ac-kind" class="input" placeholder="pea, cto, av, per…"></div>
-      <div class="field"><label>Contributed € (apports nets)</label><input id="ac-contrib" class="input" type="number" min="0" step="any" placeholder="6600"></div>
-    </div>
-    <label style="display:flex;align-items:center;gap:8px;margin-top:11px;font:500 12px var(--sans);color:var(--tx2)">
-      <input id="ac-managed" type="checkbox"> Gestion pilotée (the audit won't advise line-by-line arbitrages you can't execute)
-    </label>
-    <button class="cta" style="margin-top:12px" onclick="addAcc()">Save account</button>
-    <div id="ac-msg" class="msg"></div>
-  </section>
-
-  <section class="panel" style="margin-top:var(--gap)">
     <button id="set-fb-btn" class="fbbtn" onclick="toggleFb('set-fb')"><span class="caret">▸</span>INVESTOR PROFILE &amp; SOURCES (JSON)</button>
     <div id="set-fb" class="fbbody hidden">
       <p class="fbhint">Read by the daily audit: <code>profile</code> (objectif, strategie, allocation…), <code>reddit_subs</code>, <code>news_rss</code>.</p>
@@ -1384,13 +1390,13 @@ async function addInstr(){
 }
 async function addAcc(){
   const r=await post('portfolio/account',{id:$('ac-id').value.trim(),label:$('ac-label').value.trim(),
-    kind:$('ac-kind').value.trim(),contributed:$('ac-contrib').value||0,managed:$('ac-managed').checked});
+    kind:$('ac-kind').value.trim(),managed:$('ac-managed').checked});
   if(r.ok)refresh();else $('ac-msg').textContent=r.error||'failed';
 }
 function editAcc(btn){
   const a=JSON.parse(btn.dataset.acc);
   $('ac-id').value=a.id;$('ac-label').value=a.label;$('ac-kind').value=a.kind;
-  $('ac-contrib').value=a.contributed||'';$('ac-managed').checked=!!a.managed;$('ac-msg').textContent='';
+  $('ac-managed').checked=!!a.managed;$('ac-msg').textContent='';
   $('ac-id').scrollIntoView({block:'center',behavior:'smooth'});
 }
 async function saveSettings(){

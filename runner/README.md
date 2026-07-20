@@ -102,11 +102,16 @@ the dashboard **/portfolio** page: instruments, buy/sell transactions (quantity 
 profile JSON, and a value-over-time chart fed by the quote snapshots the poller keeps fresh.
 
 Instruments are filed under **accounts** — envelopes (PEA, CTO, assurance vie, PER, …) each
-carrying their own value, apports and P&L; click one to scope the chart to its lines. An
-account's `contributed` is the single net apports figure the provider reports, refreshed from
-a statement — deliberately not a flow journal, since the money enters from outside the tracked
-perimeter. So account P&L (value − apports, fees included) and the sum of the lines' latent P&L
-answer different questions; a gap between them is expected.
+carrying their own value, net invested and P&L; click one to scope the chart to its lines. An
+account stores no apports figure: net money in is derived from its own ledger (Σ buys − Σ sells,
+so an arbitrage nets to zero, a versement is buys only, management fees and withdrawals are sells
+only). Nothing to refresh, nothing to go stale — and it reads slightly below the provider's
+headline apports, by exactly the fees taken since inception, which is the honest number.
+
+The same fund held in two envelopes is **two instruments** — distinct tickers (`PEA:PSP5`,
+`AV:PSP5`), same ISIN and same `yahoo_symbol`, one account each. They genuinely are two positions
+with two PRUs, which is how a broker statement reads them too; the poller fetches their shared
+symbol once and snapshots both.
 
 Flag an envelope **managed** (gestion pilotée) when the allocation isn't yours. It constrains
 *advice* — the audit won't propose line-by-line arbitrages you can't execute — and nothing else:
