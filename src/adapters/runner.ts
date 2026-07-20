@@ -21,6 +21,8 @@ interface RunnerPosition {
   isin?: string;
   role?: string;
   bucket?: string;
+  /** Owning envelope id (see `RunnerAccount`); '' when unassigned. */
+  account?: string;
   detenu: boolean;
   quantite: number | null;
   pru: number | null;
@@ -39,7 +41,26 @@ export interface RunnerLedgerRow {
   note: string;
 }
 
+/**
+ * An envelope (PEA, CTO, assurance vie, PER, …) with its own totals. `contributed` is the net
+ * apports figure the provider reports, so `pnl` (value − apports) includes fees and cash drag —
+ * it legitimately differs from the sum of the lines' latent P&L. `managed` (gestion pilotée) is an
+ * advice constraint, not a data one: the numbers are derived exactly as anywhere else.
+ */
+export interface RunnerAccount {
+  id: string;
+  label: string;
+  kind?: string;
+  currency?: string;
+  managed?: boolean;
+  value: number;
+  contributed: number;
+  pnl: number | null;
+  pnl_pct: number | null;
+}
+
 export interface RunnerPortfolio {
+  accounts?: RunnerAccount[];
   positions?: RunnerPosition[];
   series?: { date: string; total: number }[];
   transactions?: RunnerLedgerRow[];
@@ -67,6 +88,18 @@ export interface RunnerInstrument {
   role?: string;
   /** true = watchlist-only line (tracked and quoted, not held). */
   watch?: boolean;
+  /** Owning account id — the runner rejects one that doesn't exist. */
+  account?: string;
+}
+
+/** An envelope for the write tier — mirrors the runner's AccountBody schema. */
+export interface RunnerAccountInput {
+  id: string;
+  label: string;
+  kind?: string;
+  currency?: string;
+  contributed?: number;
+  managed?: boolean;
 }
 
 const fmt = (n: number): string => n.toFixed(2);
@@ -128,12 +161,21 @@ export class RunnerAdapter implements Searchable {
     await this.post('/portfolio/tx', tx);
   }
 
+  /** All-or-nothing batch — the runner validates every row and rolls back on the first bad one. */
+  async recordTransactions(transactions: RunnerTransaction[]): Promise<void> {
+    await this.post('/portfolio/tx', { transactions });
+  }
+
   async editTransaction(id: number, tx: RunnerTransaction): Promise<void> {
     await this.post(`/portfolio/tx/${id}`, tx);
   }
 
   async upsertInstrument(instrument: RunnerInstrument): Promise<void> {
     await this.post('/portfolio/instrument', instrument);
+  }
+
+  async upsertAccount(account: RunnerAccountInput): Promise<void> {
+    await this.post('/portfolio/account', account);
   }
 
   async healthcheck(): Promise<HealthStatus> {
@@ -167,7 +209,27 @@ export class RunnerAdapter implements Searchable {
       .split(/\s+/)
       .filter(Boolean);
 
-    const hits = positions.map((p) => this.toHit(p, tokens));
+    const accounts = data.accounts ?? [];
+    const labels = new Map(accounts.map((a) => [a.id, a.label]));
+    const hits = positions.map((p) => this.toHit(p, labels.get(p.account ?? '') ?? '', tokens));
+    // One hit per envelope: how each account is doing is a first-class question here.
+    for (const a of accounts) {
+      const hay = `${a.label} ${a.kind ?? ''} ${a.id}`.toLowerCase();
+      const parts = [`value ${fmt(a.value)}`];
+      if (a.contributed > 0) parts.push(`contributed ${fmt(a.contributed)}`);
+      if (a.pnl !== null) {
+        parts.push(`P&L ${a.pnl >= 0 ? '+' : ''}${fmt(a.pnl)}${a.pnl_pct !== null ? ` (${a.pnl_pct >= 0 ? '+' : ''}${a.pnl_pct.toFixed(1)}%)` : ''}`);
+      }
+      if (a.managed) parts.push('gestion pilotée — allocation not user-chosen');
+      hits.push({
+        source: this.id,
+        title: `Account — ${a.label}`,
+        excerpt: parts.join(' · '),
+        uri: `${this.baseUrl}/portfolio?account=${encodeURIComponent(a.id)}`,
+        score: tokens.some((t) => hay.includes(t)) ? 0.97 : 0.7,
+        meta: { account: a.id, kind: a.kind, managed: a.managed === true, value: a.value, contributed: a.contributed, pnl: a.pnl },
+      });
+    }
     const last = (data.series ?? []).at(-1);
     if (last) {
       const held = positions.filter((p) => p.detenu).length;
@@ -183,8 +245,8 @@ export class RunnerAdapter implements Searchable {
     return hits.sort((a, b) => (b.score ?? 0) - (a.score ?? 0)).slice(0, limit);
   }
 
-  private toHit(p: RunnerPosition, tokens: string[]): KnowledgeHit {
-    const hay = `${p.ticker} ${p.name} ${p.isin ?? ''} ${p.bucket ?? ''} ${p.role ?? ''}`.toLowerCase();
+  private toHit(p: RunnerPosition, accountLabel: string, tokens: string[]): KnowledgeHit {
+    const hay = `${p.ticker} ${p.name} ${p.isin ?? ''} ${p.bucket ?? ''} ${p.role ?? ''} ${accountLabel}`.toLowerCase();
     const matched = tokens.some((t) => hay.includes(t));
     const q = p.quote;
     const parts: string[] = [];
@@ -203,6 +265,7 @@ export class RunnerAdapter implements Searchable {
       parts.push('watchlist (not held)');
       if (q) parts.push(`last ${fmt(q.price)} ${q.currency} (${q.as_of})`);
     }
+    if (accountLabel) parts.push(accountLabel);
     return {
       source: this.id,
       title: `${p.ticker} — ${p.name}`,
@@ -212,6 +275,7 @@ export class RunnerAdapter implements Searchable {
       meta: {
         ticker: p.ticker,
         isin: p.isin,
+        account: p.account,
         bucket: p.bucket,
         role: p.role,
         detenu: p.detenu,

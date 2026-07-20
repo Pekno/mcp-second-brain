@@ -9,8 +9,8 @@ import type { ClaudeAuth } from './claude.js';
 import { FAILURE_ALERT_THRESHOLD, type JobScheduler } from './scheduler.js';
 import { IgLoginSession, checkSession } from './ig.js';
 import type { Instrument, RunnerDb, RunRow, Transaction } from './db.js';
-import { composePortfolioJson, derivePositions, positionViews, valueSeries } from './portfolio.js';
-import type { PositionView, ValuePoint } from './portfolio.js';
+import { accountViews, composePortfolioJson, derivePositions, positionViews, valueSeries } from './portfolio.js';
+import type { AccountView, PositionView, ValuePoint } from './portfolio.js';
 import { fetchYahooClose } from './yahoo.js';
 
 /**
@@ -175,6 +175,14 @@ export function buildDashboard(
     const instruments = db.instruments();
     const transactions = db.transactions();
     const snapshots = db.snapshots();
+    const accounts = db.accounts();
+    const positions = positionViews(instruments, transactions, snapshots);
+    // ?account=<id> cuts the value chart down to one envelope's own lines.
+    const focus = String(req.query.account ?? '');
+    const focused = accounts.some((a) => a.id === focus) ? focus : '';
+    const tickers = focused
+      ? new Set(instruments.filter((i) => (i.account ?? '') === focused).map((i) => i.ticker))
+      : undefined;
     res.type('html').send(
       renderPortfolioPage({
         host: req.headers.host ?? `brain-runner:${cfg.DASHBOARD_PORT}`,
@@ -182,8 +190,10 @@ export function buildDashboard(
         credsAllowed: isSecure(req) || cfg.ALLOW_INSECURE_AUTH,
         instruments,
         transactions,
-        positions: positionViews(instruments, transactions, snapshots),
-        series: valueSeries(transactions, snapshots),
+        accounts: accountViews(accounts, positions),
+        focus: focused,
+        positions,
+        series: valueSeries(transactions, snapshots, tickers),
         summary: (() => {
           const raw = settingJson('audit_summary', null) as { date?: unknown; text?: unknown } | null;
           return raw && typeof raw.date === 'string' && typeof raw.text === 'string' && raw.text
@@ -237,20 +247,42 @@ export function buildDashboard(
     return null;
   };
 
+  /**
+   * One row, or a whole statement at once via `{transactions: [...]}` — loading a provider's relevé
+   * de situation means ~100 rows, and a per-row round trip would leave a half-loaded ledger on any
+   * interruption. All-or-nothing: rows are validated in ledger order (so a sell is checked against
+   * the quantity its predecessors in the SAME batch establish) and a single bad row rejects the lot.
+   */
   app.post('/portfolio/tx', (req: Request, res: Response) => {
-    const parsed = TxBody.safeParse(req.body);
+    const body = req.body as { transactions?: unknown };
+    const batch = Array.isArray(body?.transactions);
+    const parsed = z
+      .array(TxBody)
+      .safeParse(batch ? body.transactions : [req.body]);
     if (!parsed.success) {
       res.status(400).json({ error: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ') });
       return;
     }
-    const err = txError(parsed.data);
-    if (err) {
-      res.status(400).json({ error: err });
+    if (parsed.data.length === 0) {
+      res.status(400).json({ error: 'transactions must not be empty' });
       return;
     }
-    db.addTransaction(parsed.data);
-    log.info('transaction recorded', { ticker: parsed.data.ticker, side: parsed.data.side, quantity: parsed.data.quantity });
-    res.json({ ok: true });
+    const rows = [...parsed.data].sort((a, b) => a.at.localeCompare(b.at));
+    const insertAll = db.transaction(() => {
+      rows.forEach((t, n) => {
+        const err = txError(t);
+        if (err) throw new Error(rows.length > 1 ? `row ${n + 1} (${t.at} ${t.ticker}): ${err}` : err);
+        db.addTransaction(t);
+      });
+    });
+    try {
+      insertAll();
+    } catch (e) {
+      res.status(400).json({ error: (e as Error).message });
+      return;
+    }
+    log.info('transactions recorded', { rows: rows.length, tickers: [...new Set(rows.map((t) => t.ticker))].length });
+    res.json({ ok: true, recorded: rows.length });
   });
 
   app.post('/portfolio/tx/:id', (req: Request, res: Response) => {
@@ -273,6 +305,29 @@ export function buildDashboard(
     res.json({ ok: true });
   });
 
+  /**
+   * Second opinion when Yahoo's ISIN *search* comes up empty — which happens for non-listed French
+   * funds (FCPR, institutional clean shares) that Yahoo nonetheless PRICES, just under their
+   * Morningstar id rather than anything ISIN-indexed. Boursorama's search maps ISIN → that id, and
+   * `<id>.F` is the Yahoo symbol the quote poller can then use every day.
+   *
+   * Verified against a real statement: FR0000000001 → 0P0000DEMO.F returns 107.43 / 108.31 / 107.83,
+   * the exact valeurs de part the insurer printed. Scraping, so it is deliberately last-resort and
+   * failure-tolerant: a layout change costs a lookup, never a wrong price — the caller falls back to
+   * manual entry, and a line no source carries at all is priced off its own ledger.
+   */
+  const boursoramaLookup = async (isin: string): Promise<LookupResult[]> => {
+    const r = await lookupFetch(`https://www.boursorama.com/recherche/ajax?query=${isin}`, {
+      headers: { 'User-Agent': 'Mozilla/5.0' },
+    });
+    if (!r.ok) throw new Error(`Boursorama search HTTP ${r.status}`);
+    const html = await r.text();
+    const id = /opcvm\/cours\/(0P[0-9A-Z]{8})/.exec(html)?.[1];
+    if (!id) return [];
+    const name = /search__item-title[^>]*>([^<]+)</.exec(html)?.[1]?.trim() ?? '';
+    return [{ symbol: `${id}.F`, name, exchange: 'Morningstar (via Boursorama)', type: 'MUTUALFUND' }];
+  };
+
   // ISIN → listing lookup via Yahoo Finance search, so instruments are added from the
   // authoritative identifier instead of hand-typed symbols. Fields stay editable client-side:
   // when Yahoo blocks the server IP (it sometimes does), manual entry still works.
@@ -291,7 +346,7 @@ export function buildDashboard(
       const data = (await r.json()) as {
         quotes?: Array<{ symbol?: string; shortname?: string; longname?: string; exchDisp?: string; exchange?: string; quoteType?: string }>;
       };
-      const results = (data.quotes ?? [])
+      const results: LookupResult[] = (data.quotes ?? [])
         .filter((q) => q.symbol)
         .map((q) => ({
           symbol: q.symbol as string,
@@ -302,11 +357,22 @@ export function buildDashboard(
         // Euronext Paris first — the PEA-relevant listing when an ISIN trades on several venues.
         .sort((a, b) => Number(b.symbol.endsWith('.PA')) - Number(a.symbol.endsWith('.PA')));
       if (results.length === 0) {
-        res.status(404).json({ error: `No listing found for ${isin}.` });
+        const fallback = await boursoramaLookup(isin).catch(() => []);
+        if (fallback.length === 0) {
+          res.status(404).json({ error: `No listing found for ${isin} (Yahoo and Boursorama).` });
+          return;
+        }
+        res.json({ isin, results: fallback });
         return;
       }
       res.json({ isin, results });
     } catch (e) {
+      // Yahoo unreachable/blocked entirely — Boursorama is also the standby for that.
+      const fallback = await boursoramaLookup(isin).catch(() => []);
+      if (fallback.length > 0) {
+        res.json({ isin, results: fallback });
+        return;
+      }
       res.status(502).json({ error: `Lookup failed (${(e as Error).message}) — fill the fields manually.` });
     }
   });
@@ -343,6 +409,28 @@ export function buildDashboard(
     }
   });
 
+  const AccountBody = z.object({
+    id: z.string().min(1).max(32).regex(/^[a-z0-9][a-z0-9-]*$/, 'id must be lowercase kebab-case'),
+    label: z.string().min(1),
+    kind: z.string().max(24).default(''),
+    currency: z.string().max(8).default('EUR'),
+    /** Net apports as the provider reports them — a single figure, refreshed from a statement. */
+    contributed: z.coerce.number().nonnegative().default(0),
+    managed: z.boolean().default(false),
+  });
+
+  app.post('/portfolio/account', (req: Request, res: Response) => {
+    const parsed = AccountBody.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ') });
+      return;
+    }
+    const a = parsed.data;
+    db.upsertAccount({ ...a, managed: a.managed ? 1 : 0 });
+    log.info('account upserted', { id: a.id });
+    res.json({ ok: true });
+  });
+
   const InstrumentBody = z.object({
     ticker: z.string().min(1).max(16),
     name: z.string().min(1),
@@ -352,6 +440,8 @@ export function buildDashboard(
     bucket: z.string().max(40).default(''),
     role: z.string().default(''),
     watch: z.boolean().default(false),
+    /** Owning envelope; must exist so a typo cannot silently orphan a line. */
+    account: z.string().default(''),
   });
 
   app.post('/portfolio/instrument', (req: Request, res: Response) => {
@@ -361,8 +451,12 @@ export function buildDashboard(
       return;
     }
     const i = parsed.data;
+    if (i.account && !db.accounts().some((a) => a.id === i.account)) {
+      res.status(400).json({ error: `Unknown account '${i.account}' — create it first.` });
+      return;
+    }
     db.upsertInstrument({ ...i, ticker: i.ticker.toUpperCase().trim(), watch: i.watch ? 1 : 0 });
-    log.info('instrument upserted', { ticker: i.ticker });
+    log.info('instrument upserted', { ticker: i.ticker, account: i.account });
     res.json({ ok: true });
   });
 
@@ -922,12 +1016,23 @@ setGlyph();
 
 // --- Portfolio page --------------------------------------------------------------------
 
+/** One candidate listing for an ISIN — Yahoo search, or the Boursorama/Morningstar standby. */
+interface LookupResult {
+  symbol: string;
+  name: string;
+  exchange: string;
+  type: string;
+}
+
 interface PortfolioPageState {
   host: string;
   graphUrl?: string | undefined;
   credsAllowed: boolean;
   instruments: Instrument[];
   transactions: Transaction[];
+  accounts: AccountView[];
+  /** Account id the value chart is scoped to; '' = all accounts. */
+  focus: string;
   positions: PositionView[];
   series: ValuePoint[];
   /** Latest audit's "Resume executif" (section 1) — rendered under the value chart. */
@@ -986,9 +1091,36 @@ function renderPortfolioPage(s: PortfolioPageState): string {
     return `<td class="num" style="color:${col}">${pnl >= 0 ? '+' : ''}${eur(pnl)}${pctTxt}</td>`;
   };
 
+  const accountLabel = new Map(s.accounts.map((a) => [a.id, a.label]));
+
+  const accountRows = s.accounts
+    .slice()
+    .sort((a, b) => b.value - a.value)
+    .map(
+      (a) => `<tr>
+      <td><a href="?account=${encodeURIComponent(a.id)}" style="color:var(--accent);text-decoration:none">${esc(a.label)}</a>${
+        a.managed
+          ? ' <span style="font:600 9.5px/1 var(--mono);letter-spacing:.06em;color:var(--tx3);border:1px solid var(--line);border-radius:8px;padding:2px 6px;vertical-align:middle">PILOTÉ</span>'
+          : ''
+      }</td>
+      <td style="color:var(--tx3)">${esc(a.kind) || '—'}</td>
+      <td class="num">${a.lines}</td>
+      <td class="num">${eur(a.value)}</td>
+      <td class="num">${a.contributed ? eur(a.contributed) : '<span style="color:var(--tx3)">—</span>'}</td>
+      ${pnlCell(a.pnl, a.pnlPct)}
+      <td class="num"><button class="btn" style="padding:2px 9px" title="Edit in the form below" data-acc="${esc(JSON.stringify(a))}" onclick="editAcc(this)">✎</button></td>
+    </tr>`,
+    )
+    .join('');
+
   const positionRows = s.positions
     .slice()
-    .sort((a, b) => Number(b.detenu) - Number(a.detenu) || (b.value ?? 0) - (a.value ?? 0))
+    .sort(
+      (a, b) =>
+        a.account.localeCompare(b.account) ||
+        Number(b.detenu) - Number(a.detenu) ||
+        (b.value ?? 0) - (a.value ?? 0),
+    )
     .map((p) => {
       const instr = s.instruments.find((i) => i.ticker === p.ticker);
       const watchTag = instr?.watch
@@ -997,6 +1129,7 @@ function renderPortfolioPage(s: PortfolioPageState): string {
       return `<tr>
       <td style="font:600 12.5px var(--mono)">${esc(p.ticker)}${watchTag}</td>
       <td style="min-width:0"><div>${esc(p.name)}</div>${instr?.role ? `<div style="font:500 11px/1.3 var(--sans);color:var(--tx3);margin-top:2px">${esc(instr.role)}</div>` : ''}</td>
+      <td>${esc(accountLabel.get(p.account) ?? '') || '<span style="color:var(--tx3)">—</span>'}</td>
       <td>${esc(p.bucket) || '<span style="color:var(--tx3)">—</span>'}</td>
       <td class="num">${p.detenu ? p.quantity : '—'}</td>
       <td class="num">${p.pru !== null ? eur(p.pru) : '—'}</td>
@@ -1027,6 +1160,9 @@ function renderPortfolioPage(s: PortfolioPageState): string {
   const tickerOptions = s.instruments
     .map((i) => `<option value="${esc(i.ticker)}">${esc(i.ticker)} — ${esc(i.name)}</option>`)
     .join('');
+  const accountOptions = s.accounts
+    .map((a) => `<option value="${esc(a.id)}">${esc(a.label)}</option>`)
+    .join('');
   const bucketOptions = [...new Set(s.instruments.map((i) => i.bucket).filter(Boolean))]
     .map((b) => `<option value="${esc(b)}"></option>`)
     .join('');
@@ -1040,6 +1176,16 @@ function renderPortfolioPage(s: PortfolioPageState): string {
     <div class="sechead"><h2>Portfolio value</h2><span class="secmeta">${
       last ? `${eur(last.total)} on ${esc(last.date)} · ${s.series.length} snapshots` : 'from daily quote snapshots'
     }</span></div>
+    ${s.accounts.length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:9px">
+      ${[{ id: '', label: 'All accounts' }, ...s.accounts]
+        .map((a) => {
+          const on = s.focus === a.id;
+          return `<a class="btn" href="${a.id ? `?account=${encodeURIComponent(a.id)}` : '?'}" style="text-decoration:none;padding:4px 11px;${
+            on ? 'border-color:var(--accent);color:var(--accent)' : ''
+          }">${esc(a.label)}</a>`;
+        })
+        .join('')}
+    </div>` : ''}
     <div class="card">${chartSvg(s.series)}</div>
     ${s.summary ? `<div class="card" style="margin-top:10px;padding:13px 18px">
       <div style="font:600 10.5px/1 var(--sans);letter-spacing:.07em;text-transform:uppercase;color:var(--tx3)">Audit summary · ${esc(s.summary.date)}</div>
@@ -1048,11 +1194,27 @@ function renderPortfolioPage(s: PortfolioPageState): string {
   </section>
 
   <section>
+    <div class="sechead"><h2>Accounts</h2><span class="secmeta">${
+      s.accounts.length ? `${s.accounts.length} envelopes · click one to scope the chart` : 'PEA, CTO, assurance vie, PER…'
+    }</span></div>
+    <div class="card scroll">${
+      s.accounts.length
+        ? `<table class="grid"><thead><tr>
+            <th>Account</th><th>Kind</th><th class="num">Lines</th><th class="num">Value</th><th class="num">Contributed</th><th class="num">P&amp;L</th><th></th>
+          </tr></thead><tbody>${accountRows}</tbody></table>`
+        : `<div style="padding:30px 20px;text-align:center">
+            <div style="font:600 13.5px/1.3 var(--sans);color:var(--tx2)">No accounts yet</div>
+            <div style="font:500 12px/1.5 var(--sans);color:var(--tx3);margin-top:5px">Instruments work without one; create accounts to group them and track apports per envelope.</div>
+          </div>`
+    }</div>
+  </section>
+
+  <section>
     <div class="sechead"><h2>Positions</h2><span class="secmeta">${held.length} held · ${eur(totalValue)} · P&amp;L ${totalPnl >= 0 ? '+' : ''}${eur(totalPnl)}</span></div>
     <div class="card scroll">${
       s.positions.length
         ? `<table class="grid"><thead><tr>
-            <th>Ticker</th><th>Name</th><th>Bucket</th><th class="num">Qty</th><th class="num">PRU</th><th class="num">Last price</th><th class="num">Value</th><th class="num">P&amp;L</th>
+            <th>Ticker</th><th>Name</th><th>Account</th><th>Bucket</th><th class="num">Qty</th><th class="num">PRU</th><th class="num">Last price</th><th class="num">Value</th><th class="num">P&amp;L</th>
           </tr></thead><tbody>${positionRows}</tbody></table>`
         : `<div style="padding:34px 20px;text-align:center">
             <div style="font:600 13.5px/1.3 var(--sans);color:var(--tx2)">No instruments yet</div>
@@ -1097,6 +1259,7 @@ function renderPortfolioPage(s: PortfolioPageState): string {
       </div>
       <div id="in-match-wrap" class="field hidden" style="margin-top:10px"><label>Listing (Paris first)</label><select id="in-match" class="input" onchange="fillMatch(this.value)"></select></div>
       <div class="formgrid" style="margin-top:10px">
+        <div class="field"><label>Account</label><select id="in-account" class="input"><option value="">— unassigned —</option>${accountOptions}</select></div>
         <div class="field"><label>Bucket (optional grouping)</label><input id="in-bucket" class="input" list="bucket-list" placeholder="ex: US, Europe, Tech…"><datalist id="bucket-list">${bucketOptions}</datalist></div>
         <div class="field"><label>Role (optional)</label><input id="in-role" class="input" placeholder="ex: coeur, satellite…"></div>
       </div>
@@ -1131,6 +1294,21 @@ function renderPortfolioPage(s: PortfolioPageState): string {
             <div style="font:500 12px/1.5 var(--sans);color:var(--tx3);margin-top:5px">Record your opening buys to seed quantities and PRU.</div>
           </div>`
     }</div>
+  </section>
+
+  <section class="panel" style="margin-top:var(--gap)">
+    <div class="cardhead"><h2>Add / edit account</h2><span class="cardtag">upsert by id</span></div>
+    <div class="formgrid">
+      <div class="field"><label>Id</label><input id="ac-id" class="input" placeholder="per-insurer" style="font-family:var(--mono)"></div>
+      <div class="field"><label>Label</label><input id="ac-label" class="input" placeholder="Insurer Retirement PER"></div>
+      <div class="field"><label>Kind</label><input id="ac-kind" class="input" placeholder="pea, cto, av, per…"></div>
+      <div class="field"><label>Contributed € (apports nets)</label><input id="ac-contrib" class="input" type="number" min="0" step="any" placeholder="6600"></div>
+    </div>
+    <label style="display:flex;align-items:center;gap:8px;margin-top:11px;font:500 12px var(--sans);color:var(--tx2)">
+      <input id="ac-managed" type="checkbox"> Gestion pilotée (the audit won't advise line-by-line arbitrages you can't execute)
+    </label>
+    <button class="cta" style="margin-top:12px" onclick="addAcc()">Save account</button>
+    <div id="ac-msg" class="msg"></div>
   </section>
 
   <section class="panel" style="margin-top:var(--gap)">
@@ -1201,8 +1379,19 @@ async function addInstr(){
     :m?{ticker:m.symbol.split('.')[0],yahooSymbol:m.symbol,name:m.name||m.symbol}:null;
   if(!src){$('in-msg').textContent='Fetch the ISIN first (or open manual entry below).';return}
   const r=await post('portfolio/instrument',{...src,isin:$('in-isin').value.trim().toUpperCase(),
-    bucket:$('in-bucket').value,role:$('in-role').value,watch:$('in-watch').checked});
+    bucket:$('in-bucket').value,role:$('in-role').value,watch:$('in-watch').checked,account:$('in-account').value});
   if(r.ok)refresh();else $('in-msg').textContent=r.error||'failed';
+}
+async function addAcc(){
+  const r=await post('portfolio/account',{id:$('ac-id').value.trim(),label:$('ac-label').value.trim(),
+    kind:$('ac-kind').value.trim(),contributed:$('ac-contrib').value||0,managed:$('ac-managed').checked});
+  if(r.ok)refresh();else $('ac-msg').textContent=r.error||'failed';
+}
+function editAcc(btn){
+  const a=JSON.parse(btn.dataset.acc);
+  $('ac-id').value=a.id;$('ac-label').value=a.label;$('ac-kind').value=a.kind;
+  $('ac-contrib').value=a.contributed||'';$('ac-managed').checked=!!a.managed;$('ac-msg').textContent='';
+  $('ac-id').scrollIntoView({block:'center',behavior:'smooth'});
 }
 async function saveSettings(){
   const r=await post('portfolio/settings',{settings:$('set-json').value});

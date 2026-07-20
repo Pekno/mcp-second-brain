@@ -5,6 +5,7 @@ import path from 'node:path';
 import { RunnerDb } from '../src/db.js';
 import type { Snapshot, Transaction } from '../src/db.js';
 import {
+  accountViews,
   composePortfolioJson,
   derivePositions,
   positionViews,
@@ -100,6 +101,95 @@ describe('positionViews', () => {
     expect(v.value).toBe(550);
     expect(v.pnl).toBeCloseTo(50, 5);
     expect(v.pnlPct).toBeCloseTo(10, 5);
+  });
+});
+
+describe('accounts', () => {
+  /**
+   * Verbatim from the Insurer Retirement PER relevé de situation of 20/07/2026, US Equity Fund
+   * (IE00B4L5Y983): every operation since inception — versements, arbitrages, and the management
+   * fees the provider takes as negative parts. This is the load-bearing check that a gestion-pilotée
+   * contract needs no special-casing: replaying it must reproduce the insurer's own stated figures.
+   */
+  const USFUND: Array<[string, 'buy' | 'sell', number, number]> = [
+    ['2026-01-02', 'buy', 5.47209, 116.5],
+    ['2026-01-16', 'buy', 0.07281, 117.42],
+    ['2026-02-11', 'buy', 19.08234, 117.91],
+    ['2026-02-13', 'buy', 0.96699, 116.34],
+    ['2026-03-13', 'buy', 1.00071, 112.42],
+    ['2026-03-20', 'sell', 0.03324, 110.23], // frais de gestion sur UC
+    ['2026-04-15', 'buy', 0.95154, 118.23],
+    ['2026-05-13', 'buy', 0.91026, 123.59],
+    ['2026-06-05', 'buy', 12.24189, 122.53],
+    ['2026-06-15', 'buy', 0.89856, 125.2],
+    ['2026-06-19', 'sell', 0.05196, 124.51], // frais de gestion sur UC
+    ['2026-07-02', 'sell', 0.38325, 124.07], // arbitrage de gestion pilotée
+  ];
+
+  const seed = async (): Promise<RunnerDb> => {
+    const db = await tmpDb();
+    db.upsertAccount({ id: 'per', label: 'Insurer Retirement PER', kind: 'per', currency: 'EUR', contributed: 6600, managed: 1 });
+    db.upsertAccount({ id: 'pea', label: 'PEA', kind: 'pea', currency: 'EUR', contributed: 0, managed: 0 });
+    db.upsertInstrument({ ticker: 'USFUND', name: 'US Equity Fund', isin: 'IE00B4L5Y983', yahooSymbol: '', bucket: 'US', role: '', watch: 0, account: 'per' });
+    db.upsertInstrument({ ticker: 'PSP5', name: 'Amundi PEA S&P 500', isin: '', yahooSymbol: 'PSP5.PA', bucket: 'US', role: '', watch: 0, account: 'pea' });
+    for (const [at, side, quantity, unitPrice] of USFUND) {
+      db.addTransaction({ at, ticker: 'USFUND', side, quantity, unitPrice, fees: 0, note: '' });
+    }
+    db.addTransaction({ at: '2026-01-05', ticker: 'PSP5', side: 'buy', quantity: 10, unitPrice: 50, fees: 0, note: '' });
+    // Valeur de part du 17/07 (relevé) for the fund; a Yahoo close for the PEA line.
+    db.upsertSnapshot({ date: '2026-07-20', ticker: 'USFUND', price: 123.43, currency: 'EUR', source: 'releve' });
+    db.upsertSnapshot({ date: '2026-07-20', ticker: 'PSP5', price: 55, currency: 'EUR', source: 'yahoo' });
+    return db;
+  };
+
+  it('replays a gestion-pilotée ledger to the provider’s own parts and PRM', async () => {
+    const db = await seed();
+    const v = positionViews(db.instruments(), db.transactions(), db.snapshots()).find((x) => x.ticker === 'USFUND')!;
+    expect(v.quantity).toBeCloseTo(41.12874, 5); // "Nombre de parts au 20/07/2026"
+    expect(v.pru).toBeCloseTo(119.21, 2); // "Prix de revient moyen (PRM) au 20/07/2026"
+    expect(v.value).toBeCloseTo(5076.52, 1); // "Valeur atteinte au 20/07/2026"
+    // "+/- value sur PRM en euros" — within a few cents: the provider computes it off its PRM
+    // ROUNDED to 119.21, we off the full-precision 119.2050. The gap is the rounding, nothing else.
+    expect(v.pnl).toBeCloseTo(173.55, 0);
+  });
+
+  it('prices an unquotable line off its last ledger operation, never over a real quote', async () => {
+    const db = await seed();
+    // Private Equity Fund: unlisted private equity, absent from every market data source.
+    // Its only valuation is the valeur de part printed on the statement, which its operations carry.
+    db.upsertInstrument({ ticker: 'PEFUND', name: 'Private Equity Fund', isin: 'FR0000000002', yahooSymbol: '', bucket: 'PE', role: '', watch: 0, account: 'per' });
+    db.addTransaction({ at: '2026-01-02', ticker: 'PEFUND', side: 'buy', quantity: 1.1085, unitPrice: 115.02, fees: 0, note: 'versement initial' });
+    db.addTransaction({ at: '2026-06-19', ticker: 'PEFUND', side: 'sell', quantity: 0.01068, unitPrice: 116.21, fees: 0, note: 'frais' });
+    db.addTransaction({ at: '2026-07-03', ticker: 'PEFUND', side: 'buy', quantity: 0.25455, unitPrice: 116.21, fees: 0, note: 'arbitrage' });
+
+    const views = positionViews(db.instruments(), db.transactions(), db.snapshots());
+    const fcpr = views.find((v) => v.ticker === 'PEFUND')!;
+    expect(fcpr.latestPrice).toBe(116.21);
+    expect(fcpr.latestPriceDate).toBe('2026-07-03'); // the most recent operation, not the oldest
+    expect(fcpr.quantity).toBeCloseTo(1.1085 - 0.01068 + 0.25455, 5);
+    expect(fcpr.value).toBeCloseTo(fcpr.quantity * 116.21, 5);
+
+    // The quoted line keeps its snapshot: the ledger fallback fills holes, it never competes.
+    expect(views.find((v) => v.ticker === 'USFUND')!.latestPrice).toBe(123.43);
+  });
+
+  it('reports account P&L against the provider-reported apports', async () => {
+    const db = await seed();
+    const views = positionViews(db.instruments(), db.transactions(), db.snapshots());
+    const accounts = accountViews(db.accounts(), views);
+    const per = accounts.find((a) => a.id === 'per')!;
+    expect(per.lines).toBe(1);
+    expect(per.pnl).toBeCloseTo(5076.52 - 6600, 1);
+    // No apports recorded on the PEA yet → no account-level P&L invented.
+    expect(accounts.find((a) => a.id === 'pea')!.pnl).toBeNull();
+  });
+
+  it('cuts the value series down to one envelope', async () => {
+    const db = await seed();
+    const all = valueSeries(db.transactions(), db.snapshots());
+    const pea = valueSeries(db.transactions(), db.snapshots(), new Set(['PSP5']));
+    expect(all[0]!.total).toBeCloseTo(5076.52 + 550, 1);
+    expect(pea).toEqual([{ date: '2026-07-20', total: 550 }]);
   });
 });
 

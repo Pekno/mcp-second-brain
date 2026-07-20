@@ -189,9 +189,22 @@ brain-runner portfolio ([`src/adapters/runner.ts`](src/adapters/runner.ts)): **g
 search over the runner's `/portfolio.json` (positions/PRU/quotes/value history) plus a bounded
 **ledger-write** tier via the source-specific tools in [`src/tools/portfolio.ts`](src/tools/portfolio.ts)
 (`get_portfolio` — the structured read incl. ledger-row ids — plus `record_transaction`,
-`edit_transaction` — confirm-gated per invariant #4 — and `upsert_instrument` incl. watchlist lines;
-add/edit only, deliberately NO delete or settings writes, and the runner re-validates every write; `external: false` deliberately: same-stack first-party service where the
-ledger originates, so `high` finance topics can route to it), the
+`edit_transaction` — confirm-gated per invariant #4 — `upsert_instrument` incl. watchlist lines, and
+`upsert_account`; add/edit only, deliberately NO delete or settings writes, and the runner
+re-validates every write; `external: false` deliberately: same-stack first-party service where the
+ledger originates, so `high` finance topics can route to it). Instruments are filed under **accounts**
+(envelopes: PEA/CTO/AV/PER/…) so each one's value, apports and P&L are tracked apart; `contributed` is
+the provider's single net-apports figure, deliberately NOT a flow journal (the money enters from
+outside the tracked perimeter), so account P&L (value − apports, fees included) legitimately differs
+from the sum of the lines' latent P&L. `managed` (gestion pilotée) is an **advice** constraint, not a
+data one — the audit must not propose line-by-line arbitrages the user cannot execute — and changes
+nothing in how positions/PRU are derived: replaying a provider's relevé de situation reproduces its
+stated PRM to the cent (asserted in [`runner/test/portfolio.test.ts`](runner/test/portfolio.test.ts));
+`record_transaction` takes a `transactions` array so a statement loads all-or-nothing. Quotes degrade
+in three steps: Yahoo ISIN search → Boursorama (ISIN → Morningstar id → `<id>.F`, scraped, so
+last-resort) → the unit price of the line's own latest ledger row (`source: 'ledger'`), which a real
+snapshot always beats.
+Also in scope: the
 **tag-write tier** (Paperless + Immich: create + additively attach tags via `tag_resource`; Obsidian
 note tags), taxonomy with sub-topic
 hierarchy, routed search, per-topic (layered) personas, conventions, security, the **agenda tier**

@@ -100,6 +100,35 @@ The portfolio itself lives in the runner's SQLite DB (`/state/runner.db`) and is
 the dashboard **/portfolio** page: instruments, buy/sell transactions (quantity + PRU are
 *derived* from the ledger — PRU is the weighted-average buy price incl. fees), the investor
 profile JSON, and a value-over-time chart fed by the quote snapshots the poller keeps fresh.
+
+Instruments are filed under **accounts** — envelopes (PEA, CTO, assurance vie, PER, …) each
+carrying their own value, apports and P&L; click one to scope the chart to its lines. An
+account's `contributed` is the single net apports figure the provider reports, refreshed from
+a statement — deliberately not a flow journal, since the money enters from outside the tracked
+perimeter. So account P&L (value − apports, fees included) and the sum of the lines' latent P&L
+answer different questions; a gap between them is expected.
+
+Flag an envelope **managed** (gestion pilotée) when the allocation isn't yours. It constrains
+*advice* — the audit won't propose line-by-line arbitrages you can't execute — and nothing else:
+positions and PRU are derived exactly as anywhere else. A provider's *relevé de situation* lists
+every operation since inception (versements, arbitrages, management fees as negative parts), so
+loading it as ordinary buys and sells reproduces the provider's own parts and PRM to the cent —
+verified against a real insurer relevé in `test/portfolio.test.ts`. `POST /portfolio/tx` takes
+`{transactions: [...]}` for exactly that: one all-or-nothing call instead of ~100 round trips.
+
+Pricing an unlisted line, in three steps that degrade one into the next:
+
+1. **Yahoo ISIN search** — most non-listed French UCITS are there under a `0P…F` symbol carrying the
+   manager's own NAV (checked to the cent against an insurer statement). Set `yahoo_symbol` and the
+   poller does the rest.
+2. **Boursorama** when that search comes up empty, which it does for FCPR and institutional clean
+   shares: its search maps ISIN → Morningstar id, and `<id>.F` is the Yahoo symbol all along
+   (`FR0000000001` → `0P0000DEMO.F`). Scraped, hence last-resort — a layout change costs a lookup,
+   never a wrong price.
+3. **The ledger** for what is genuinely unquotable — an FCPR whose NAV the manager sets quarterly and
+   no data source carries (`FR0000000002` is on neither Yahoo nor Boursorama). The line takes the
+   unit price of its own most recent operation, tagged `source: 'ledger'` and dated, so a frozen
+   price reads as frozen. A real snapshot always wins over it.
 The prompt's continuity step reads previous reports from `/state/invest/reports/`. The job
 runs **dormant** until at least one position is held. The DB also persists every job's run
 history + produced notes (it replaced `jobs.json`, which is imported once on first boot).

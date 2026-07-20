@@ -10,6 +10,14 @@ import type { JobResult, JobStatus } from './jobs/types.js';
  */
 
 const SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS accounts (
+  id           TEXT PRIMARY KEY,
+  label        TEXT NOT NULL,
+  kind         TEXT NOT NULL DEFAULT '',
+  currency     TEXT NOT NULL DEFAULT 'EUR',
+  contributed  REAL NOT NULL DEFAULT 0,
+  managed      INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS instruments (
   ticker        TEXT PRIMARY KEY,
   name          TEXT NOT NULL,
@@ -17,7 +25,8 @@ CREATE TABLE IF NOT EXISTS instruments (
   yahoo_symbol  TEXT NOT NULL DEFAULT '',
   bucket        TEXT NOT NULL DEFAULT '',
   role          TEXT NOT NULL DEFAULT '',
-  watch         INTEGER NOT NULL DEFAULT 0
+  watch         INTEGER NOT NULL DEFAULT 0,
+  account       TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS transactions (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -79,6 +88,29 @@ const DEFAULT_NEWS_RSS = [
   'https://www.lesechos.fr/rss/rss_marches.xml',
 ];
 
+/**
+ * An envelope holding instruments — PEA, CTO, assurance vie, PER, crypto exchange… Generic on
+ * purpose: `kind` is a free label, nothing in the code branches on it.
+ *
+ * `contributed` is what the provider reports as net apports/retraits (a single running figure,
+ * refreshed from a statement), NOT a flow journal: the money enters from outside the tracked
+ * perimeter, so its origin is unknowable here. Account P&L = value − contributed.
+ *
+ * `managed` (gestion pilotée / robo) means the allocation is not yours — it bounds what may be
+ * ADVISED (no line-by-line arbitrage: you cannot execute it), not what is computed. Positions and
+ * PRU are derived exactly as anywhere else: a provider's relevé de situation carries every real
+ * operation, and replaying it reproduces the stated PRM to the cent.
+ */
+export interface Account {
+  id: string;
+  label: string;
+  kind: string;
+  currency: string;
+  contributed: number;
+  /** 1 = gestion pilotée: no line-by-line arbitrage advice (the user cannot execute it). */
+  managed: number;
+}
+
 export interface Instrument {
   ticker: string;
   name: string;
@@ -89,6 +121,8 @@ export interface Instrument {
   role: string;
   /** 1 = watchlist "piste" (never held), 0 = a real portfolio line. */
   watch: number;
+  /** Owning `accounts.id`. Optional — omitted means unassigned, like the column's SQL default. */
+  account?: string;
 }
 
 export interface Transaction {
@@ -128,6 +162,7 @@ interface InstrumentRow {
   bucket: string;
   role: string;
   watch: number;
+  account: string;
 }
 interface TxRow {
   id: number;
@@ -156,6 +191,11 @@ export class RunnerDb {
     this.db = new Database(file);
     this.db.pragma('journal_mode = WAL');
     this.db.exec(SCHEMA_SQL);
+    // Only migration the ledger has ever needed: instruments predate accounts.
+    const cols = this.db.prepare('PRAGMA table_info(instruments)').all() as Array<{ name: string }>;
+    if (!cols.some((c) => c.name === 'account')) {
+      this.db.exec(`ALTER TABLE instruments ADD COLUMN account TEXT NOT NULL DEFAULT ''`);
+    }
     const seed = this.db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)');
     seed.run('profile', JSON.stringify(DEFAULT_PROFILE));
     seed.run('reddit_subs', JSON.stringify(DEFAULT_REDDIT_SUBS));
@@ -168,6 +208,21 @@ export class RunnerDb {
 
   // --- portfolio -----------------------------------------------------------------------
 
+  accounts(): Account[] {
+    return this.db.prepare('SELECT * FROM accounts ORDER BY label').all() as Account[];
+  }
+
+  upsertAccount(a: Account): void {
+    this.db
+      .prepare(
+        `INSERT INTO accounts (id, label, kind, currency, contributed, managed)
+         VALUES (@id, @label, @kind, @currency, @contributed, @managed)
+         ON CONFLICT(id) DO UPDATE SET
+           label=@label, kind=@kind, currency=@currency, contributed=@contributed, managed=@managed`,
+      )
+      .run(a);
+  }
+
   instruments(): Instrument[] {
     const rows = this.db.prepare('SELECT * FROM instruments ORDER BY ticker').all() as InstrumentRow[];
     return rows.map((r) => ({
@@ -178,18 +233,20 @@ export class RunnerDb {
       bucket: r.bucket,
       role: r.role,
       watch: r.watch,
+      account: r.account,
     }));
   }
 
   upsertInstrument(i: Instrument): void {
     this.db
       .prepare(
-        `INSERT INTO instruments (ticker, name, isin, yahoo_symbol, bucket, role, watch)
-         VALUES (@ticker, @name, @isin, @yahooSymbol, @bucket, @role, @watch)
+        `INSERT INTO instruments (ticker, name, isin, yahoo_symbol, bucket, role, watch, account)
+         VALUES (@ticker, @name, @isin, @yahooSymbol, @bucket, @role, @watch, @account)
          ON CONFLICT(ticker) DO UPDATE SET
-           name=@name, isin=@isin, yahoo_symbol=@yahooSymbol, bucket=@bucket, role=@role, watch=@watch`,
+           name=@name, isin=@isin, yahoo_symbol=@yahooSymbol, bucket=@bucket, role=@role,
+           watch=@watch, account=@account`,
       )
-      .run(i);
+      .run({ ...i, account: i.account ?? '' });
   }
 
   transactions(): Transaction[] {
@@ -206,6 +263,14 @@ export class RunnerDb {
       fees: r.fees,
       note: r.note,
     }));
+  }
+
+  /**
+   * Run `fn` inside a SQLite transaction — anything it throws rolls the whole thing back. Used to
+   * load a provider statement as one unit: a ledger half-written is worse than one not written.
+   */
+  transaction<T>(fn: () => T): () => T {
+    return this.db.transaction(fn);
   }
 
   addTransaction(t: Omit<Transaction, 'id'>): number {

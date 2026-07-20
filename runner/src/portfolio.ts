@@ -1,4 +1,4 @@
-import type { Instrument, RunnerDb, Snapshot, Transaction } from './db.js';
+import type { Account, Instrument, RunnerDb, Snapshot, Transaction } from './db.js';
 
 /**
  * Pure portfolio derivation over DB rows — the ledger (transactions) is the source of
@@ -54,10 +54,18 @@ export interface ValuePoint {
 /**
  * Total portfolio value per snapshot date: Σ quantity-as-of-date × snapshot price.
  * A position without a quote that day is simply absent from that day's total.
+ * `tickers`, when given, restricts the series to those lines — how one account's own curve is cut.
  */
-export function valueSeries(transactions: Transaction[], snapshots: Snapshot[]): ValuePoint[] {
+export function valueSeries(
+  transactions: Transaction[],
+  snapshots: Snapshot[],
+  tickers?: ReadonlySet<string>,
+): ValuePoint[] {
   const byDate = new Map<string, Snapshot[]>();
-  for (const s of snapshots) byDate.set(s.date, [...(byDate.get(s.date) ?? []), s]);
+  for (const s of snapshots) {
+    if (tickers && !tickers.has(s.ticker)) continue;
+    byDate.set(s.date, [...(byDate.get(s.date) ?? []), s]);
+  }
   const points: ValuePoint[] = [];
   for (const [date, snaps] of [...byDate.entries()].sort()) {
     const qty = quantitiesAsOf(transactions, date);
@@ -68,19 +76,37 @@ export function valueSeries(transactions: Transaction[], snapshots: Snapshot[]):
   return points;
 }
 
-/** Latest snapshot per ticker (by date) — the "current quote" both views join against. */
-function latestByTicker(snapshots: Snapshot[]): Map<string, Snapshot> {
+/**
+ * Latest known price per ticker — the "current quote" both views join against.
+ *
+ * A line no quote source covers (an unlisted FCPR, private equity, an exotic UC) falls back to the
+ * unit price of its own most recent ledger operation: on a provider statement that price IS the
+ * valeur de part of that day, which is the only valuation such a fund has. Tagged `source: 'ledger'`
+ * and dated that operation, so a stale one shows as stale instead of passing for a quote. A real
+ * snapshot always wins, whatever their dates — the fallback fills a hole, it never competes.
+ */
+function latestByTicker(snapshots: Snapshot[], transactions: Transaction[] = []): Map<string, Snapshot> {
   const latest = new Map<string, Snapshot>();
   for (const s of snapshots) {
     const prev = latest.get(s.ticker);
     if (!prev || s.date > prev.date) latest.set(s.ticker, s);
   }
+  const fromLedger = new Map<string, Snapshot>();
+  for (const t of transactions) {
+    if (latest.has(t.ticker)) continue; // quoted line — the ledger has nothing to add
+    const prev = fromLedger.get(t.ticker);
+    if (!prev || t.at >= prev.date) {
+      fromLedger.set(t.ticker, { date: t.at, ticker: t.ticker, price: t.unitPrice, currency: 'EUR', source: 'ledger' });
+    }
+  }
+  for (const [ticker, s] of fromLedger) latest.set(ticker, s);
   return latest;
 }
 
 export interface PositionView extends Position {
   name: string;
   bucket: string;
+  account: string;
   latestPrice: number | null;
   latestPriceDate: string | null;
   value: number | null;
@@ -89,15 +115,21 @@ export interface PositionView extends Position {
   pnlPct: number | null;
 }
 
-/** Positions joined with instruments + latest snapshot — the dashboard table. */
+/**
+ * Positions joined with instruments + latest snapshot — the dashboard table. PRU is derived the same
+ * way whatever the envelope: a gestion-pilotée contract still has an exact cost basis as long as its
+ * ledger carries the real operations (an insurer relevé de situation replays to its stated PRM to the
+ * cent). `managed` bounds what may be *advised*, not what may be computed.
+ */
 export function positionViews(
   instruments: Instrument[],
   transactions: Transaction[],
   snapshots: Snapshot[],
 ): PositionView[] {
   const positions = derivePositions(transactions);
-  const latest = latestByTicker(snapshots);
+  const latest = latestByTicker(snapshots, transactions);
   return instruments.map((i) => {
+    const account = i.account ?? '';
     const p = positions.get(i.ticker) ?? { ticker: i.ticker, quantity: 0, pru: null, detenu: false };
     const snap = latest.get(i.ticker) ?? null;
     const value = snap && p.quantity > 0 ? p.quantity * snap.price : null;
@@ -107,11 +139,39 @@ export function positionViews(
       ...p,
       name: i.name,
       bucket: i.bucket,
+      account,
       latestPrice: snap?.price ?? null,
       latestPriceDate: snap?.date ?? null,
       value,
       pnl,
       pnlPct,
+    };
+  });
+}
+
+export interface AccountView extends Account {
+  /** Σ value of the account's held lines (null quotes contribute 0). */
+  value: number;
+  lines: number;
+  /** value − contributed, and the same as a % of contributed — null until apports are known. */
+  pnl: number | null;
+  pnlPct: number | null;
+}
+
+/**
+ * Per-envelope totals. This P&L (value − apports) answers a different question from the sum of the
+ * lines' latent P&L: it includes fees and any cash drag, so the two legitimately differ.
+ */
+export function accountViews(accounts: Account[], positions: PositionView[]): AccountView[] {
+  return accounts.map((a) => {
+    const mine = positions.filter((p) => p.account === a.id && p.detenu);
+    const value = mine.reduce((n, p) => n + (p.value ?? 0), 0);
+    return {
+      ...a,
+      value,
+      lines: mine.length,
+      pnl: a.contributed > 0 ? value - a.contributed : null,
+      pnlPct: a.contributed > 0 ? (value / a.contributed - 1) * 100 : null,
     };
   });
 }
@@ -129,14 +189,29 @@ export function composePortfolioJson(db: RunnerDb): Record<string, unknown> {
     }
   };
   const profile = parse('profile', {}) as Record<string, unknown>;
-  const positions = derivePositions(db.transactions());
-  const latest = latestByTicker(db.snapshots());
+  const instruments = db.instruments();
+  const accounts = db.accounts();
+  const latest = latestByTicker(db.snapshots(), db.transactions());
+  const views = positionViews(instruments, db.transactions(), db.snapshots());
+  const byTicker = new Map(views.map((v) => [v.ticker, v]));
   const round3 = (n: number): number => Math.round(n * 1000) / 1000;
+  const round2 = (n: number): number => Math.round(n * 100) / 100;
   return {
     ...profile,
-    positions: db.instruments().map((i) => {
-      const p = positions.get(i.ticker);
-      const held = (p?.quantity ?? 0) > 0;
+    accounts: accountViews(accounts, views).map((a) => ({
+      id: a.id,
+      label: a.label,
+      kind: a.kind,
+      currency: a.currency,
+      managed: a.managed === 1,
+      value: round2(a.value),
+      contributed: round2(a.contributed),
+      pnl: a.pnl === null ? null : round2(a.pnl),
+      pnl_pct: a.pnlPct === null ? null : round2(a.pnlPct),
+    })),
+    positions: instruments.map((i) => {
+      const p = byTicker.get(i.ticker);
+      const held = p?.detenu === true;
       const snap = latest.get(i.ticker);
       return {
         ticker: i.ticker,
@@ -145,6 +220,7 @@ export function composePortfolioJson(db: RunnerDb): Record<string, unknown> {
         yahoo_symbol: i.yahooSymbol,
         role: i.role,
         bucket: i.bucket,
+        account: i.account ?? '',
         detenu: held,
         quantite: held ? round3(p!.quantity) : null,
         pru: held && p!.pru !== null ? round3(p!.pru) : null,

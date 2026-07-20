@@ -50,9 +50,12 @@ export const getPortfolioTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
   config: {
     title: 'Get portfolio (runner)',
     description:
-      'The structured read: current positions (quantity, PRU, latest quote, watchlist flag), the ' +
-      'portfolio value history, and the raw ledger rows WITH their ids — edit_transaction targets a ' +
-      'row by id. Prefer this over search_knowledge when you need exact numbers or a transaction id.',
+      'The structured read: the accounts (envelopes) with their value/apports/P&L, current positions ' +
+      '(quantity, PRU, latest quote, owning account, watchlist flag), the portfolio value history, and ' +
+      'the raw ledger rows WITH their ids — edit_transaction targets a row by id. Prefer this over ' +
+      'search_knowledge when you need exact numbers or a transaction id. An account P&L (value − ' +
+      'apports, fees included) and the sum of its lines\' latent P&L answer different questions — a ' +
+      'gap between the two is expected, not a bug.',
     inputSchema: {},
   },
   handler: () =>
@@ -61,6 +64,7 @@ export const getPortfolioTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
       if (!runner) return fail('adapter_unavailable', 'Runner adapter is not configured');
       const data = await runner.fetchPortfolio();
       return ok({
+        accounts: data.accounts ?? [],
         positions: data.positions ?? [],
         series: data.series ?? [],
         // The note field is the only free text on a ledger row — redact before it leaves (invariant #2).
@@ -72,18 +76,36 @@ export const getPortfolioTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
 export const recordTransactionTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
   name: 'record_transaction',
   config: {
-    title: 'Record portfolio transaction (runner)',
+    title: 'Record portfolio transaction(s) (runner)',
     description:
-      'Append a buy/sell to the brain-runner investment ledger — the source of truth positions and ' +
-      'P&L are derived from, so double-check the numbers with the user before recording. Additive ' +
-      'only: a mistake is corrected with edit_transaction, never silently lost. The runner rejects ' +
-      'unknown instruments (add them with upsert_instrument) and sells exceeding the held quantity.',
-    inputSchema: txShape,
+      'Append one or many buy/sell rows to the brain-runner investment ledger — the source of truth ' +
+      'positions and P&L are derived from, so double-check the numbers with the user before ' +
+      'recording. Pass the top-level fields for a single row, or `transactions: [...]` to load a ' +
+      "whole statement at once (all-or-nothing: one bad row rejects the lot, so you never get a " +
+      'half-loaded ledger). Additive only: a mistake is corrected with edit_transaction, never ' +
+      'silently lost. The runner rejects unknown instruments (add them with upsert_instrument) and ' +
+      'sells exceeding the held quantity.',
+    inputSchema: {
+      ...Object.fromEntries(Object.entries(txShape).map(([k, v]) => [k, v.optional()])),
+      transactions: z
+        .array(z.object(txShape))
+        .optional()
+        .describe('Batch of rows — use INSTEAD of the top-level fields, e.g. every operation on a statement'),
+    },
   },
   handler: (args) =>
     guard(async () => {
       const runner = runnerOf(ctx);
       if (!runner) return fail('adapter_unavailable', 'Runner adapter is not configured');
+      const batch = args.transactions as Array<Record<string, unknown>> | undefined;
+      if (batch?.length) {
+        const rows = batch.map(toTx);
+        await runner.recordTransactions(rows);
+        return ok({ recorded: rows.length, transactions: rows });
+      }
+      if (!args.at || !args.ticker || !args.side || args.quantity === undefined || args.unit_price === undefined) {
+        return fail('invalid_input', 'Provide at/ticker/side/quantity/unit_price, or a `transactions` array');
+      }
       const tx = toTx(args);
       await runner.recordTransaction(tx);
       return ok({ recorded: tx });
@@ -125,7 +147,8 @@ export const upsertInstrumentTool: ToolFactory = (ctx: ServerContext): ToolDef =
     description:
       'Register an instrument in the brain-runner portfolio, or update an existing one in place ' +
       '(matched by ticker, ledger rows untouched). `watch: true` makes it a watchlist-only line — ' +
-      'tracked and quoted, not held. Set `yahoo_symbol` so the quote poller prices it.',
+      'tracked and quoted, not held. Set `yahoo_symbol` so the quote poller prices it, and `account` ' +
+      'to file it under an envelope (create that first with upsert_account).',
     inputSchema: {
       ticker: z.string().min(1).max(16).describe('Short handle, unique per instrument (e.g. PSP5)'),
       name: z.string().min(1),
@@ -134,6 +157,7 @@ export const upsertInstrumentTool: ToolFactory = (ctx: ServerContext): ToolDef =
       bucket: z.string().max(40).default('').describe('Free grouping label (e.g. US, Europe, Émergents)'),
       role: z.string().default('').describe('Free role label (e.g. "coeur US")'),
       watch: z.boolean().default(false).describe('true = watchlist-only (tracked, not held)'),
+      account: z.string().default('').describe('Owning account id (see get_portfolio.accounts) — must already exist'),
     },
   },
   handler: (args) =>
@@ -148,9 +172,52 @@ export const upsertInstrumentTool: ToolFactory = (ctx: ServerContext): ToolDef =
         bucket: String(args.bucket ?? ''),
         role: String(args.role ?? ''),
         watch: args.watch === true,
+        account: String(args.account ?? ''),
       };
       await runner.upsertInstrument(instrument);
       return ok({ upserted: instrument });
+    }),
+});
+
+export const upsertAccountTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
+  name: 'upsert_account',
+  config: {
+    title: 'Add/update portfolio account (runner)',
+    description:
+      'Create or update an investment envelope — PEA, CTO, assurance vie, PER, exchange… — that ' +
+      'instruments are filed under, so each one\'s value and P&L are tracked separately. Matched by ' +
+      '`id`; instruments and ledger rows are untouched. `contributed` is the NET apports figure the ' +
+      'provider reports (a single running number refreshed from a statement, not a flow journal): ' +
+      'account P&L = value − contributed. Set `managed: true` for gestion pilotée — the allocation is ' +
+      "not the user's, so the audit must not advise line-by-line arbitrages they cannot execute.",
+    inputSchema: {
+      id: z
+        .string()
+        .min(1)
+        .max(32)
+        .regex(/^[a-z0-9][a-z0-9-]*$/, 'lowercase kebab-case, e.g. per-insurer')
+        .describe('Stable handle, unique per account (e.g. pea-main, per-insurer)'),
+      label: z.string().min(1).describe('Display name, e.g. "Insurer Retirement PER"'),
+      kind: z.string().max(24).default('').describe('Free label: pea, cto, av, per, crypto…'),
+      currency: z.string().max(8).default('EUR'),
+      contributed: z.number().nonnegative().default(0).describe('Net apports/retraits as reported by the provider'),
+      managed: z.boolean().default(false).describe('true = gestion pilotée (per-line PRU suppressed)'),
+    },
+  },
+  handler: (args) =>
+    guard(async () => {
+      const runner = runnerOf(ctx);
+      if (!runner) return fail('adapter_unavailable', 'Runner adapter is not configured');
+      const account = {
+        id: String(args.id),
+        label: String(args.label),
+        kind: String(args.kind ?? ''),
+        currency: String(args.currency ?? 'EUR'),
+        contributed: Number(args.contributed ?? 0),
+        managed: args.managed === true,
+      };
+      await runner.upsertAccount(account);
+      return ok({ upserted: account });
     }),
 });
 
@@ -159,4 +226,5 @@ export const portfolioTools: ToolFactory[] = [
   recordTransactionTool,
   editTransactionTool,
   upsertInstrumentTool,
+  upsertAccountTool,
 ];

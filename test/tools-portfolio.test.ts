@@ -7,6 +7,7 @@ import {
   recordTransactionTool,
   editTransactionTool,
   upsertInstrumentTool,
+  upsertAccountTool,
 } from '../src/tools/portfolio.js';
 import type { ServerContext } from '../src/context.js';
 import { loadConfig } from '../src/config.js';
@@ -137,6 +138,61 @@ describe('upsert_instrument', () => {
       bucket: 'US',
       role: '',
       watch: true,
+      account: '',
+    });
+  });
+
+  it('files an instrument under an account', async () => {
+    await upsertInstrumentTool(ctx).handler({
+      ticker: 'AVSPDR',
+      name: 'SPDR Bloomberg Euro Aggregate Bond',
+      account: 'av-life2',
+    });
+    expect(JSON.parse(calls[0]!.body!).account).toBe('av-life2');
+  });
+});
+
+describe('record_transaction (batch)', () => {
+  it('posts a whole statement as one array body', async () => {
+    const res = await recordTransactionTool(ctx).handler({
+      transactions: [
+        { at: '2026-01-02', ticker: 'USFUND', side: 'buy', quantity: 5.47209, unit_price: 116.5 },
+        { at: '2026-07-02', ticker: 'USFUND', side: 'sell', quantity: 0.38325, unit_price: 124.07 },
+      ],
+    });
+    expect(res.isError).toBeFalsy();
+    expect(calls).toHaveLength(1); // one round trip, not one per row
+    expect(calls[0]?.url).toBe('http://runner:8766/portfolio/tx');
+    const body = JSON.parse(calls[0]!.body!) as { transactions: Array<Record<string, unknown>> };
+    expect(body.transactions).toHaveLength(2);
+    expect(body.transactions[0]).toMatchObject({ ticker: 'USFUND', unitPrice: 116.5, fees: 0 });
+  });
+
+  it('refuses an incomplete single row instead of posting NaNs', async () => {
+    const res = await recordTransactionTool(ctx).handler({ ticker: 'USFUND' });
+    expect(res.isError).toBeTruthy();
+    expect(calls).toHaveLength(0);
+  });
+});
+
+describe('upsert_account', () => {
+  it('creates a managed envelope with its reported apports', async () => {
+    const res = await upsertAccountTool(ctx).handler({
+      id: 'per-insurer',
+      label: 'Insurer Retirement PER',
+      kind: 'per',
+      contributed: 6600,
+      managed: true,
+    });
+    expect(res.isError).toBeFalsy();
+    expect(calls[0]?.url).toBe('http://runner:8766/portfolio/account');
+    expect(JSON.parse(calls[0]!.body!)).toEqual({
+      id: 'per-insurer',
+      label: 'Insurer Retirement PER',
+      kind: 'per',
+      currency: 'EUR',
+      contributed: 6600,
+      managed: true,
     });
   });
 });

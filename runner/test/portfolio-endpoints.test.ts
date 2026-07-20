@@ -39,6 +39,19 @@ describe('portfolio endpoints', () => {
         );
       }
       if (u.includes('XX0000000000')) return new Response(JSON.stringify({ quotes: [] }), { status: 200 });
+      // An FCPR: absent from Yahoo's ISIN index, but Boursorama knows its Morningstar id.
+      // Markup trimmed from the real https://www.boursorama.com/recherche/ajax response.
+      if (u.includes('boursorama.com') && u.includes('FR0000000001')) {
+        return new Response(
+          `<ul><li><a class="search__list-link" href="/bourse/opcvm/cours/0P0000DEMO/"><div>
+             <span class="search__item-title">FCPR Oddo BHF Global Private Equity A2</span>
+           </div></a></li></ul>`,
+          { status: 200 },
+        );
+      }
+      if (u.includes('/v1/finance/search') && u.includes('FR0000000001')) {
+        return new Response(JSON.stringify({ quotes: [] }), { status: 200 });
+      }
       if (u.includes('/v8/finance/chart/PSP5.PA')) {
         const ts = (d: string): number => Math.floor(Date.parse(d) / 1000);
         return new Response(
@@ -101,6 +114,44 @@ describe('portfolio endpoints', () => {
     expect(html).toContain('Air Liquide');
     expect(html).toContain('182.00'); // latest snapshot price in the positions table
     expect(html).toContain('728.00'); // value = 4 × 182
+  });
+
+  it('account upsert, then instruments file under it — an unknown id is refused', async () => {
+    expect((await post('/portfolio/account', { id: 'av-life2', label: 'Insurer Life 2', kind: 'av', contributed: 7750, managed: true })).status).toBe(200);
+    expect(db.accounts()[0]).toMatchObject({ id: 'av-life2', contributed: 7750, managed: 1 });
+
+    const bad = await post('/portfolio/instrument', { ticker: 'X', name: 'X', account: 'nope' });
+    expect(bad.status).toBe(400);
+    expect(((await bad.json()) as { error: string }).error).toContain('Unknown account');
+
+    expect((await post('/portfolio/instrument', { ticker: 'AVSPDR', name: 'SPDR Euro Agg', account: 'av-life2' })).status).toBe(200);
+    expect(db.instruments().find((i) => i.ticker === 'AVSPDR')?.account).toBe('av-life2');
+  });
+
+  it('loads a whole statement in one call, and rolls the lot back on a bad row', async () => {
+    db.upsertInstrument({ ticker: 'ARD', name: 'Private Equity Fund', isin: '', yahooSymbol: '', bucket: '', role: '', watch: 0 });
+    const before = db.transactions().length; // the suite shares one db (beforeAll)
+    const ok = await post('/portfolio/tx', {
+      transactions: [
+        { at: '2026-01-02', ticker: 'ARD', side: 'buy', quantity: 1.1085, unitPrice: 115.02 },
+        { at: '2026-06-19', ticker: 'ARD', side: 'sell', quantity: 0.01068, unitPrice: 116.21 },
+        { at: '2026-07-03', ticker: 'ARD', side: 'buy', quantity: 0.25455, unitPrice: 116.21 },
+      ],
+    });
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toMatchObject({ recorded: 3 });
+    expect(db.transactions()).toHaveLength(before + 3);
+
+    // A sell only the batch's own earlier rows could cover proves rows are checked in ledger order.
+    const partial = await post('/portfolio/tx', {
+      transactions: [
+        { at: '2026-07-10', ticker: 'ARD', side: 'buy', quantity: 1, unitPrice: 116 },
+        { at: '2026-07-11', ticker: 'ARD', side: 'sell', quantity: 99, unitPrice: 116 },
+      ],
+    });
+    expect(partial.status).toBe(400);
+    expect(((await partial.json()) as { error: string }).error).toContain('row 2');
+    expect(db.transactions()).toHaveLength(before + 3); // the good first row rolled back with the bad one
   });
 
   it('instrument upsert + buy happy path', async () => {
@@ -189,6 +240,18 @@ describe('portfolio endpoints', () => {
     const blocked = await fetch(`${base}/portfolio/lookup?isin=IE000I8KRLL9`);
     expect(blocked.status).toBe(502);
     expect(((await blocked.json()) as { error: string }).error).toContain('manually');
+  });
+
+  it('falls back to Boursorama for a fund Yahoo cannot resolve by ISIN', async () => {
+    const res = await fetch(`${base}/portfolio/lookup?isin=FR0000000001`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { results: Array<{ symbol: string; name: string; exchange: string }> };
+    // The Morningstar id + `.F` IS the Yahoo symbol the quote poller then uses daily.
+    expect(body.results[0]).toMatchObject({
+      symbol: '0P0000DEMO.F',
+      name: 'FCPR Oddo BHF Global Private Equity A2',
+    });
+    expect(body.results[0]!.exchange).toContain('Boursorama');
   });
 
   it('settings round-trip with validation', async () => {
