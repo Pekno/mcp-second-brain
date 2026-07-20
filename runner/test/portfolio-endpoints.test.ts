@@ -154,6 +154,29 @@ describe('portfolio endpoints', () => {
     expect(db.transactions()).toHaveLength(before + 3); // the good first row rolled back with the bad one
   });
 
+  it('filing an existing line under an account keeps every field it did not resend', async () => {
+    await post('/portfolio/account', { id: 'pea-old', label: 'PEA', kind: 'pea' });
+    await post('/portfolio/instrument', {
+      ticker: 'LEGACY', name: 'Amundi PEA S&P 500', isin: 'FR0011871128', yahooSymbol: 'PSP5.PA', bucket: 'US', role: 'coeur',
+    });
+
+    // The reassignment an existing portfolio needs after accounts appear: ticker + account, nothing else.
+    expect((await post('/portfolio/instrument', { ticker: 'LEGACY', account: 'pea-old' })).status).toBe(200);
+    expect(db.instruments().find((i) => i.ticker === 'LEGACY')).toMatchObject({
+      account: 'pea-old',
+      name: 'Amundi PEA S&P 500',
+      isin: 'FR0011871128',
+      yahooSymbol: 'PSP5.PA', // ← would be '' under replace semantics, silently unpricing the line
+      bucket: 'US',
+      role: 'coeur',
+    });
+
+    // A brand-new instrument still has to say what it is.
+    const nameless = await post('/portfolio/instrument', { ticker: 'GHOST', account: 'pea-old' });
+    expect(nameless.status).toBe(400);
+    expect(((await nameless.json()) as { error: string }).error).toContain('needs a name');
+  });
+
   it('the transaction picker separates the same fund held in two envelopes', async () => {
     await post('/portfolio/account', { id: 'pea-b', label: 'PEA Boursorama', kind: 'pea' });
     await post('/portfolio/account', { id: 'av-b', label: 'AV Spirit 2', kind: 'av' });

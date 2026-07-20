@@ -137,10 +137,10 @@ describe('upsert_instrument', () => {
       isin: 'FR0011550185',
       yahooSymbol: 'ESE.PA',
       bucket: 'US',
-      role: '',
       watch: true,
-      account: '',
     });
+    // role/account absent, not '' — the runner keeps whatever it already had (partial update).
+    expect(JSON.parse(calls[0]!.body!)).not.toHaveProperty('role');
   });
 
   it('files an instrument under an account', async () => {

@@ -145,34 +145,37 @@ export const upsertInstrumentTool: ToolFactory = (ctx: ServerContext): ToolDef =
   config: {
     title: 'Add/update portfolio instrument (runner)',
     description:
-      'Register an instrument in the brain-runner portfolio, or update an existing one in place ' +
-      '(matched by ticker, ledger rows untouched). `watch: true` makes it a watchlist-only line — ' +
-      'tracked and quoted, not held. Set `yahoo_symbol` so the quote poller prices it, and `account` ' +
-      'to file it under an envelope (create that first with upsert_account).',
+      'Register an instrument in the brain-runner portfolio, or update an existing one (matched by ' +
+      'ticker, ledger rows untouched). This is a PARTIAL update: a field you omit keeps its stored ' +
+      'value, so filing an existing line under an account costs it nothing else. `name` is required ' +
+      'only when creating. `watch: true` makes it a watchlist-only line — tracked and quoted, not ' +
+      'held. Set `yahoo_symbol` (resolve it with lookup_instrument) so the quote poller prices it, ' +
+      'and `account` to file it under an envelope (create that first with upsert_account).',
     inputSchema: {
-      ticker: z.string().min(1).max(16).describe('Short handle, unique per instrument (e.g. PSP5)'),
-      name: z.string().min(1),
-      isin: z.string().default(''),
-      yahoo_symbol: z.string().default('').describe('Yahoo Finance symbol (e.g. PSP5.PA) — enables quote polling'),
-      bucket: z.string().max(40).default('').describe('Free grouping label (e.g. US, Europe, Émergents)'),
-      role: z.string().default('').describe('Free role label (e.g. "coeur US")'),
-      watch: z.boolean().default(false).describe('true = watchlist-only (tracked, not held)'),
-      account: z.string().default('').describe('Owning account id (see get_portfolio.accounts) — must already exist'),
+      ticker: z.string().min(1).max(16).describe('Short handle, unique per instrument (e.g. PSP5). Same fund in two envelopes = two tickers, e.g. PEA:PSP5 / AV:PSP5'),
+      name: z.string().min(1).optional().describe('Required for a new instrument; omit to keep the current one'),
+      isin: z.string().optional(),
+      yahoo_symbol: z.string().optional().describe('Yahoo Finance symbol (e.g. PSP5.PA, or a 0P…F fund) — enables quote polling'),
+      bucket: z.string().max(40).optional().describe('Free grouping label (e.g. US, Europe, Émergents)'),
+      role: z.string().optional().describe('Free role label (e.g. "coeur US")'),
+      watch: z.boolean().optional().describe('true = watchlist-only (tracked, not held)'),
+      account: z.string().optional().describe('Owning account id (see get_portfolio.accounts) — must already exist'),
     },
   },
   handler: (args) =>
     guard(async () => {
       const runner = runnerOf(ctx);
       if (!runner) return fail('adapter_unavailable', 'Runner adapter is not configured');
+      // Only forward what the caller actually set — undefined means "keep", and the runner merges.
       const instrument = {
         ticker: String(args.ticker),
-        name: String(args.name),
-        isin: String(args.isin ?? ''),
-        yahooSymbol: String(args.yahoo_symbol ?? ''),
-        bucket: String(args.bucket ?? ''),
-        role: String(args.role ?? ''),
-        watch: args.watch === true,
-        account: String(args.account ?? ''),
+        ...(args.name !== undefined && { name: String(args.name) }),
+        ...(args.isin !== undefined && { isin: String(args.isin) }),
+        ...(args.yahoo_symbol !== undefined && { yahooSymbol: String(args.yahoo_symbol) }),
+        ...(args.bucket !== undefined && { bucket: String(args.bucket) }),
+        ...(args.role !== undefined && { role: String(args.role) }),
+        ...(args.watch !== undefined && { watch: args.watch === true }),
+        ...(args.account !== undefined && { account: String(args.account) }),
       };
       await runner.upsertInstrument(instrument);
       return ok({ upserted: instrument });

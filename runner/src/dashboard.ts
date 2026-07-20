@@ -429,17 +429,23 @@ export function buildDashboard(
     res.json({ ok: true });
   });
 
+  /**
+   * Every field but the ticker is optional, and an omitted one KEEPS its stored value — this is a
+   * partial update, not a replace. Filing an existing line under an account must not cost it the
+   * ISIN and yahoo_symbol the caller didn't bother to resend: that would silently unprice it.
+   * `name` is required only when the instrument is new.
+   */
   const InstrumentBody = z.object({
     ticker: z.string().min(1).max(16),
-    name: z.string().min(1),
-    isin: z.string().default(''),
-    yahooSymbol: z.string().default(''),
+    name: z.string().min(1).optional(),
+    isin: z.string().optional(),
+    yahooSymbol: z.string().optional(),
     /** Free grouping label — allocation benchmarks are the profile's business, not the app's. */
-    bucket: z.string().max(40).default(''),
-    role: z.string().default(''),
-    watch: z.boolean().default(false),
+    bucket: z.string().max(40).optional(),
+    role: z.string().optional(),
+    watch: z.boolean().optional(),
     /** Owning envelope; must exist so a typo cannot silently orphan a line. */
-    account: z.string().default(''),
+    account: z.string().optional(),
   });
 
   app.post('/portfolio/instrument', (req: Request, res: Response) => {
@@ -448,13 +454,21 @@ export function buildDashboard(
       res.status(400).json({ error: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ') });
       return;
     }
-    const i = parsed.data;
-    if (i.account && !db.accounts().some((a) => a.id === i.account)) {
-      res.status(400).json({ error: `Unknown account '${i.account}' — create it first.` });
+    const { ticker: rawTicker, watch, ...fields } = parsed.data;
+    const ticker = rawTicker.toUpperCase().trim();
+    const existing = db.instruments().find((i) => i.ticker === ticker);
+    if (!existing && !fields.name) {
+      res.status(400).json({ error: `New instrument '${ticker}' needs a name.` });
       return;
     }
-    db.upsertInstrument({ ...i, ticker: i.ticker.toUpperCase().trim(), watch: i.watch ? 1 : 0 });
-    log.info('instrument upserted', { ticker: i.ticker, account: i.account });
+    if (fields.account && !db.accounts().some((a) => a.id === fields.account)) {
+      res.status(400).json({ error: `Unknown account '${fields.account}' — create it first.` });
+      return;
+    }
+    const base = existing ?? { ticker, name: '', isin: '', yahooSymbol: '', bucket: '', role: '', watch: 0, account: '' };
+    const defined = Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined));
+    db.upsertInstrument({ ...base, ...defined, ticker, ...(watch !== undefined && { watch: watch ? 1 : 0 }) });
+    log.info('instrument upserted', { ticker, account: fields.account ?? base.account });
     res.json({ ok: true });
   });
 
@@ -1134,6 +1148,9 @@ function renderPortfolioPage(s: PortfolioPageState): string {
       <td class="num">${p.latestPrice !== null ? `${eur(p.latestPrice)} <span style="color:var(--tx3)">${esc(p.latestPriceDate ?? '')}</span>` : '—'}</td>
       <td class="num">${p.value !== null ? eur(p.value) : '—'}</td>
       ${pnlCell(p.pnl, p.pnlPct)}
+      <td class="num"><button class="btn" style="padding:2px 9px" title="Edit this instrument (file it under an account, fix its symbol…)" data-instr="${esc(
+        JSON.stringify(instr ?? { ticker: p.ticker, name: p.name }),
+      )}" onclick="editInstr(this)">✎</button></td>
     </tr>`;
     })
     .join('');
@@ -1235,7 +1252,7 @@ function renderPortfolioPage(s: PortfolioPageState): string {
     <div class="card scroll">${
       s.positions.length
         ? `<table class="grid"><thead><tr>
-            <th>Ticker</th><th>Name</th><th>Account</th><th>Bucket</th><th class="num">Qty</th><th class="num">PRU</th><th class="num">Last price</th><th class="num">Value</th><th class="num">P&amp;L</th>
+            <th>Ticker</th><th>Name</th><th>Account</th><th>Bucket</th><th class="num">Qty</th><th class="num">PRU</th><th class="num">Last price</th><th class="num">Value</th><th class="num">P&amp;L</th><th></th>
           </tr></thead><tbody>${positionRows}</tbody></table>`
         : `<div style="padding:34px 20px;text-align:center">
             <div style="font:600 13.5px/1.3 var(--sans);color:var(--tx2)">No instruments yet</div>
@@ -1384,9 +1401,22 @@ async function addInstr(){
   const src=manual?{ticker:manual,yahooSymbol:$('in-yahoo').value.trim(),name:$('in-name').value.trim()}
     :m?{ticker:m.symbol.split('.')[0],yahooSymbol:m.symbol,name:m.name||m.symbol}:null;
   if(!src){$('in-msg').textContent='Fetch the ISIN first (or open manual entry below).';return}
-  const r=await post('portfolio/instrument',{...src,isin:$('in-isin').value.trim().toUpperCase(),
-    bucket:$('in-bucket').value,role:$('in-role').value,watch:$('in-watch').checked,account:$('in-account').value});
+  // A blank TEXT field means "leave as is" (the server keeps stored values for omitted keys); the
+  // account SELECT is always sent, since its empty option is an explicit "no envelope".
+  const body={...src,isin:$('in-isin').value.trim().toUpperCase(),bucket:$('in-bucket').value,
+    role:$('in-role').value,watch:$('in-watch').checked,account:$('in-account').value};
+  for(const k of ['isin','bucket','role','yahooSymbol','name'])if(!body[k])delete body[k];
+  const r=await post('portfolio/instrument',body);
   if(r.ok)refresh();else $('in-msg').textContent=r.error||'failed';
+}
+function editInstr(btn){
+  const i=JSON.parse(btn.dataset.instr);
+  $('in-isin').value=i.isin||'';$('in-bucket').value=i.bucket||'';$('in-role').value=i.role||'';
+  $('in-watch').checked=!!i.watch;$('in-account').value=i.account||'';
+  $('in-ticker').value=i.ticker;$('in-yahoo').value=i.yahooSymbol||'';$('in-name').value=i.name||'';
+  show('in-fb',true);$('in-fb-btn').classList.add('open'); // fields live in the manual panel
+  $('in-msg').textContent='Editing '+i.ticker+' — blank fields keep their current value.';
+  $('in-isin').scrollIntoView({block:'center',behavior:'smooth'});
 }
 async function addAcc(){
   const r=await post('portfolio/account',{id:$('ac-id').value.trim(),label:$('ac-label').value.trim(),

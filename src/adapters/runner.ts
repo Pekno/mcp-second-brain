@@ -78,10 +78,14 @@ export interface RunnerTransaction {
   note?: string;
 }
 
-/** An instrument for the write tier — mirrors the runner's InstrumentBody schema. */
+/**
+ * An instrument for the write tier — mirrors the runner's InstrumentBody schema. Everything but the
+ * ticker is optional because the runner MERGES: an omitted field keeps its stored value, so a
+ * one-field edit can't silently blank the rest. `name` is required only for a new instrument.
+ */
 export interface RunnerInstrument {
   ticker: string;
-  name: string;
+  name?: string;
   isin?: string;
   yahooSymbol?: string;
   bucket?: string;
