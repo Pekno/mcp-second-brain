@@ -315,8 +315,10 @@ describe('portfolio endpoints', () => {
     expect(ai.detenu).toBe(true);
     expect(ai.quantite).toBe(4);
     expect(ai.quote?.price).toBe(182);
-    // PSP5 has no snapshots, so the last value point is AI alone: 4 × 182.
-    expect(json.series.at(-1)).toMatchObject({ date: '2026-07-16', total: 728 });
+    // Last point: AI at its snapshot (4 × 182) plus every other line carried at its last known
+    // price — including ones Yahoo never quoted, priced off their own ledger rows.
+    expect(json.series.at(-1)!.date).toBe('2026-07-16');
+    expect(json.series.at(-1)!.total).toBeGreaterThan(728);
     // Ledger rows ride along with their ids — edit_transaction needs them.
     const tx = json.transactions.find((t) => t.ticker === 'PSP5')!;
     expect(tx.id).toBeGreaterThan(0);
@@ -358,7 +360,9 @@ describe('portfolio chart', () => {
   it('draws one line per account with a labelled legend, not one summed curve', async () => {
     const html = await (await fetch(`${base}/portfolio`)).text();
     const svg = /<svg[\s\S]*?<\/svg>/.exec(html)?.[0] ?? '';
-    expect(svg.match(/<polyline/g)).toHaveLength(2);
+    // Two accounts → two solid value lines, each shadowed by its dashed invested baseline.
+    expect(svg.match(/<polyline/g)).toHaveLength(4);
+    expect(svg.match(/stroke-dasharray="4 4"/g)).toHaveLength(2);
     expect(svg).toContain('stroke="var(--s1)"');
     expect(svg).toContain('stroke="var(--s2)"');
     expect(svg).toContain('<title>AV · 2026-07-16 · '); // native per-vertex tooltip, no JS

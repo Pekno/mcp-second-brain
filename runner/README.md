@@ -102,7 +102,12 @@ the dashboard **/portfolio** page: instruments, buy/sell transactions (quantity 
 profile JSON, and a value-over-time chart fed by the quote snapshots the poller keeps fresh.
 
 Instruments are filed under **accounts** — envelopes (PEA, CTO, assurance vie, PER, …) each
-carrying their own value, net invested and P&L; click one to scope the chart to its lines. An
+carrying their own value, net invested and P&L, and each its own line on the chart. Every line is
+shadowed by a dashed **invested** baseline: when both step up together it's money in, when the solid
+line pulls away from the dashed one it's performance — otherwise a versement and a rally look
+identical. The x axis is built from ledger dates as well as snapshot dates (a trade row carries the
+unit price of its own day), so the curve starts at the first operation rather than at the day quote
+polling began. An
 account stores no apports figure: net money in is derived from its own ledger (Σ buys − Σ sells,
 so an arbitrage nets to zero, a versement is buys only, management fees and withdrawals are sells
 only). Nothing to refresh, nothing to go stale — and it reads slightly below the provider's

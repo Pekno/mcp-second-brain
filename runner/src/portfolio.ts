@@ -66,21 +66,48 @@ export function valueSeries(
   snapshots: Snapshot[],
   tickers?: ReadonlySet<string>,
 ): ValuePoint[] {
-  const byDate = new Map<string, Snapshot[]>();
-  for (const s of snapshots) {
-    if (tickers && !tickers.has(s.ticker)) continue;
-    byDate.set(s.date, [...(byDate.get(s.date) ?? []), s]);
-  }
+  const mine = (ticker: string): boolean => !tickers || tickers.has(ticker);
+  // Dated price events, ledger first so a real snapshot overrides it on the same day. Every ledger
+  // row carries the unit price of its own day — on a provider statement that IS the valeur de part —
+  // so the history predating the quote poller is already in the data and the curve can start at the
+  // first operation instead of at the day polling began.
+  const events = new Map<string, Map<string, number>>();
+  const put = (date: string, ticker: string, price: number): void => {
+    const at = events.get(date) ?? new Map<string, number>();
+    at.set(ticker, price);
+    events.set(date, at);
+  };
+  for (const t of transactions) if (mine(t.ticker)) put(t.at, t.ticker, t.unitPrice);
+  for (const s of snapshots) if (mine(s.ticker)) put(s.date, s.ticker, s.price);
+
   const price = new Map<string, number>();
   const points: ValuePoint[] = [];
-  for (const [date, snaps] of [...byDate.entries()].sort()) {
-    for (const s of snaps) price.set(s.ticker, s.price);
+  for (const [date, at] of [...events.entries()].sort()) {
+    for (const [ticker, p] of at) price.set(ticker, p);
     const qty = quantitiesAsOf(transactions, date);
     let total = 0;
     for (const [ticker, p] of price) total += (qty.get(ticker) ?? 0) * p;
     points.push({ date, total });
   }
   return points;
+}
+
+/**
+ * Net money in as of each date of the value series — the cost-basis baseline the value curve is read
+ * against. Without it a step up is ambiguous: a versement and a market rally look identical.
+ */
+export function investedSeries(
+  transactions: Transaction[],
+  dates: string[],
+  tickers?: ReadonlySet<string>,
+): ValuePoint[] {
+  const rows = transactions.filter((t) => !tickers || tickers.has(t.ticker));
+  return dates.map((date) => ({
+    date,
+    total: rows
+      .filter((t) => t.at <= date)
+      .reduce((n, t) => n + (t.side === 'buy' ? 1 : -1) * (t.quantity * t.unitPrice + t.fees), 0),
+  }));
 }
 
 /**

@@ -9,7 +9,7 @@ import type { ClaudeAuth } from './claude.js';
 import { FAILURE_ALERT_THRESHOLD, type JobScheduler } from './scheduler.js';
 import { IgLoginSession, checkSession } from './ig.js';
 import type { Instrument, RunnerDb, RunRow, Transaction } from './db.js';
-import { accountViews, composePortfolioJson, derivePositions, positionViews, valueSeries } from './portfolio.js';
+import { accountViews, composePortfolioJson, derivePositions, investedSeries, positionViews, valueSeries } from './portfolio.js';
 import type { AccountView, PositionView, ValuePoint } from './portfolio.js';
 import { fetchYahooClose } from './yahoo.js';
 
@@ -181,15 +181,16 @@ export function buildDashboard(
     // rank — an account keeps its colour when the ordering of the table changes.
     const series = [...accounts]
       .sort((a, b) => a.id.localeCompare(b.id))
-      .map((a, n) => ({
-        label: a.label,
-        color: `var(--s${(n % 6) + 1})`,
-        points: valueSeries(
-          transactions,
-          snapshots,
-          new Set(instruments.filter((i) => (i.account ?? '') === a.id).map((i) => i.ticker)),
-        ),
-      }));
+      .map((a, n) => {
+        const tickers = new Set(instruments.filter((i) => (i.account ?? '') === a.id).map((i) => i.ticker));
+        const points = valueSeries(transactions, snapshots, tickers);
+        return {
+          label: a.label,
+          color: `var(--s${(n % 6) + 1})`,
+          points,
+          invested: investedSeries(transactions, points.map((p) => p.date), tickers),
+        };
+      });
     res.type('html').send(
       renderPortfolioPage({
         host: req.headers.host ?? `brain-runner:${cfg.DASHBOARD_PORT}`,
@@ -202,7 +203,17 @@ export function buildDashboard(
         // No accounts yet → the portfolio as one line, exactly as before they existed.
         series: series.length
           ? series
-          : [{ label: 'Portfolio', color: 'var(--accent)', points: valueSeries(transactions, snapshots) }],
+          : [
+              (() => {
+                const points = valueSeries(transactions, snapshots);
+                return {
+                  label: 'Portfolio',
+                  color: 'var(--s1)',
+                  points,
+                  invested: investedSeries(transactions, points.map((p) => p.date)),
+                };
+              })(),
+            ],
         summary: (() => {
           const raw = settingJson('audit_summary', null) as { date?: unknown; text?: unknown } | null;
           return raw && typeof raw.date === 'string' && typeof raw.text === 'string' && raw.text
@@ -1072,6 +1083,8 @@ interface ChartSeries {
   /** CSS color, taken from the validated categorical slots by stable account order. */
   color: string;
   points: ValuePoint[];
+  /** Net money in on the same dates — drawn dashed, same hue: the baseline value is read against. */
+  invested: ValuePoint[];
 }
 
 /**
@@ -1085,6 +1098,7 @@ interface ChartSeries {
 function chartSvg(all: ChartSeries[]): string {
   const dates = [...new Set(all.flatMap((s) => s.points.map((p) => p.date)))].sort();
   const series = all.filter((s) => s.points.length > 0);
+  const everything = series.flatMap((s) => [...s.points, ...s.invested]);
   if (dates.length < 2 || series.length === 0) {
     return `<div style="padding:34px 20px;text-align:center">
       <div style="font:600 13.5px/1.3 var(--sans);color:var(--tx2)">Not enough history yet</div>
@@ -1092,7 +1106,7 @@ function chartSvg(all: ChartSeries[]): string {
     </div>`;
   }
   const W = 720, H = 210, L = 68, R = 18, T = 16, B = 30;
-  const totals = series.flatMap((s) => s.points.map((p) => p.total));
+  const totals = everything.map((p) => p.total);
   const vMin = Math.min(...totals), vMax = Math.max(...totals);
   const pad = (vMax - vMin) * 0.1 || Math.max(1, vMax * 0.02);
   const lo = vMin - pad, hi = vMax + pad;
@@ -1110,21 +1124,32 @@ function chartSvg(all: ChartSeries[]): string {
       const pts = s.points.map((p) => `${x(p.date).toFixed(1)},${y(p.total).toFixed(1)}`);
       const last = s.points[s.points.length - 1]!;
       // A native <title> per vertex: date + value on hover, no JS and no tooltip layer to maintain.
+      const investedAt = new Map(s.invested.map((p) => [p.date, p.total]));
       const dots = s.points
-        .map(
-          (p) => `<circle cx="${x(p.date).toFixed(1)}" cy="${y(p.total).toFixed(1)}" r="7" fill="transparent">
-        <title>${esc(s.label)} · ${esc(p.date)} · ${eur(p.total)}</title></circle>`,
-        )
+        .map((p) => {
+          const inv = investedAt.get(p.date);
+          const pnl = inv === undefined ? '' : ` · invested ${eur(inv)} · P&L ${p.total - inv >= 0 ? '+' : ''}${eur(p.total - inv)}`;
+          return `<circle cx="${x(p.date).toFixed(1)}" cy="${y(p.total).toFixed(1)}" r="7" fill="transparent">
+        <title>${esc(s.label)} · ${esc(p.date)} · ${eur(p.total)}${pnl}</title></circle>`;
+        })
         .join('');
-      return `<polyline points="${pts.join(' ')}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+      const inv = s.invested.map((p) => `${x(p.date).toFixed(1)},${y(p.total).toFixed(1)}`);
+      // Dashed, thinner, recessive: a reference the solid value line is read against, not a rival.
+      const baseline = inv.length
+        ? `<polyline points="${inv.join(' ')}" fill="none" stroke="${s.color}" stroke-width="1.5" stroke-dasharray="4 4" opacity=".5" stroke-linejoin="round"/>`
+        : '';
+      return `${baseline}<polyline points="${pts.join(' ')}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
     <circle cx="${x(last.date).toFixed(1)}" cy="${y(last.total).toFixed(1)}" r="3.5" fill="${s.color}" stroke="var(--card)" stroke-width="2"/>${dots}`;
     })
     .join('');
   // Legend carries the identity AND the latest number — never colour alone, and it doubles as the
   // visible labelling that the light-mode slots need to clear their contrast warning.
+  const key = `<span style="font:500 11px/1.4 var(--sans);color:var(--tx3);white-space:nowrap">
+    <svg width="16" height="8" style="vertical-align:-1px"><line x1="0" y1="4" x2="16" y2="4" stroke="var(--tx3)" stroke-width="2"/></svg> value
+    <svg width="16" height="8" style="vertical-align:-1px;margin-left:6px"><line x1="0" y1="4" x2="16" y2="4" stroke="var(--tx3)" stroke-width="1.5" stroke-dasharray="4 4"/></svg> invested</span>`;
   const legend =
-    series.length > 1
-      ? `<div style="display:flex;flex-wrap:wrap;gap:6px 16px;padding:2px 8px 10px">${series
+    series.length > 0
+      ? `<div style="display:flex;flex-wrap:wrap;gap:6px 16px;padding:2px 8px 10px;align-items:center">${key}${series
           .map((s) => {
             const last = s.points[s.points.length - 1]!;
             return `<span style="display:inline-flex;align-items:center;gap:6px;font:500 11.5px/1.4 var(--sans);color:var(--tx2)">

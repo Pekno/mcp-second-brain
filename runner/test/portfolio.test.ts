@@ -10,6 +10,7 @@ import {
   derivePositions,
   positionViews,
   quantitiesAsOf,
+  investedSeries,
   valueSeries,
 } from '../src/portfolio.js';
 
@@ -70,14 +71,16 @@ describe('quantitiesAsOf / valueSeries', () => {
     expect(quantitiesAsOf(ledger, '2026-01-31').get('PCEU')).toBeUndefined();
   });
 
-  it('total value per snapshot date uses the quantity held on that date', () => {
+  it('plots every dated price event — trade days included — at the quantity held then', () => {
     const snaps: Snapshot[] = [
       { date: '2026-01-10', ticker: 'PSP5', price: 52, currency: 'EUR', source: '' },
       { date: '2026-02-10', ticker: 'PSP5', price: 60, currency: 'EUR', source: '' },
       { date: '2026-02-10', ticker: 'PCEU', price: 42, currency: 'EUR', source: '' },
     ];
     expect(valueSeries(ledger, snaps)).toEqual([
+      { date: '2026-01-05', total: 10 * 50 }, // ← the opening buy: its own unit price prices the day
       { date: '2026-01-10', total: 10 * 52 },
+      { date: '2026-02-05', total: 20 * 55 + 5 * 40 }, // a versement steps the curve up on its date
       { date: '2026-02-10', total: 20 * 60 + 5 * 42 },
     ]);
   });
@@ -92,10 +95,21 @@ describe('quantitiesAsOf / valueSeries', () => {
       { date: '2026-02-28', ticker: 'FCPR', price: 104, currency: 'EUR', source: '' },
     ];
     expect(valueSeries(mixed, snaps)).toEqual([
+      { date: '2026-01-05', total: 10 * 50 + 4 * 100 },
       { date: '2026-01-31', total: 10 * 50 + 4 * 100 },
       { date: '2026-02-01', total: 10 * 51 + 4 * 100 }, // ← 910, not 510: the FCPR keeps its price
       { date: '2026-02-28', total: 10 * 51 + 4 * 104 },
     ]);
+  });
+
+  it('tracks money in alongside value, so a versement is not read as a gain', () => {
+    const dates = valueSeries(ledger, []).map((p) => p.date);
+    expect(investedSeries(ledger, dates)).toEqual([
+      { date: '2026-01-05', total: 10 * 50 },
+      { date: '2026-02-05', total: 10 * 50 + 10 * 55 + 5 * 40 },
+    ]);
+    // Restricted to one line, it is that line's own cost basis.
+    expect(investedSeries(ledger, ['2026-02-05'], new Set(['PCEU']))).toEqual([{ date: '2026-02-05', total: 200 }]);
   });
 });
 
@@ -212,8 +226,12 @@ describe('accounts', () => {
     const db = await seed();
     const all = valueSeries(db.transactions(), db.snapshots());
     const pea = valueSeries(db.transactions(), db.snapshots(), new Set(['PSP5']));
-    expect(all[0]!.total).toBeCloseTo(5076.52 + 550, 1);
-    expect(pea).toEqual([{ date: '2026-07-20', total: 550 }]);
+    expect(all.at(-1)!.total).toBeCloseTo(5076.52 + 550, 1);
+    // The PEA line alone: priced at its own buy on trade day, then at the snapshot.
+    expect(pea).toEqual([
+      { date: '2026-01-05', total: 500 },
+      { date: '2026-07-20', total: 550 },
+    ]);
   });
 });
 
