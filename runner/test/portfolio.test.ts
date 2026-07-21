@@ -81,6 +81,22 @@ describe('quantitiesAsOf / valueSeries', () => {
       { date: '2026-02-10', total: 20 * 60 + 5 * 42 },
     ]);
   });
+
+  it('carries a sparsely quoted line forward instead of dropping it between its quotes', () => {
+    // The real shape of a gestion-pilotée contract: a daily-quoted ETF beside a monthly FCPR.
+    const mixed = [tx('2026-01-05', 'ETF', 'buy', 10, 50), tx('2026-01-05', 'FCPR', 'buy', 4, 100)];
+    const snaps: Snapshot[] = [
+      { date: '2026-01-31', ticker: 'ETF', price: 50, currency: 'EUR', source: '' },
+      { date: '2026-01-31', ticker: 'FCPR', price: 100, currency: 'EUR', source: '' },
+      { date: '2026-02-01', ticker: 'ETF', price: 51, currency: 'EUR', source: '' }, // FCPR silent
+      { date: '2026-02-28', ticker: 'FCPR', price: 104, currency: 'EUR', source: '' },
+    ];
+    expect(valueSeries(mixed, snaps)).toEqual([
+      { date: '2026-01-31', total: 10 * 50 + 4 * 100 },
+      { date: '2026-02-01', total: 10 * 51 + 4 * 100 }, // ← 910, not 510: the FCPR keeps its price
+      { date: '2026-02-28', total: 10 * 51 + 4 * 104 },
+    ]);
+  });
 });
 
 describe('positionViews', () => {

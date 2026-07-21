@@ -177,12 +177,19 @@ export function buildDashboard(
     const snapshots = db.snapshots();
     const accounts = db.accounts();
     const positions = positionViews(instruments, transactions, snapshots);
-    // ?account=<id> cuts the value chart down to one envelope's own lines.
-    const focus = String(req.query.account ?? '');
-    const focused = accounts.some((a) => a.id === focus) ? focus : '';
-    const tickers = focused
-      ? new Set(instruments.filter((i) => (i.account ?? '') === focused).map((i) => i.ticker))
-      : undefined;
+    // One series per envelope. Hue is assigned by account id (stable sort), never by value or
+    // rank — an account keeps its colour when the ordering of the table changes.
+    const series = [...accounts]
+      .sort((a, b) => a.id.localeCompare(b.id))
+      .map((a, n) => ({
+        label: a.label,
+        color: `var(--s${(n % 6) + 1})`,
+        points: valueSeries(
+          transactions,
+          snapshots,
+          new Set(instruments.filter((i) => (i.account ?? '') === a.id).map((i) => i.ticker)),
+        ),
+      }));
     res.type('html').send(
       renderPortfolioPage({
         host: req.headers.host ?? `brain-runner:${cfg.DASHBOARD_PORT}`,
@@ -191,9 +198,11 @@ export function buildDashboard(
         instruments,
         transactions,
         accounts: accountViews(accounts, positions, transactions),
-        focus: focused,
         positions,
-        series: valueSeries(transactions, snapshots, tickers),
+        // No accounts yet → the portfolio as one line, exactly as before they existed.
+        series: series.length
+          ? series
+          : [{ label: 'Portfolio', color: 'var(--accent)', points: valueSeries(transactions, snapshots) }],
         summary: (() => {
           const raw = settingJson('audit_summary', null) as { date?: unknown; text?: unknown } | null;
           return raw && typeof raw.date === 'string' && typeof raw.text === 'string' && raw.text
@@ -620,6 +629,10 @@ const CSS = `
     --bad:#f0616d;--badbg:rgba(240,97,109,.13);--badln:rgba(240,97,109,.38);
     --accent:#6b78f0;--accent-h:#7f8bf5;--accent-soft:rgba(107,120,240,.16);--accent-tx:#fff;
     --brain:#ff6faf;--brain-glow:rgba(255,111,175,.35);
+    /* Categorical series slots, stepped for the DARK card surface (#141922) and validated there:
+       lightness band, chroma floor, CVD separation, contrast. Assigned by account id order so a
+       series keeps its hue whatever the values do. Light mode restates them, it does not flip. */
+    --s1:#3987e5;--s2:#008300;--s3:#d55181;--s4:#c98500;--s5:#199e70;--s6:#d95926;
     --shadow:0 1px 0 rgba(255,255,255,.02),0 6px 22px rgba(0,0,0,.34);
     --shadow-sm:0 1px 3px rgba(0,0,0,.3);
   }
@@ -631,6 +644,7 @@ const CSS = `
     --bad:#d63a48;--badbg:rgba(214,58,72,.09);--badln:rgba(214,58,72,.3);
     --accent:#4d5ce6;--accent-h:#3f4ed8;--accent-soft:rgba(77,92,230,.1);
     --brain:#e8559a;--brain-glow:rgba(232,85,154,.28);
+    --s1:#2a78d6;--s2:#008300;--s3:#e87ba4;--s4:#eda100;--s5:#1baf7a;--s6:#eb6834;
     --shadow:0 1px 2px rgba(20,30,50,.05),0 6px 18px rgba(20,30,50,.07);
     --shadow-sm:0 1px 2px rgba(20,30,50,.06);
   }
@@ -1043,48 +1057,88 @@ interface PortfolioPageState {
   instruments: Instrument[];
   transactions: Transaction[];
   accounts: AccountView[];
-  /** Account id the value chart is scoped to; '' = all accounts. */
-  focus: string;
   positions: PositionView[];
-  series: ValuePoint[];
+  /** One line per account (or a single "Portfolio" line when none exist yet). */
+  series: ChartSeries[];
   /** Latest audit's "Resume executif" (section 1) — rendered under the value chart. */
   summary?: { date: string; text: string } | undefined;
   /** Pretty-printed {profile, reddit_subs, news_rss} for the settings textarea. */
   settingsJson: string;
 }
 
-/** Hand-rolled SVG line chart of total value over time — no chart lib, page stays self-contained. */
-function chartSvg(series: ValuePoint[]): string {
-  if (series.length < 2) {
+/** One plotted line: an envelope's value over time (or the whole portfolio when there are none). */
+interface ChartSeries {
+  label: string;
+  /** CSS color, taken from the validated categorical slots by stable account order. */
+  color: string;
+  points: ValuePoint[];
+}
+
+/**
+ * Hand-rolled multi-series SVG line chart — no chart lib, the page stays self-contained.
+ *
+ * One line per account, so each envelope's trajectory is legible on its own instead of being summed
+ * into an average that describes none of them. The x scale is the UNION of every series' snapshot
+ * dates: accounts are priced on different days (a listed ETF daily, an FCPR quarterly), and a series
+ * simply has no vertex on a day it wasn't priced.
+ */
+function chartSvg(all: ChartSeries[]): string {
+  const dates = [...new Set(all.flatMap((s) => s.points.map((p) => p.date)))].sort();
+  const series = all.filter((s) => s.points.length > 0);
+  if (dates.length < 2 || series.length === 0) {
     return `<div style="padding:34px 20px;text-align:center">
       <div style="font:600 13.5px/1.3 var(--sans);color:var(--tx2)">Not enough history yet</div>
       <div style="font:500 12px/1.5 var(--sans);color:var(--tx3);margin-top:5px">The value chart appears once quotes have been snapshotted on two different days.</div>
     </div>`;
   }
   const W = 720, H = 210, L = 68, R = 18, T = 16, B = 30;
-  const totals = series.map((p) => p.total);
+  const totals = series.flatMap((s) => s.points.map((p) => p.total));
   const vMin = Math.min(...totals), vMax = Math.max(...totals);
   const pad = (vMax - vMin) * 0.1 || Math.max(1, vMax * 0.02);
   const lo = vMin - pad, hi = vMax + pad;
-  const x = (i: number): number => L + (i * (W - L - R)) / (series.length - 1);
+  const at = new Map(dates.map((d, i) => [d, i]));
+  const x = (d: string): number => L + ((at.get(d) ?? 0) * (W - L - R)) / (dates.length - 1);
   const y = (v: number): number => T + ((hi - v) * (H - T - B)) / (hi - lo);
-  const pts = series.map((p, i) => `${x(i).toFixed(1)},${y(p.total).toFixed(1)}`);
-  const area = `M${x(0).toFixed(1)},${(H - B).toFixed(1)} L${pts.join(' L')} L${x(series.length - 1).toFixed(1)},${(H - B).toFixed(1)} Z`;
   const grid = [vMin, (vMin + vMax) / 2, vMax]
     .map(
       (v) => `<line x1="${L}" x2="${W - R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" stroke="var(--line)" stroke-dasharray="3 4"/>
     <text x="${L - 8}" y="${(y(v) + 3.5).toFixed(1)}" text-anchor="end" font-size="10" font-family="ui-monospace,monospace" fill="var(--tx3)">${Math.round(v).toLocaleString('en-US')}</text>`,
     )
     .join('');
-  const first = series[0]!, last = series[series.length - 1]!;
-  return `<div class="scroll" style="padding:10px 6px 4px"><svg viewBox="0 0 ${W} ${H}" style="width:100%;min-width:560px;height:auto;display:block" role="img" aria-label="Portfolio value over time">
+  const lines = series
+    .map((s) => {
+      const pts = s.points.map((p) => `${x(p.date).toFixed(1)},${y(p.total).toFixed(1)}`);
+      const last = s.points[s.points.length - 1]!;
+      // A native <title> per vertex: date + value on hover, no JS and no tooltip layer to maintain.
+      const dots = s.points
+        .map(
+          (p) => `<circle cx="${x(p.date).toFixed(1)}" cy="${y(p.total).toFixed(1)}" r="7" fill="transparent">
+        <title>${esc(s.label)} · ${esc(p.date)} · ${eur(p.total)}</title></circle>`,
+        )
+        .join('');
+      return `<polyline points="${pts.join(' ')}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+    <circle cx="${x(last.date).toFixed(1)}" cy="${y(last.total).toFixed(1)}" r="3.5" fill="${s.color}" stroke="var(--card)" stroke-width="2"/>${dots}`;
+    })
+    .join('');
+  // Legend carries the identity AND the latest number — never colour alone, and it doubles as the
+  // visible labelling that the light-mode slots need to clear their contrast warning.
+  const legend =
+    series.length > 1
+      ? `<div style="display:flex;flex-wrap:wrap;gap:6px 16px;padding:2px 8px 10px">${series
+          .map((s) => {
+            const last = s.points[s.points.length - 1]!;
+            return `<span style="display:inline-flex;align-items:center;gap:6px;font:500 11.5px/1.4 var(--sans);color:var(--tx2)">
+            <span style="width:9px;height:9px;border-radius:50%;background:${s.color};flex:none"></span>
+            ${esc(s.label)} <span style="font-family:var(--mono);color:var(--tx3)">${eur(last.total)}</span></span>`;
+          })
+          .join('')}</div>`
+      : '';
+  return `<div class="scroll" style="padding:10px 6px 4px"><svg viewBox="0 0 ${W} ${H}" style="width:100%;min-width:560px;height:auto;display:block" role="img" aria-label="Value over time, one line per account">
     ${grid}
-    <path d="${area}" fill="var(--accent-soft)"/>
-    <polyline points="${pts.join(' ')}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-    <circle cx="${x(series.length - 1).toFixed(1)}" cy="${y(last.total).toFixed(1)}" r="3.5" fill="var(--accent)"/>
-    <text x="${L}" y="${H - 8}" font-size="10" font-family="ui-monospace,monospace" fill="var(--tx3)">${esc(first.date)}</text>
-    <text x="${W - R}" y="${H - 8}" text-anchor="end" font-size="10" font-family="ui-monospace,monospace" fill="var(--tx3)">${esc(last.date)}</text>
-  </svg></div>`;
+    ${lines}
+    <text x="${L}" y="${H - 8}" font-size="10" font-family="ui-monospace,monospace" fill="var(--tx3)">${esc(dates[0]!)}</text>
+    <text x="${W - R}" y="${H - 8}" text-anchor="end" font-size="10" font-family="ui-monospace,monospace" fill="var(--tx3)">${esc(dates[dates.length - 1]!)}</text>
+  </svg></div>${legend}`;
 }
 
 function renderPortfolioPage(s: PortfolioPageState): string {
@@ -1094,7 +1148,9 @@ function renderPortfolioPage(s: PortfolioPageState): string {
   const held = s.positions.filter((p) => p.detenu);
   const totalValue = held.reduce((n, p) => n + (p.value ?? 0), 0);
   const totalPnl = held.reduce((n, p) => n + (p.pnl ?? 0), 0);
-  const last = s.series[s.series.length - 1];
+  // Newest priced day across every series, and how many distinct days the chart spans.
+  const days = [...new Set(s.series.flatMap((x) => x.points.map((p) => p.date)))].sort();
+  const lastDay = days[days.length - 1];
 
   const pnlCell = (pnl: number | null, pct: number | null): string => {
     if (pnl === null) return '<td class="num" style="color:var(--tx3)">—</td>';
@@ -1199,18 +1255,8 @@ function renderPortfolioPage(s: PortfolioPageState): string {
 
   <section>
     <div class="sechead"><h2>Portfolio value</h2><span class="secmeta">${
-      last ? `${eur(last.total)} on ${esc(last.date)} · ${s.series.length} snapshots` : 'from daily quote snapshots'
+      lastDay ? `${eur(totalValue)} on ${esc(lastDay)} · ${days.length} snapshot days` : 'from daily quote snapshots'
     }</span></div>
-    ${s.accounts.length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:9px">
-      ${[{ id: '', label: 'All accounts' }, ...s.accounts]
-        .map((a) => {
-          const on = s.focus === a.id;
-          return `<a class="btn" href="${a.id ? `?account=${encodeURIComponent(a.id)}` : '?'}" style="text-decoration:none;padding:4px 11px;${
-            on ? 'border-color:var(--accent);color:var(--accent)' : ''
-          }">${esc(a.label)}</a>`;
-        })
-        .join('')}
-    </div>` : ''}
     <div class="card">${chartSvg(s.series)}</div>
     ${s.summary ? `<div class="card" style="margin-top:10px;padding:13px 18px">
       <div style="font:600 10.5px/1 var(--sans);letter-spacing:.07em;text-transform:uppercase;color:var(--tx3)">Audit summary · ${esc(s.summary.date)}</div>

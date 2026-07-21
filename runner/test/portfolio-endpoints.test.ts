@@ -323,3 +323,48 @@ describe('portfolio endpoints', () => {
     expect(tx.side).toBe('buy');
   });
 });
+
+/** The value chart, on its own database: one line per envelope, colours pinned to the account. */
+describe('portfolio chart', () => {
+  let server: Server;
+  let base: string;
+
+  beforeAll(async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'runner-chart-'));
+    const cfg = loadConfig({
+      OBSIDIAN_API_URL: 'https://vault.example:27124',
+      OBSIDIAN_API_KEY: 'k',
+      STATE_DIR: dir,
+    } as NodeJS.ProcessEnv);
+    const db = new RunnerDb(path.join(dir, 'runner.db'));
+    // Ids deliberately out of display order: 'a-av' sorts first, so it takes slot 1 even though
+    // the PER is the bigger and first-listed envelope — hue follows identity, never rank.
+    db.upsertAccount({ id: 'z-per', label: 'PER', kind: 'per', currency: 'EUR', managed: 1 });
+    db.upsertAccount({ id: 'a-av', label: 'AV', kind: 'av', currency: 'EUR', managed: 1 });
+    db.upsertInstrument({ ticker: 'FUND1', name: 'Fund one', isin: '', yahooSymbol: '', bucket: '', role: '', watch: 0, account: 'z-per' });
+    db.upsertInstrument({ ticker: 'FUND2', name: 'Fund two', isin: '', yahooSymbol: '', bucket: '', role: '', watch: 0, account: 'a-av' });
+    db.addTransaction({ at: '2026-07-01', ticker: 'FUND1', side: 'buy', quantity: 10, unitPrice: 100, fees: 0, note: '' });
+    db.addTransaction({ at: '2026-07-01', ticker: 'FUND2', side: 'buy', quantity: 2, unitPrice: 50, fees: 0, note: '' });
+    for (const [date, p1, p2] of [['2026-07-15', 101, 51], ['2026-07-16', 103, 49]] as const) {
+      db.upsertSnapshot({ date, ticker: 'FUND1', price: p1, currency: 'EUR', source: 's' });
+      db.upsertSnapshot({ date, ticker: 'FUND2', price: p2, currency: 'EUR', source: 's' });
+    }
+    server = buildDashboard(cfg, new ClaudeAuth(dir), new JobScheduler(db, {}), db).listen(0);
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+
+  afterAll(() => server.close());
+
+  it('draws one line per account with a labelled legend, not one summed curve', async () => {
+    const html = await (await fetch(`${base}/portfolio`)).text();
+    const svg = /<svg[\s\S]*?<\/svg>/.exec(html)?.[0] ?? '';
+    expect(svg.match(/<polyline/g)).toHaveLength(2);
+    expect(svg).toContain('stroke="var(--s1)"');
+    expect(svg).toContain('stroke="var(--s2)"');
+    expect(svg).toContain('<title>AV · 2026-07-16 · '); // native per-vertex tooltip, no JS
+    // Identity is never colour-alone: the legend names each series and shows its latest value.
+    expect(html).toContain('1,030.00'); // PER: 10 × 103 (eur() groups en-US)
+    expect(html).toContain('98.00'); // AV: 2 × 49
+    expect(html).not.toContain('All accounts'); // the old filter row is gone
+  });
+});

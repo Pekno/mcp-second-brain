@@ -52,9 +52,14 @@ export interface ValuePoint {
 }
 
 /**
- * Total portfolio value per snapshot date: Σ quantity-as-of-date × snapshot price.
- * A position without a quote that day is simply absent from that day's total.
- * `tickers`, when given, restricts the series to those lines — how one account's own curve is cut.
+ * Total value per snapshot date: Σ quantity-as-of-date × last price known on that date.
+ *
+ * Prices are carried forward, NOT read only from that day's rows: holdings are quoted at different
+ * rhythms (a listed ETF daily, an FCPR monthly), so counting only same-day snapshots would drop the
+ * sparse lines out of every intermediate total and put them back on their own days — a sawtooth that
+ * is an artefact of the quote calendar, not of the portfolio. A line contributes from its first
+ * known price onward. `tickers`, when given, restricts the series to those lines — how one account's
+ * own curve is cut.
  */
 export function valueSeries(
   transactions: Transaction[],
@@ -66,11 +71,13 @@ export function valueSeries(
     if (tickers && !tickers.has(s.ticker)) continue;
     byDate.set(s.date, [...(byDate.get(s.date) ?? []), s]);
   }
+  const price = new Map<string, number>();
   const points: ValuePoint[] = [];
   for (const [date, snaps] of [...byDate.entries()].sort()) {
+    for (const s of snaps) price.set(s.ticker, s.price);
     const qty = quantitiesAsOf(transactions, date);
     let total = 0;
-    for (const s of snaps) total += (qty.get(s.ticker) ?? 0) * s.price;
+    for (const [ticker, p] of price) total += (qty.get(ticker) ?? 0) * p;
     points.push({ date, total });
   }
   return points;
