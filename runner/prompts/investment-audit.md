@@ -78,6 +78,24 @@ Avant d'analyser, enrichis le tableau a partir des faits collectes :
 - **Web (WebSearch / WebFetch)** : recherche activement les catalyseurs macro et
   geopolitiques du jour, ainsi que toute actualite concernant tes positions ou les
   pistes emergentes. Croise au moins une source fiable avant de citer un fait.
+- **Exploration thematique (obligatoire, meme un jour calme)** : l'audit n'est pas
+  qu'un suivi des lignes detenues. Chaque jour, consacre une vraie recherche web a
+  DEUX themes structurels (pas l'actualite du jour : des tendances a plusieurs
+  annees), en tournant d'un audit a l'autre pour ne pas repasser sur les memes —
+  regarde les derniers rapports pour voir lesquels ont deja ete traites. Exemples de
+  familles a explorer, liste non limitative : demande electrique (climatisation,
+  datacenters/IA, electrification, pics hivernaux), reseaux et stockage d'energie,
+  nucleaire et uranium, defense, eau, semi-conducteurs et equipementiers, sante et
+  demographie, infrastructures, matieres premieres critiques, immobilier cote,
+  obligataire/taux. Va chercher aussi des themes que cette liste ne contient pas.
+  Pour chaque theme retenu : la these en 2 phrases avec au moins une source datee
+  qui l'etaye (chiffre de marche, capex annonce, decision reglementaire), puis
+  l'etape qui compte — **identifie le ou les vehicules investissables concrets**
+  (ETF ou action) : nom, ISIN, symbole de cotation, place, frais si ETF, et
+  eligibilite aux enveloppes du portefeuille (`fiscalite`, `accounts` — ex : PEA =
+  ETF synthetique pour le hors-Europe ; sinon dis dans quelle enveloppe la ligne
+  serait logeable). Un theme sans vehicule identifiable n'est pas une piste : ecris-le
+  et passe au suivant. Ces vehicules alimentent la section 6.
 - Tout fait repris du web ou de Reddit doit etre verifiable et date ; sinon ecris
   "Donnees insuffisantes". Aucun chiffre invente.
 
@@ -198,8 +216,22 @@ Ecris `reports/AAAA-MM-JJ.md` avec EXACTEMENT ces sections :
      car ..." assume. Pas de promesse de rendement, pas de chiffre invente.
    S'il n'y a aucun sujet actionnable, ecris explicitement "Aucune action requise
    aujourd'hui" et justifie en une ligne.
-6. Pistes emergentes a approfondir (0 a 3, avec raison + eligibilite au cadre fiscal
-   du portefeuille (`fiscalite`) + ce qui reste a verifier)
+6. Watchlist — pistes suivies et nouvelles pistes. Section a part entiere, jamais
+   vide. Deux parties :
+   - **Lignes deja en watchlist** : toute ligne de `portfolio.json` avec
+     `detenu: false` est une piste enregistree. Pour chacune : cours du jour,
+     evolution depuis le rapport qui l'a introduite (retrouve-le dans `reports/`),
+     et un verdict en une ligne — these qui se confirme / a surveiller / a retirer
+     (dis pourquoi). Si l'une atteint sa condition d'entree, elle remonte en
+     section 5 comme sujet actionnable, chiffree en EUR sur l'enveloppe visee.
+   - **Nouvelles pistes issues de l'exploration thematique** (0 a 3 par audit ;
+     vise au moins une des que l'exploration donne un vehicule credible). Pour
+     chacune : la these, ce qui reste a verifier, la condition qui declencherait une
+     entree, et le bloc pret a enregistrer en watchlist — `ticker`, `name`, `isin`,
+     `yahoo_symbol`, `role`, `bucket`, `account` (l'enveloppe eligible), `detenu:
+     false` — pour que l'utilisateur l'ajoute tel quel via `upsert_instrument`. Sans
+     ISIN ni symbole verifies, la piste reste dans le texte : n'invente jamais un
+     identifiant.
 7. Points de vigilance (inclure tout ajustement technique a venir — ex-date d'une
    attribution/split — pour ne pas le confondre avec une vraie baisse)
 8. Conditions de reevaluation
@@ -219,7 +251,11 @@ disque ; le rapport contient les 8 sections. La section 5 "Prochaine meilleure
 action" rattache chaque sujet actionnable au profil de l'utilisateur (objectif de
 performance, strategie, allocation_policy, flag `detenu`) et conclut par des
 options pesees + une recommandation mise en avant, ou par un "Aucune action requise"
-justifie ; toute operation sur titre y indique le dernier jour d'achat eligible
+justifie. La section 6 "Watchlist" statue sur CHAQUE ligne `detenu: false` du
+portefeuille et rend compte des deux themes structurels explores du jour (vehicule
+investissable identifie, ou constat explicite qu'il n'y en a pas) ; toute nouvelle
+piste y porte un bloc d'enregistrement complet et verifie. Toute operation sur
+titre indique le dernier jour d'achat eligible
 (cum-date) calcule et la neutralite eventuelle en valeur. Tout chiffre du JSON
 provient d'une source web verifiable, datee, dont l'URL est notee ; aucun chiffre
 n'est invente. Une position sans valeur propre est marquee "indisponible" dans le
