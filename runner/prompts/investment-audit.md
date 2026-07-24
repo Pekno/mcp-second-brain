@@ -25,9 +25,21 @@ Lis d'abord `portfolio.json`, puis renseigne `data/AAAA-MM-JJ.json` :
   es le filet de securite. Pour ces cours recollectes seulement, note l'URL
   source et l'horodatage de recuperation. Si ni le pre-collecte ni le web ne
   donnent une valeur propre : `"status": "indisponible"` et `price: null`.
-- **Reddit** : pour chaque sub de `reddit_subs`, recupere les sujets "hot" du
+  **Exception — enveloppes en gestion pilotee** : une ligne rattachee a un
+  compte `managed: true` (voir `accounts`) n'est revalorisee QUE lors de
+  l'ingestion d'un releve (PDF) ou d'une synchronisation manuelle par
+  l'utilisateur. Son `quote` date donc legitimement de la derniere synchro :
+  ce n'est PAS un cours perime. Recopie-le tel quel, ne le recollecte pas.
+- **Communautes** : pour chaque sub de `reddit_subs`, recupere les sujets "hot" du
   jour (titres, lien ; score/nombre de commentaires seulement si tu les vois
-  reellement sur la page — sinon laisse-les nuls, ne les invente pas).
+  reellement sur la page — sinon laisse-les nuls, ne les invente pas). Si la page
+  classique echoue, essaie d'abord les alternatives Reddit : `old.reddit.com` et le
+  flux RSS (`https://www.reddit.com/r/<sub>/hot.rss`). Si Reddit reste inaccessible,
+  NE T'ARRETE PAS LA : bascule sur d'autres communautes d'investisseurs (forum
+  Boursorama, forums Bogleheads, Hacker News pour les themes tech, ou toute
+  communaute trouvee via WebSearch) et range leurs sujets sous une cle `communities`
+  du JSON du jour, avec la source de chacun. L'indisponibilite d'UNE plateforme ne
+  vide jamais la veille communautaire.
 - **News** : recupere les titres + liens des actualites marche du jour depuis les
   sources de `news_rss` (ou via WebSearch si le flux est inaccessible).
 - **X / Twitter (optionnel)** : si tu trouves des fils pertinents, exploite-les ;
@@ -50,6 +62,7 @@ Forme indicative du JSON (adapte au besoin, mais garde la provenance) :
     }
   },
   "reddit": { "vosfinances": { "posts": [ {"title": "...", "url": "..."} ] } },
+  "communities": { "forum-boursorama": { "posts": [ {"title": "...", "url": "...", "source": "..."} ] } },
   "news": [ {"title": "...", "link": "...", "published": "...", "source": "..."} ]
 }
 ```
@@ -71,15 +84,22 @@ Avant d'analyser, enrichis le tableau a partir des faits collectes :
   changements notables (une condition de reevaluation atteinte, une piste qui se
   confirme ou s'essouffle) plutot que de repartir de zero. S'il n'existe pas encore
   de rapport, indique-le et continue.
-- **Reddit** : a partir des sujets recuperes (cle `reddit`), degage 2 a 3
-  themes/sujets recurrents et le sentiment dominant en t'appuyant sur les titres et
-  leur frequence. Signale tout sujet touchant une de tes positions ou une piste
-  emergente. Reste sceptique : sentiment != signal.
+- **Sentiment communautaire** : a partir des sujets recuperes (cles `reddit` et/ou
+  `communities`, quelle que soit la plateforme), degage 2 a 3 themes/sujets
+  recurrents et le sentiment dominant en t'appuyant sur les titres et leur
+  frequence. Signale tout sujet touchant une de tes positions ou une piste
+  emergente. Reste sceptique : sentiment != signal. Si AUCUNE communaute n'a pu
+  etre lue, dis-le en une ligne et degage les themes du jour a partir des news et
+  de la veille web a la place — cette rubrique ne doit jamais etre vide pour cause
+  de source indisponible.
 - **Web (WebSearch / WebFetch)** : recherche activement les catalyseurs macro et
   geopolitiques du jour, ainsi que toute actualite concernant tes positions ou les
   pistes emergentes. Croise au moins une source fiable avant de citer un fait.
 - **Exploration thematique (obligatoire, meme un jour calme)** : l'audit n'est pas
-  qu'un suivi des lignes detenues. Chaque jour, consacre une vraie recherche web a
+  qu'un suivi des lignes detenues. Elle repose sur ta PROPRE recherche web
+  (WebSearch / WebFetch) et ne depend d'aucune source communautaire :
+  l'indisponibilite de Reddit ou d'une autre plateforme n'est JAMAIS une raison de
+  conclure "aucune piste nouvelle". Chaque jour, consacre une vraie recherche web a
   DEUX themes structurels (pas l'actualite du jour : des tendances a plusieurs
   annees), en tournant d'un audit a l'autre pour ne pas repasser sur les memes —
   regarde les derniers rapports pour voir lesquels ont deja ete traites. Exemples de
@@ -135,7 +155,13 @@ reelles. La `pnl` de l'enveloppe (valeur − `invested`) et la somme des plus-va
 ligne repondent a deux questions differentes — la premiere inclut les frais preleves depuis
 l'origine — donc un ecart entre les deux est normal, ne le presente pas comme une incoherence.
 `invested` peut aussi differer legerement du chiffre d'apports affiche par l'assureur, pour la
-meme raison : ne signale pas cet ecart comme une erreur.
+meme raison : ne signale pas cet ecart comme une erreur. **Cadence de valorisation** : dans une
+enveloppe pilotee, les valeurs ne bougent qu'a l'ingestion d'un releve ou a une synchro manuelle —
+une valeur strictement identique pendant plusieurs jours (ouverts ou non, FCPR ou fonds ouvert) est
+donc le fonctionnement NORMAL, pas une anomalie de donnees. Ne la signale pas comme point de
+vigilance et ne la reporte pas d'audit en audit ; mentionne au plus la date de derniere
+valorisation comme simple information. Raisonne sur ces lignes avec la valeur de la derniere
+synchro, sans chercher une VL plus fraiche sur le web.
 
 **Allocation : repere, pas regle.** L'objectif premier est la performance long terme
 (`objectif`). Si `reference_allocation` est renseignee dans portfolio.json (une cible
