@@ -28,13 +28,15 @@ import { log } from './logging.js';
 const MAX_BODY_BYTES = 4 * 1024 * 1024; // 4 MiB guard on request bodies
 
 /**
- * GRAPH/JOBS tab group injected next to the brand for unscoped viewers when RUNNER_URL is set —
- * the same navbar renders on the runner page (JOBS active there), so the two read as one app.
+ * GRAPH/JOBS/PORTFOLIO tab group injected next to the brand for unscoped viewers when RUNNER_URL is
+ * set — the runner's proxied pages render the same navbar (their own tab active), so the three
+ * screens read as one app.
  */
 const RUNNER_TABS_HTML =
   '<nav class="mono" style="display:flex;gap:2px;background:#0b1017;border:1px solid #1a232f;border-radius:10px;padding:3px;flex:none">' +
   '<span style="padding:7px 13px;border-radius:7px;font-weight:600;font-size:11px;letter-spacing:.1em;background:#0f2a2b;color:#5ee9d8;box-shadow:inset 0 0 0 1px rgba(94,233,216,.35)">GRAPH</span>' +
   '<a href="/ui/runner/" style="padding:7px 13px;border-radius:7px;font-weight:600;font-size:11px;letter-spacing:.1em;color:#7c8a9a;text-decoration:none">JOBS</a>' +
+  '<a href="/ui/runner/portfolio" style="padding:7px 13px;border-radius:7px;font-weight:600;font-size:11px;letter-spacing:.1em;color:#7c8a9a;text-decoration:none">PORTFOLIO</a>' +
   '</nav>';
 
 /** Resolved auth gate, assembled once at startup from config. */

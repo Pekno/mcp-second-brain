@@ -669,6 +669,7 @@ const CSS = `
   ::-webkit-scrollbar-thumb{background:var(--line2);border-radius:6px}
   ::-webkit-scrollbar-track{background:transparent}
   @keyframes br-pulse{0%,100%{opacity:.5;transform:scale(.9)}50%{opacity:1;transform:scale(1.35)}}
+  @keyframes br-brainpulse{0%,100%{opacity:.55;transform:scale(1)}50%{opacity:1;transform:scale(1.25)}}
   @keyframes br-ring{0%{box-shadow:0 0 0 0 var(--badln)}70%{box-shadow:0 0 0 10px rgba(240,97,109,0)}100%{box-shadow:0 0 0 0 rgba(240,97,109,0)}}
   @keyframes br-bar{0%{transform:translateX(-100%)}100%{transform:translateX(320%)}}
   @keyframes br-in{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
@@ -744,17 +745,27 @@ const CSS = `
   textarea.input{font-family:var(--mono);font-size:12px;line-height:1.5;min-height:220px;resize:vertical}
 `;
 
-/** Document head shared by every dashboard page (theme bootstrap + the stylesheet). */
-const PAGE_HEAD = (title: string): string => `<!doctype html>
+/** Document head shared by every dashboard page (theme bootstrap + the stylesheet).
+ *  `brandFonts` loads the graph UI's typefaces so the proxied navbar matches it glyph-for-glyph. */
+const PAGE_HEAD = (title: string, brandFonts = false): string => `<!doctype html>
 <html lang="en" data-theme="dark"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${title}</title>
 <script>try{var t=localStorage.getItem('br-theme');if(t)document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
-<style>${CSS}</style></head><body>`;
+${
+  brandFonts
+    ? `<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+`
+    : ''
+}<style>${CSS}</style></head><body>`;
 
 /**
- * Shared page header. Proxied under /ui/runner it merges into the SECOND BRAIN navbar
- * (GRAPH | JOBS | PORTFOLIO); standalone it keeps the brain-runner identity with the same
+ * Shared page header, emitted BEFORE the content .wrap. Proxied under /ui/runner it reproduces the
+ * graph UI's top bar verbatim (full-bleed 60px dark bar, pulse-dot brand, GRAPH | JOBS | PORTFOLIO
+ * pills in the graph's fixed colors — the bar stays dark in both themes, exactly like /ui) so the
+ * three screens read as one endpoint; standalone it keeps the brain-runner identity with the same
  * tabs. All links are relative so the same markup works at / and under the proxy prefix.
  */
 function pageHeader(
@@ -763,12 +774,40 @@ function pageHeader(
   graphUrl: string | undefined,
   active: 'jobs' | 'portfolio',
 ): string {
+  if (graphUrl) {
+    // Exact clone of the graph page's header (src/ui.ts) — fixed colors, not theme vars.
+    const tab = (label: string, href: string, isActive: boolean): string =>
+      isActive
+        ? `<span style="padding:7px 13px;border-radius:7px;font:600 11px 'IBM Plex Mono',var(--mono);letter-spacing:.1em;background:#0f2a2b;color:#5ee9d8;box-shadow:inset 0 0 0 1px rgba(94,233,216,.35)">${label}</span>`
+        : `<a href="${esc(href)}" style="padding:7px 13px;border-radius:7px;font:600 11px 'IBM Plex Mono',var(--mono);letter-spacing:.1em;color:#7c8a9a;text-decoration:none">${label}</a>`;
+    return `<header style="display:flex;align-items:center;gap:20px;height:60px;flex:none;padding:0 18px;background:#0a0e15;border-bottom:1px solid #151c26">
+    <div style="display:flex;align-items:center;gap:11px;min-width:0">
+      <div style="width:11px;height:11px;border-radius:50%;background:#5ee9d8;box-shadow:0 0 14px #38d6c6,0 0 4px #fff;animation:br-brainpulse 2.6s ease-in-out infinite;flex:none"></div>
+      <div style="line-height:1.1;min-width:0">
+        <div style="font:700 14px/1 'Space Grotesk',var(--sans);letter-spacing:.14em;color:#e7edf3">SECOND BRAIN</div>
+        <div style="font:500 10px/1.4 'IBM Plex Mono',var(--mono);color:#5b6776;letter-spacing:.1em;margin-top:3px">${active === 'jobs' ? 'JOB&nbsp;RUNNER' : 'PORTFOLIO'}</div>
+      </div>
+    </div>
+    <nav style="display:flex;gap:2px;background:#0b1017;border:1px solid #1a232f;border-radius:10px;padding:3px;flex:none">
+      ${tab('GRAPH', graphUrl, false)}
+      ${tab('JOBS', './', active === 'jobs')}
+      ${tab('PORTFOLIO', active === 'jobs' ? 'portfolio' : './portfolio', active === 'portfolio')}
+    </nav>
+    <div style="display:flex;align-items:center;gap:9px;margin-left:auto">
+      <div style="display:inline-flex;align-items:center;gap:7px;background:#0e141d;border:1px solid #1a232f;border-radius:9px;padding:7px 11px">
+        <span class="dot" style="width:7px;height:7px;background:${credsAllowed ? '#4ade9a' : '#f5b454'};box-shadow:0 0 7px ${credsAllowed ? '#4ade9a' : '#f5b454'}"></span>
+        <span style="font:600 11.5px/1 'IBM Plex Mono',var(--mono);color:#93a0b0">${esc(host)}</span>
+      </div>
+      <button id="theme-btn" title="Toggle theme" onclick="toggleTheme()" style="width:36px;height:36px;border-radius:9px;background:#0e141d;border:1px solid #1a232f;color:#93a0b0;font-size:15px;cursor:pointer;display:flex;align-items:center;justify-content:center">☀</button>
+    </div>
+  </header>`;
+  }
+
   const tab = (label: string, href: string, isActive: boolean): string =>
     isActive
       ? `<span style="padding:7px 13px;border-radius:7px;font:600 11px var(--mono);letter-spacing:.1em;background:var(--accent-soft);color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)">${label}</span>`
       : `<a href="${esc(href)}" style="padding:7px 13px;border-radius:7px;font:600 11px var(--mono);letter-spacing:.1em;color:var(--tx3);text-decoration:none">${label}</a>`;
   const nav = `<nav style="display:flex;gap:2px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:3px;flex:none">
-      ${graphUrl ? tab('GRAPH', graphUrl, false) : ''}
       ${tab('JOBS', './', active === 'jobs')}
       ${tab('PORTFOLIO', active === 'jobs' ? 'portfolio' : './portfolio', active === 'portfolio')}
     </nav>`;
@@ -781,15 +820,7 @@ function pageHeader(
       <button id="theme-btn" title="Toggle theme" onclick="toggleTheme()" style="width:38px;height:38px;border-radius:9px;background:var(--card);border:1px solid var(--line);color:var(--tx2);font-size:15px;cursor:pointer;box-shadow:var(--shadow-sm);display:flex;align-items:center;justify-content:center">☀</button>
     </div>`;
 
-  const identity = graphUrl
-    ? `<div style="display:flex;align-items:center;gap:11px;min-width:0">
-      <div style="width:11px;height:11px;border-radius:50%;background:#5ee9d8;box-shadow:0 0 14px #38d6c6,0 0 4px #fff;animation:br-pulse 2.6s ease-in-out infinite;flex:none"></div>
-      <div style="line-height:1.1;min-width:0">
-        <div style="font:700 14px/1 var(--sans);letter-spacing:.14em">SECOND BRAIN</div>
-        <div style="font:500 10px/1.4 var(--mono);color:var(--tx3);letter-spacing:.1em;margin-top:3px">JOB&nbsp;RUNNER</div>
-      </div>
-    </div>`
-    : `<div style="position:relative;width:46px;height:46px;border-radius:13px;background:var(--card);border:1px solid var(--line);display:flex;align-items:center;justify-content:center;box-shadow:var(--shadow-sm);flex:none">
+  const identity = `<div style="position:relative;width:46px;height:46px;border-radius:13px;background:var(--card);border:1px solid var(--line);display:flex;align-items:center;justify-content:center;box-shadow:var(--shadow-sm);flex:none">
       <div style="position:absolute;inset:-1px;border-radius:13px;background:radial-gradient(circle at 50% 42%,var(--brain-glow),transparent 68%)"></div>
       <span style="font-size:24px;position:relative;filter:saturate(1.1)">🧠</span>
     </div>
@@ -798,11 +829,13 @@ function pageHeader(
       <div style="font:500 11.5px/1.3 var(--mono);color:var(--tx3);margin-top:4px">self-hosted · scheduled AI jobs</div>
     </div>`;
 
-  return `<header style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:var(--gap)">
+  return `<div class="wrap" style="padding-bottom:0">
+  <header style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
     ${identity}
     ${nav}
     ${headerRight}
-  </header>`;
+  </header>
+</div>`;
 }
 
 function renderPage(s: PageState): string {
@@ -935,10 +968,8 @@ function renderPage(s: PageState): string {
 
   const header = pageHeader(s.host, s.credsAllowed, s.graphUrl, 'jobs');
 
-  return PAGE_HEAD('brain-runner') + `
+  return PAGE_HEAD('brain-runner', Boolean(s.graphUrl)) + header + `
 <div class="wrap">
-
-  ${header}
 
   <div style="display:flex;background:${hbg};border:1px solid ${hln};border-radius:12px;padding:14px 16px${h.level === 'bad' ? ';animation:br-ring 1.8s ease-out infinite' : ''}">
     <div style="display:flex;align-items:center;gap:13px;flex:1;min-width:0">
@@ -1123,25 +1154,28 @@ function chartSvg(all: ChartSeries[]): string {
     .map((s) => {
       const pts = s.points.map((p) => `${x(p.date).toFixed(1)},${y(p.total).toFixed(1)}`);
       const last = s.points[s.points.length - 1]!;
-      // A native <title> per vertex: date + value on hover, no JS and no tooltip layer to maintain.
-      const investedAt = new Map(s.invested.map((p) => [p.date, p.total]));
-      const dots = s.points
-        .map((p) => {
-          const inv = investedAt.get(p.date);
-          const pnl = inv === undefined ? '' : ` · invested ${eur(inv)} · P&L ${p.total - inv >= 0 ? '+' : ''}${eur(p.total - inv)}`;
-          return `<circle cx="${x(p.date).toFixed(1)}" cy="${y(p.total).toFixed(1)}" r="7" fill="transparent">
-        <title>${esc(s.label)} · ${esc(p.date)} · ${eur(p.total)}${pnl}</title></circle>`;
-        })
-        .join('');
       const inv = s.invested.map((p) => `${x(p.date).toFixed(1)},${y(p.total).toFixed(1)}`);
       // Dashed, thinner, recessive: a reference the solid value line is read against, not a rival.
       const baseline = inv.length
         ? `<polyline points="${inv.join(' ')}" fill="none" stroke="${s.color}" stroke-width="1.5" stroke-dasharray="4 4" opacity=".5" stroke-linejoin="round"/>`
         : '';
       return `${baseline}<polyline points="${pts.join(' ')}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-    <circle cx="${x(last.date).toFixed(1)}" cy="${y(last.total).toFixed(1)}" r="3.5" fill="${s.color}" stroke="var(--card)" stroke-width="2"/>${dots}`;
+    <circle cx="${x(last.date).toFixed(1)}" cy="${y(last.total).toFixed(1)}" r="3.5" fill="${s.color}" stroke="var(--card)" stroke-width="2"/>`;
     })
     .join('');
+  // Crosshair payload: per-series value/invested keyed by date, read by the hover script — one
+  // tooltip listing every line at the snapped date replaces the old per-vertex native <title>s.
+  const data = esc(
+    JSON.stringify({
+      W, L, R, dates,
+      series: series.map((s) => ({
+        label: s.label,
+        color: s.color,
+        v: Object.fromEntries(s.points.map((p) => [p.date, p.total])),
+        i: Object.fromEntries(s.invested.map((p) => [p.date, p.total])),
+      })),
+    }),
+  );
   // Legend carries the identity AND the latest number — never colour alone, and it doubles as the
   // visible labelling that the light-mode slots need to clear their contrast warning.
   const key = `<span style="font:500 11px/1.4 var(--sans);color:var(--tx3);white-space:nowrap">
@@ -1158,12 +1192,13 @@ function chartSvg(all: ChartSeries[]): string {
           })
           .join('')}</div>`
       : '';
-  return `<div class="scroll" style="padding:10px 6px 4px"><svg viewBox="0 0 ${W} ${H}" style="width:100%;min-width:560px;height:auto;display:block" role="img" aria-label="Value over time, one line per account">
+  return `<div class="scroll" style="position:relative;padding:10px 6px 4px"><svg id="vchart" data-c="${data}" tabindex="0" viewBox="0 0 ${W} ${H}" style="width:100%;min-width:560px;height:auto;display:block;outline:none" role="img" aria-label="Value over time, one line per account">
     ${grid}
     ${lines}
+    <g id="xh" style="display:none" pointer-events="none"><line x1="0" x2="0" y1="${T}" y2="${H - B}" stroke="var(--tx3)" stroke-width="1" stroke-dasharray="2 3"/></g>
     <text x="${L}" y="${H - 8}" font-size="10" font-family="ui-monospace,monospace" fill="var(--tx3)">${esc(dates[0]!)}</text>
     <text x="${W - R}" y="${H - 8}" text-anchor="end" font-size="10" font-family="ui-monospace,monospace" fill="var(--tx3)">${esc(dates[dates.length - 1]!)}</text>
-  </svg></div>${legend}`;
+  </svg><div id="xh-tip" style="display:none;position:absolute;top:14px;left:0;pointer-events:none;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font:500 11px/1.8 var(--sans);color:var(--tx3);box-shadow:0 4px 14px rgba(0,0,0,.15);white-space:nowrap"></div></div>${legend}`;
 }
 
 function renderPortfolioPage(s: PortfolioPageState): string {
@@ -1177,14 +1212,30 @@ function renderPortfolioPage(s: PortfolioPageState): string {
   const days = [...new Set(s.series.flatMap((x) => x.points.map((p) => p.date)))].sort();
   const lastDay = days[days.length - 1];
 
-  const pnlCell = (pnl: number | null, pct: number | null): string => {
+  const pnlCell = (pnl: number | null, pct: number | null, extra = ''): string => {
     if (pnl === null) return '<td class="num" style="color:var(--tx3)">—</td>';
     const col = pnl >= 0 ? 'var(--ok)' : 'var(--bad)';
     const pctTxt = pct !== null ? ` <span style="color:var(--tx3)">(${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%)</span>` : '';
-    return `<td class="num" style="color:${col}">${pnl >= 0 ? '+' : ''}${eur(pnl)}${pctTxt}</td>`;
+    return `<td class="num" style="color:${col}">${pnl >= 0 ? '+' : ''}${eur(pnl)}${pctTxt}${extra}</td>`;
   };
 
   const accountLabel = new Map(s.accounts.map((a) => [a.id, a.label]));
+
+  // ▲/▼ beside an account's P&L: latent (value − invested) change between its last two snapshot
+  // days, read off the chart series. Latent, not value: a versement moves value and invested
+  // equally, so fresh money never fakes an ▲.
+  const latentTrend = new Map<string, string>();
+  for (const x of s.series) {
+    if (x.points.length < 2) continue;
+    const investedAt = new Map(x.invested.map((p) => [p.date, p.total]));
+    const latent = x.points.map((p) => p.total - (investedAt.get(p.date) ?? 0));
+    const d = latent[latent.length - 1]! - latent[latent.length - 2]!;
+    if (d === 0) continue;
+    latentTrend.set(
+      x.label,
+      ` <span title="latent ${d > 0 ? '+' : ''}${eur(d)} since previous snapshot" style="color:${d > 0 ? 'var(--ok)' : 'var(--bad)'}">${d > 0 ? '▲' : '▼'}</span>`,
+    );
+  }
 
   const accountRows = s.accounts
     .slice()
@@ -1200,7 +1251,7 @@ function renderPortfolioPage(s: PortfolioPageState): string {
       <td class="num">${a.lines}</td>
       <td class="num">${eur(a.value)}</td>
       <td class="num">${a.invested ? eur(a.invested) : '<span style="color:var(--tx3)">—</span>'}</td>
-      ${pnlCell(a.pnl, a.pnlPct)}
+      ${pnlCell(a.pnl, a.pnlPct, latentTrend.get(a.label) ?? '')}
       <td class="num"><button class="btn" style="padding:2px 9px" title="Edit in the form below" data-acc="${esc(JSON.stringify(a))}" onclick="editAcc(this)">✎</button></td>
     </tr>`,
     )
@@ -1273,10 +1324,8 @@ function renderPortfolioPage(s: PortfolioPageState): string {
     .map((b) => `<option value="${esc(b)}"></option>`)
     .join('');
 
-  return PAGE_HEAD('brain-runner · portfolio') + `
+  return PAGE_HEAD('brain-runner · portfolio', Boolean(s.graphUrl)) + header + `
 <div class="wrap">
-
-  ${header}
 
   <section>
     <div class="sechead"><h2>Portfolio value</h2><span class="secmeta">${
@@ -1506,6 +1555,55 @@ async function saveSettings(){
 }
 setGlyph();
 fillPrice();
+// Chart crosshair: snap to the nearest snapshot date, draw the hairline there and list every
+// line's value (and P&L vs invested) in one tooltip. Arrow keys walk dates on keyboard focus.
+(()=>{
+const c=$('vchart');if(!c)return;
+const d=JSON.parse(c.dataset.c),tip=$('xh-tip'),xh=$('xh'),n=d.dates.length,span=d.W-d.L-d.R;
+const f=v=>v.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})+' €';
+let idx=-1;
+function showAt(i){
+  idx=i;
+  const date=d.dates[i],px=d.L+i*span/(n-1);
+  xh.setAttribute('transform','translate('+px+' 0)');xh.style.display='';
+  tip.textContent='';
+  const head=document.createElement('b');head.textContent=date;head.style.cssText='color:var(--tx2);font-family:var(--mono)';
+  tip.append(head);
+  for(const s of d.series){
+    const v=s.v[date];if(v===undefined)continue;
+    const row=document.createElement('div'),key=document.createElement('span'),val=document.createElement('span');
+    key.style.cssText='display:inline-block;width:12px;height:2px;background:'+s.color+';vertical-align:middle;margin-right:6px';
+    val.style.cssText='font-family:var(--mono);font-weight:600;color:var(--tx)';
+    val.textContent=f(v);
+    row.append(key,document.createTextNode(s.label+' '),val);
+    const inv=s.i[date];
+    if(inv!==undefined){
+      const p=document.createElement('span');
+      p.style.color=v-inv>=0?'var(--ok)':'var(--bad)';
+      p.textContent=' '+(v-inv>=0?'+':'')+f(v-inv);
+      row.append(p);
+    }
+    tip.append(row);
+  }
+  tip.style.display='block';
+  const r=c.getBoundingClientRect(),sx=px*r.width/d.W;
+  tip.style.left=((r.left-c.parentElement.getBoundingClientRect().left)+c.parentElement.scrollLeft
+    +(sx+14+tip.offsetWidth>r.width?sx-tip.offsetWidth-14:sx+14))+'px';
+}
+const hide=()=>{xh.style.display='none';tip.style.display='none';idx=-1};
+c.addEventListener('pointermove',e=>{
+  const r=c.getBoundingClientRect();
+  showAt(Math.max(0,Math.min(n-1,Math.round(((e.clientX-r.left)*d.W/r.width-d.L)*(n-1)/span))));
+});
+c.addEventListener('pointerleave',hide);
+c.addEventListener('focus',()=>showAt(n-1));
+c.addEventListener('blur',hide);
+c.addEventListener('keydown',e=>{
+  if(e.key!=='ArrowLeft'&&e.key!=='ArrowRight')return;
+  e.preventDefault();
+  showAt(Math.max(0,Math.min(n-1,(idx<0?n-1:idx)+(e.key==='ArrowRight'?1:-1))));
+});
+})();
 </script>
 </body></html>`;
 }

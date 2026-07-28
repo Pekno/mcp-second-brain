@@ -128,6 +128,17 @@ describe('portfolio endpoints', () => {
     expect(db.instruments().find((i) => i.ticker === 'AVSPDR')?.account).toBe('av-life2');
   });
 
+  it('account row carries a ▲ when latent P&L rose between the last two snapshot days', async () => {
+    db.upsertAccount({ id: 'av-life2', label: 'Insurer Life 2', kind: 'av', currency: 'EUR', managed: 1 });
+    db.upsertInstrument({ ticker: 'AVSPDR', name: 'SPDR Euro Agg', isin: '', yahooSymbol: '', bucket: '', role: '', watch: 0, account: 'av-life2' });
+    db.addTransaction({ at: '2026-07-02', ticker: 'AVSPDR', side: 'buy', quantity: 10, unitPrice: 100, fees: 0, note: '' });
+    db.upsertSnapshot({ date: '2026-07-15', ticker: 'AVSPDR', price: 100, currency: 'EUR', source: 's' });
+    db.upsertSnapshot({ date: '2026-07-16', ticker: 'AVSPDR', price: 105, currency: 'EUR', source: 's' });
+    const html = await (await fetch(`${base}/portfolio`)).text();
+    expect(html).toContain('▲'); // latent went 0 → +50 on the account's series
+    expect(html).toContain('latent +'); // the arrow's title spells out the delta
+  });
+
   it('loads a whole statement in one call, and rolls the lot back on a bad row', async () => {
     db.upsertInstrument({ ticker: 'ARD', name: 'Private Equity Fund', isin: '', yahooSymbol: '', bucket: '', role: '', watch: 0 });
     const before = db.transactions().length; // the suite shares one db (beforeAll)
@@ -365,7 +376,8 @@ describe('portfolio chart', () => {
     expect(svg.match(/stroke-dasharray="4 4"/g)).toHaveLength(2);
     expect(svg).toContain('stroke="var(--s1)"');
     expect(svg).toContain('stroke="var(--s2)"');
-    expect(svg).toContain('<title>AV · 2026-07-16 · '); // native per-vertex tooltip, no JS
+    expect(svg).toContain('<g id="xh"'); // crosshair hairline the hover tooltip script drives
+    expect(svg).toContain('&#34;2026-07-16&#34;:98'); // AV's per-date value rides in the data-c payload
     // Identity is never colour-alone: the legend names each series and shows its latest value.
     expect(html).toContain('1,030.00'); // PER: 10 × 103 (eur() groups en-US)
     expect(html).toContain('98.00'); // AV: 2 × 49
