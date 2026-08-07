@@ -165,9 +165,11 @@ These are tested in [`test/security.test.ts`](test/security.test.ts) and
 4. `move_note` and deletes require `confirm: true`; `tag_resource` is additive-only (never removes a tag).
 5. Credentials come from env only — never logged, returned, or written to the vault.
 6. **Managed connections (topic scope)**: a connection can be pinned to a subset of topics —
-   `TOPIC_SCOPE` env (stdio), `topic_scope` JWT claim or the `TOPIC_SCOPE_BY_AUDIENCE` aud→scope
-   map (http; the map exists because Pocket ID access tokens can't carry custom claims — claim
-   wins when both apply), the signed-in OIDC session (UI — see below; `?scope=` only narrows
+   `TOPIC_SCOPE` env (stdio), `topic_scope` JWT claim or the `TOPIC_SCOPE_BY_AUDIENCE` map (http;
+   keyed by client id, matched in `aud` AND the RFC 9068 `client_id`/OIDC `azp` claims — RFC 8707
+   issuers audience tokens to the resource URL, so only those claims still name the client; the map
+   exists because Pocket ID access tokens can't carry custom claims — claim wins when both apply),
+   the signed-in OIDC session (UI — see below; `?scope=` only narrows
    within it, never widens). `scopeContext`
    ([`src/context.ts`](src/context.ts)) swaps in a scoped `TopicStore` view (out-of-scope topics
    don't exist, reads AND writes) and a filtered registry (an adapter no in-scope topic routes is

@@ -57,9 +57,11 @@ const schema = z.object({
   // only those subtrees and the sources they route. The http transport takes the scope from the
   // `topic_scope` claim of each bearer token instead.
   TOPIC_SCOPE: z.string().optional(),
-  // http fallback for IdPs whose ACCESS tokens can't carry custom claims (e.g. Pocket ID, which
-  // stamps only iss/sub/aud/exp/scope): map token audience (client id) → scope. JSON object, e.g.
-  // {"work-client-id":"work"}. A `topic_scope` claim, when present, still wins.
+  // http fallback for IdPs whose ACCESS tokens can't carry custom claims (e.g. Pocket ID): map the
+  // token's client identity → scope. The client id is matched in `aud` (plain login tokens) and in
+  // the RFC 9068 `client_id` / OIDC `azp` claims (RFC 8707 resource-audienced tokens, where aud is
+  // the resource URL for every client). JSON object, e.g. {"work-client-id":"work"}. A
+  // `topic_scope` claim, when present, still wins.
   TOPIC_SCOPE_BY_AUDIENCE: z.string().optional(),
 
   // storage

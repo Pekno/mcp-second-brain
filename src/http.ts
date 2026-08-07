@@ -79,9 +79,12 @@ async function verifyBearer(auth: HttpAuth, authHeader: string | undefined): Pro
 /**
  * Managed-connection scope for a verified token. A `topic_scope` claim wins: absent = fall through,
  * a string is parsed as scope roots, any other shape is fail-safe — an empty view, never full
- * access. Without the claim, TOPIC_SCOPE_BY_AUDIENCE maps the token's `aud` (client id) to a scope
- * — the path for IdPs whose access tokens can't carry custom claims (e.g. Pocket ID). Several
- * matching audiences union their roots. No claim and no mapped audience = unscoped.
+ * access. Without the claim, TOPIC_SCOPE_BY_AUDIENCE maps the token's client identity to a scope
+ * — the path for IdPs whose access tokens can't carry custom claims (e.g. Pocket ID). The client
+ * is looked for in `aud` (plain login tokens are audienced to the client) AND in the RFC 9068
+ * `client_id` / OIDC `azp` claims — with an RFC 8707 issuer the aud is the resource URL, identical
+ * for every client, so only those claims still name the client. Several matches union their roots.
+ * No claim and no mapped identity = unscoped.
  */
 function tokenScopeRoots(payload: JWTPayload, scopeByAud: Record<string, string> | undefined): string[] | undefined {
   const claim = payload['topic_scope'];
@@ -90,7 +93,8 @@ function tokenScopeRoots(payload: JWTPayload, scopeByAud: Record<string, string>
   }
   if (!scopeByAud) return undefined;
   const auds = Array.isArray(payload.aud) ? payload.aud : payload.aud ? [payload.aud] : [];
-  const mapped = auds.filter((a) => a in scopeByAud);
+  const ids = [payload['client_id'], payload['azp']].filter((v): v is string => typeof v === 'string');
+  const mapped = [...auds, ...ids].filter((a) => a in scopeByAud);
   if (mapped.length === 0) return undefined;
   return [...new Set(mapped.flatMap((a) => parseScopeRoots(scopeByAud[a]!) ?? []))];
 }

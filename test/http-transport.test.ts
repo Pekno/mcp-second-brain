@@ -181,6 +181,36 @@ describe('managed connections (topic_scope)', () => {
     expect(await listTopicSlugs(claimed)).toEqual(['personal']);
   });
 
+  it('TOPIC_SCOPE_BY_AUDIENCE also matches the RFC 9068 client_id / azp claims', async () => {
+    // RFC 8707 issuers (Pocket ID ≥2.x) audience tokens to the resource URL — identical for every
+    // client — so the map must find the client in client_id/azp instead. Keyed on a client id the
+    // aud never contains: only those claims can match.
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    const registry = new AdapterRegistry();
+    const store = new TopicStore(':memory:', registry);
+    const { config } = loadConfig({
+      DATA_DIR: './data',
+      MCP_TRANSPORT: 'http',
+      OAUTH_ISSUER: oidc.issuer,
+      OAUTH_RESOURCE: oidc.resource,
+      TOPIC_SCOPE_BY_AUDIENCE: JSON.stringify({ 'work-client': 'work' }),
+    } as NodeJS.ProcessEnv);
+    ctx = { config: { ...config, MCP_HTTP_PORT: 0 }, registry, store, now: () => NOW };
+    server = await startHttpServer(ctx);
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    seed();
+
+    const viaClientId = await oidc.mint({ claims: { client_id: 'work-client' } });
+    expect(await listTopicSlugs(viaClientId)).toEqual(['work', 'work/proj']);
+    const viaAzp = await oidc.mint({ claims: { azp: 'work-client' } });
+    expect(await listTopicSlugs(viaAzp)).toEqual(['work', 'work/proj']);
+    // A token naming no mapped client (aud = resource only) stays unscoped.
+    expect(await listTopicSlugs(validToken)).toEqual(['personal', 'work', 'work/proj']);
+    // A non-string client_id can never match (fail-safe against claim-shape surprises).
+    const weird = await oidc.mint({ claims: { client_id: ['work-client'] } });
+    expect(await listTopicSlugs(weird)).toEqual(['personal', 'work', 'work/proj']);
+  });
+
   it('?scope= narrows /ui/api/graph to the scoped subtree', async () => {
     seed();
     const res = await fetch(`${base}/ui/api/graph?scope=work`, {
