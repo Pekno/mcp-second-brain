@@ -3,7 +3,7 @@ import type { ServerContext } from '../context.js';
 import type { ToolDef, ToolFactory } from './types.js';
 import { ok, fail, guard } from './types.js';
 import { scanForSecrets } from '../security.js';
-import { RunnerAdapter, type RunnerTransaction } from '../adapters/runner.js';
+import { RunnerAdapter, type RunnerInstrument, type RunnerTransaction } from '../adapters/runner.js';
 
 /**
  * Source-specific portfolio tools — the runner's bounded **ledger-write** tier: record and edit
@@ -65,7 +65,21 @@ export const getPortfolioTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
       const data = await runner.fetchPortfolio();
       return ok({
         accounts: data.accounts ?? [],
-        positions: data.positions ?? [],
+        // watch_note is agent-written free text (thesis, entry condition, log) — same redaction
+        // as the ledger note below (invariant #2).
+        positions: (data.positions ?? []).map((p) =>
+          p.watch_note
+            ? {
+                ...p,
+                watch_note: {
+                  ...p.watch_note,
+                  thesis: scanForSecrets(p.watch_note.thesis).clean,
+                  entry_condition: scanForSecrets(p.watch_note.entry_condition).clean,
+                  log: p.watch_note.log.map((l) => ({ ...l, note: scanForSecrets(l.note).clean })),
+                },
+              }
+            : p,
+        ),
         series: data.series ?? [],
         // The note field is the only free text on a ledger row — redact before it leaves (invariant #2).
         transactions: (data.transactions ?? []).map((t) => ({ ...t, note: scanForSecrets(t.note ?? '').clean })),
@@ -140,6 +154,20 @@ export const editTransactionTool: ToolFactory = (ctx: ServerContext): ToolDef =>
     }),
 });
 
+/** snake_case tool input → the runner's camelCase watchNote body. */
+const toWatchNote = (raw: unknown): NonNullable<RunnerInstrument['watchNote']> => {
+  const n = raw as Record<string, unknown>;
+  return {
+    ...(n.introduced !== undefined && { introduced: String(n.introduced) }),
+    ...(n.intro_price !== undefined && { introPrice: n.intro_price === null ? null : Number(n.intro_price) }),
+    ...(n.thesis !== undefined && { thesis: String(n.thesis) }),
+    ...(n.entry_condition !== undefined && { entryCondition: String(n.entry_condition) }),
+    ...(n.review_by !== undefined && { reviewBy: String(n.review_by) }),
+    ...(n.status !== undefined && { status: String(n.status) }),
+    ...(n.log !== undefined && { log: n.log as { date: string; note: string }[] }),
+  };
+};
+
 export const upsertInstrumentTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
   name: 'upsert_instrument',
   config: {
@@ -150,7 +178,9 @@ export const upsertInstrumentTool: ToolFactory = (ctx: ServerContext): ToolDef =
       'value, so filing an existing line under an account costs it nothing else. `name` is required ' +
       'only when creating. `watch: true` makes it a watchlist-only line — tracked and quoted, not ' +
       'held. Set `yahoo_symbol` (resolve it with lookup_instrument) so the quote poller prices it, ' +
-      'and `account` to file it under an envelope (create that first with upsert_account).',
+      'and `account` to file it under an envelope (create that first with upsert_account). ' +
+      '`watch_note` carries a watchlist line\'s durable memory — thesis, entry condition, review ' +
+      'deadline — read it back from get_portfolio and resend it whole (it replaces, it does not merge).',
     inputSchema: {
       ticker: z.string().min(1).max(16).describe('Short handle, unique per instrument (e.g. PSP5). Same fund in two envelopes = two tickers, e.g. PEA:PSP5 / AV:PSP5'),
       name: z.string().min(1).optional().describe('Required for a new instrument; omit to keep the current one'),
@@ -160,6 +190,21 @@ export const upsertInstrumentTool: ToolFactory = (ctx: ServerContext): ToolDef =
       role: z.string().optional().describe('Free role label (e.g. "coeur US")'),
       watch: z.boolean().optional().describe('true = watchlist-only (tracked, not held)'),
       account: z.string().optional().describe('Owning account id (see get_portfolio.accounts) — must already exist'),
+      watch_note: z
+        .object({
+          introduced: z.string().optional().describe('YYYY-MM-DD the piste was first tracked'),
+          intro_price: z.number().nullable().optional().describe('Price on that day — the baseline the thesis is judged against'),
+          thesis: z.string().optional().describe('Why this line is worth watching, in a sentence or two'),
+          entry_condition: z.string().optional().describe('Concrete, verifiable trigger for entering (price level, dated catalyst, fact to confirm)'),
+          review_by: z.string().optional().describe('YYYY-MM-DD decision deadline — past it, conclude enter/extend/drop'),
+          status: z.string().optional().describe('watching | entered | dropped'),
+          log: z
+            .array(z.object({ date: z.string(), note: z.string() }))
+            .optional()
+            .describe('Dated one-liners, newest last — resend the existing ones plus yours (oldest are dropped past 50)'),
+        })
+        .optional()
+        .describe('Watchlist memory for a `watch: true` line. Replaces the stored note wholesale — resend it whole, do not send only your change'),
     },
   },
   handler: (args) =>
@@ -176,6 +221,7 @@ export const upsertInstrumentTool: ToolFactory = (ctx: ServerContext): ToolDef =
         ...(args.role !== undefined && { role: String(args.role) }),
         ...(args.watch !== undefined && { watch: args.watch === true }),
         ...(args.account !== undefined && { account: String(args.account) }),
+        ...(args.watch_note !== undefined && { watchNote: toWatchNote(args.watch_note) }),
       };
       await runner.upsertInstrument(instrument);
       return ok({ upserted: instrument });

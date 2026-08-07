@@ -6,6 +6,7 @@ import { composeReportNote, investmentAuditJob, snapshotsFromData, summaryFromRe
 import { loadConfig } from '../src/config.js';
 import { ClaudeAuth } from '../src/claude.js';
 import { RunnerDb } from '../src/db.js';
+import { composePortfolioJson } from '../src/portfolio.js';
 import type { VaultClient } from '../src/vault.js';
 
 const baseEnv = {
@@ -71,6 +72,37 @@ describe('snapshotsFromData', () => {
     ]);
     expect(snapshotsFromData('{nope', '2026-07-16')).toEqual([]);
     expect(snapshotsFromData('{}', '2026-07-16')).toEqual([]);
+  });
+});
+
+describe('watch notes', () => {
+  it('round-trip through the DB, refuse an unknown ticker, surface as watch_note in portfolio.json', async () => {
+    const db = await tmpDb();
+    db.upsertInstrument({ ticker: 'WSEM', name: 'piste', isin: '', yahooSymbol: '', bucket: '', role: '', watch: 1 });
+    const note = {
+      ticker: 'WSEM',
+      introduced: '2026-08-07',
+      introPrice: 12.3,
+      thesis: 't',
+      entryCondition: 'c',
+      reviewBy: '2026-08-28',
+      status: 'watching',
+      log: [{ date: '2026-08-07', note: 'n' }],
+    };
+    db.upsertWatchNote(note);
+    // Membership lives on the instrument row: a note can't exist without one (FK).
+    expect(() => db.upsertWatchNote({ ...note, ticker: 'GONE' })).toThrow(/FOREIGN KEY/);
+    expect(db.watchNotes()).toEqual([note]);
+    const json = composePortfolioJson(db) as { positions: Array<{ ticker: string; watch_note: unknown }> };
+    expect(json.positions.find((p) => p.ticker === 'WSEM')?.watch_note).toEqual({
+      introduced: '2026-08-07',
+      intro_price: 12.3,
+      thesis: 't',
+      entry_condition: 'c',
+      review_by: '2026-08-28',
+      status: 'watching',
+      log: [{ date: '2026-08-07', note: 'n' }],
+    });
   });
 });
 

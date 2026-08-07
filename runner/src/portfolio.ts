@@ -245,6 +245,7 @@ export function composePortfolioJson(db: RunnerDb): Record<string, unknown> {
   const profile = parse('profile', {}) as Record<string, unknown>;
   const instruments = db.instruments();
   const accounts = db.accounts();
+  const watchNotes = new Map(db.watchNotes().map((n) => [n.ticker, n]));
   const latest = latestByTicker(db.snapshots(), db.transactions());
   const views = positionViews(instruments, db.transactions(), db.snapshots());
   const byTicker = new Map(views.map((v) => [v.ticker, v]));
@@ -267,6 +268,7 @@ export function composePortfolioJson(db: RunnerDb): Record<string, unknown> {
       const p = byTicker.get(i.ticker);
       const held = p?.detenu === true;
       const snap = latest.get(i.ticker);
+      const wn = watchNotes.get(i.ticker);
       return {
         ticker: i.ticker,
         name: i.name,
@@ -280,6 +282,19 @@ export function composePortfolioJson(db: RunnerDb): Record<string, unknown> {
         pru: held && p!.pru !== null ? round3(p!.pru) : null,
         // Pre-collected by the quotes job — the audit agent copies it and only re-fetches gaps.
         quote: snap ? { price: snap.price, currency: snap.currency, as_of: snap.date, source: snap.source } : null,
+        // The audit's watchlist memory (thesis / entry condition / review deadline), when the
+        // line has one — written via upsert_instrument's `watch_note`.
+        watch_note: wn
+          ? {
+              introduced: wn.introduced,
+              intro_price: wn.introPrice,
+              thesis: wn.thesis,
+              entry_condition: wn.entryCondition,
+              review_by: wn.reviewBy,
+              status: wn.status,
+              log: wn.log,
+            }
+          : null,
       };
     }),
     reddit_subs: parse('reddit_subs', []),

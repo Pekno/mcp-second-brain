@@ -37,6 +37,16 @@ CREATE TABLE IF NOT EXISTS transactions (
   fees        REAL NOT NULL DEFAULT 0 CHECK (fees >= 0),
   note        TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS watch_notes (
+  ticker           TEXT PRIMARY KEY REFERENCES instruments(ticker) ON DELETE CASCADE,
+  introduced       TEXT NOT NULL,
+  intro_price      REAL,
+  thesis           TEXT NOT NULL DEFAULT '',
+  entry_condition  TEXT NOT NULL DEFAULT '',
+  review_by        TEXT NOT NULL DEFAULT '',
+  status           TEXT NOT NULL DEFAULT 'watching',
+  log              TEXT NOT NULL DEFAULT '[]'
+);
 CREATE TABLE IF NOT EXISTS snapshots (
   date      TEXT NOT NULL,
   ticker    TEXT NOT NULL,
@@ -134,6 +144,24 @@ export interface Transaction {
   note: string;
 }
 
+/**
+ * The audit's durable memory for one watchlist "piste" — thesis, entry condition and decision
+ * deadline. Membership itself is the instrument's `watch` flag; this row only remembers WHY the
+ * line is watched. Written through the /portfolio/instrument endpoint (the audit agent calls it as
+ * upsert_instrument's `watch_note`), read back into portfolio.json as each position's `watch_note`.
+ */
+export interface WatchNote {
+  ticker: string;
+  introduced: string; // YYYY-MM-DD
+  introPrice: number | null;
+  thesis: string;
+  entryCondition: string;
+  /** YYYY-MM-DD decision deadline — past it, the audit must conclude enter/extend/drop. */
+  reviewBy: string;
+  status: string; // watching | entered | dropped
+  log: Array<{ date: string; note: string }>;
+}
+
 export interface Snapshot {
   date: string; // YYYY-MM-DD
   ticker: string;
@@ -171,6 +199,16 @@ interface TxRow {
   unit_price: number;
   fees: number;
   note: string;
+}
+interface WatchNoteRow {
+  ticker: string;
+  introduced: string;
+  intro_price: number | null;
+  thesis: string;
+  entry_condition: string;
+  review_by: string;
+  status: string;
+  log: string;
 }
 interface JobRunRow {
   id: number;
@@ -289,6 +327,32 @@ export class RunnerDb {
       )
       .run(t);
     return res.changes > 0;
+  }
+
+  watchNotes(): WatchNote[] {
+    const rows = this.db.prepare('SELECT * FROM watch_notes ORDER BY ticker').all() as WatchNoteRow[];
+    return rows.map((r) => ({
+      ticker: r.ticker,
+      introduced: r.introduced,
+      introPrice: r.intro_price,
+      thesis: r.thesis,
+      entryCondition: r.entry_condition,
+      reviewBy: r.review_by,
+      status: r.status,
+      log: JSON.parse(r.log) as WatchNote['log'],
+    }));
+  }
+
+  upsertWatchNote(n: WatchNote): void {
+    this.db
+      .prepare(
+        `INSERT INTO watch_notes (ticker, introduced, intro_price, thesis, entry_condition, review_by, status, log)
+         VALUES (@ticker, @introduced, @introPrice, @thesis, @entryCondition, @reviewBy, @status, @log)
+         ON CONFLICT(ticker) DO UPDATE SET
+           introduced=@introduced, intro_price=@introPrice, thesis=@thesis,
+           entry_condition=@entryCondition, review_by=@reviewBy, status=@status, log=@log`,
+      )
+      .run({ ...n, log: JSON.stringify(n.log) });
   }
 
   snapshots(): Snapshot[] {

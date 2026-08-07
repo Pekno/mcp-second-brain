@@ -1,7 +1,5 @@
-import { promises as fs } from 'node:fs';
-import path from 'node:path';
 import type { Job, JobResult } from './types.js';
-import { runClaude } from '../claude.js';
+import { hasBrainMcp, runClaude, writeBrainMcpConfig } from '../claude.js';
 import type { ClaudeAuth } from '../claude.js';
 import { notify } from '../scheduler.js';
 import type { RunnerConfig } from '../config.js';
@@ -36,31 +34,19 @@ export function dailyBriefingJob(cfg: RunnerConfig, auth: ClaudeAuth): Job {
     jitterMinutes: 0,
     atTime: cfg.BRIEFING_TIME,
     async run(): Promise<JobResult> {
-      if (!cfg.BRAIN_MCP_URL || !cfg.BRAIN_MCP_TOKEN) {
-        return { ok: true, items: 0, message: 'dormant — set BRAIN_MCP_URL and BRAIN_MCP_TOKEN' };
+      if (!hasBrainMcp(cfg)) {
+        return {
+          ok: true,
+          items: 0,
+          message: 'dormant — set BRAIN_MCP_CLIENT_ID/SECRET/ISSUER (or a static BRAIN_MCP_TOKEN)',
+        };
       }
       if (!cfg.NTFY_URL) {
         return { ok: true, items: 0, message: 'dormant — set NTFY_URL (nowhere to push the briefing)' };
       }
 
-      // MCP config on the state volume (holds the bearer, like the other credentials there).
-      const mcpConfigPath = path.join(cfg.STATE_DIR, 'brain-mcp.json');
-      await fs.writeFile(
-        mcpConfigPath,
-        JSON.stringify({
-          mcpServers: {
-            brain: {
-              type: 'http',
-              url: cfg.BRAIN_MCP_URL,
-              headers: { Authorization: `Bearer ${cfg.BRAIN_MCP_TOKEN}` },
-            },
-          },
-        }),
-        { mode: 0o600 },
-      );
-
       const briefing = await runClaude(BRIEFING_PROMPT, cfg, auth, 300_000, {
-        mcpConfigPath,
+        mcpConfigPath: await writeBrainMcpConfig(cfg),
         allowedTools: 'mcp__brain__*',
       });
 

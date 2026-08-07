@@ -27,6 +27,16 @@ interface RunnerPosition {
   quantite: number | null;
   pru: number | null;
   quote: { price: number; currency: string; as_of: string; source: string } | null;
+  /** The audit's watchlist memory on a `detenu: false` line — why it is watched and until when. */
+  watch_note?: {
+    introduced: string;
+    intro_price: number | null;
+    thesis: string;
+    entry_condition: string;
+    review_by: string;
+    status: string;
+    log: { date: string; note: string }[];
+  } | null;
 }
 
 /** A ledger row as returned by the runner (ids included — `editTransaction` targets one). */
@@ -94,6 +104,16 @@ export interface RunnerInstrument {
   watch?: boolean;
   /** Owning account id — the runner rejects one that doesn't exist. */
   account?: string;
+  /** Watchlist memory (why this line is watched, until when) — replaces the stored note wholesale. */
+  watchNote?: {
+    introduced?: string;
+    introPrice?: number | null;
+    thesis?: string;
+    entryCondition?: string;
+    reviewBy?: string;
+    status?: string;
+    log?: { date: string; note: string }[];
+  };
 }
 
 /** A candidate listing for an ISIN — `symbol` is what `upsert_instrument.yahoo_symbol` wants. */

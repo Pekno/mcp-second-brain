@@ -172,6 +172,82 @@ export interface RunClaudeOptions {
   cwd?: string;
 }
 
+type BrainMcpConfig = Pick<
+  RunnerConfig,
+  | 'STATE_DIR'
+  | 'BRAIN_MCP_URL'
+  | 'BRAIN_MCP_TOKEN'
+  | 'BRAIN_MCP_CLIENT_ID'
+  | 'BRAIN_MCP_CLIENT_SECRET'
+  | 'BRAIN_MCP_ISSUER'
+  | 'BRAIN_MCP_RESOURCE'
+>;
+
+/** True when /mcp is reachable at all — either path configured. Jobs stay dormant otherwise. */
+export function hasBrainMcp(cfg: BrainMcpConfig): boolean {
+  const machine = Boolean(cfg.BRAIN_MCP_CLIENT_ID && cfg.BRAIN_MCP_CLIENT_SECRET && cfg.BRAIN_MCP_ISSUER);
+  return Boolean(cfg.BRAIN_MCP_URL) && (machine || Boolean(cfg.BRAIN_MCP_TOKEN));
+}
+
+/**
+ * A bearer for /mcp: minted fresh via client_credentials when those keys are set, else the static
+ * BRAIN_MCP_TOKEN. Minting per run is the point — an access token expires within the hour, so a
+ * pasted one would 401 every night after the first.
+ */
+export async function brainMcpToken(cfg: BrainMcpConfig, fetchImpl: typeof fetch = fetch): Promise<string> {
+  if (!cfg.BRAIN_MCP_CLIENT_ID || !cfg.BRAIN_MCP_CLIENT_SECRET || !cfg.BRAIN_MCP_ISSUER) {
+    return cfg.BRAIN_MCP_TOKEN;
+  }
+  const metaUrl = `${cfg.BRAIN_MCP_ISSUER.replace(/\/$/, '')}/.well-known/openid-configuration`;
+  const metaRes = await fetchImpl(metaUrl);
+  if (!metaRes.ok) throw new Error(`OIDC discovery failed (${metaRes.status}) at ${metaUrl}`);
+  const { token_endpoint: tokenEndpoint } = (await metaRes.json()) as { token_endpoint?: string };
+  if (!tokenEndpoint) throw new Error(`OIDC metadata at ${metaUrl} has no token_endpoint`);
+
+  const body = new URLSearchParams({
+    grant_type: 'client_credentials',
+    client_id: cfg.BRAIN_MCP_CLIENT_ID,
+    client_secret: cfg.BRAIN_MCP_CLIENT_SECRET,
+  });
+  // Audience binding: without it the brain rejects the token when OAUTH_AUDIENCE lists its resource URL.
+  if (cfg.BRAIN_MCP_RESOURCE) body.set('resource', cfg.BRAIN_MCP_RESOURCE);
+  const res = await fetchImpl(tokenEndpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString(),
+  });
+  if (!res.ok) {
+    // The IdP's error body names the cause (grant not enabled, bad secret, unknown resource) — but
+    // never let the secret we just sent ride along into the logs.
+    const detail = (await res.text().catch(() => '')).slice(0, 200);
+    throw new Error(`client_credentials token request failed (${res.status}): ${detail}`);
+  }
+  const { access_token: accessToken } = (await res.json()) as { access_token?: string };
+  if (!accessToken) throw new Error('client_credentials response carried no access_token');
+  log.info('brain /mcp token minted', { clientId: cfg.BRAIN_MCP_CLIENT_ID });
+  return accessToken;
+}
+
+/** Write the brain /mcp client config (holds the bearer, like the other credentials on the state volume); returns its path. */
+export async function writeBrainMcpConfig(cfg: BrainMcpConfig, fetchImpl: typeof fetch = fetch): Promise<string> {
+  const token = await brainMcpToken(cfg, fetchImpl);
+  const mcpConfigPath = path.join(cfg.STATE_DIR, 'brain-mcp.json');
+  await fs.writeFile(
+    mcpConfigPath,
+    JSON.stringify({
+      mcpServers: {
+        brain: {
+          type: 'http',
+          url: cfg.BRAIN_MCP_URL,
+          headers: { Authorization: `Bearer ${token}` },
+        },
+      },
+    }),
+    { mode: 0o600 },
+  );
+  return mcpConfigPath;
+}
+
 export async function runClaude(
   prompt: string,
   cfg: Pick<RunnerConfig, 'CLAUDE_BIN' | 'CLAUDE_MODEL' | 'CLAUDE_ATTEMPTS' | 'CLAUDE_BACKOFF_S'>,

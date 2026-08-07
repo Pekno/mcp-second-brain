@@ -92,9 +92,19 @@ services:
       # Daily enriched briefing (job #2): Claude connects to brain-mcp over MCP and pushes
       # the recap to ntfy. Empty BRIEFING_TIME = job disabled. BRAIN_MCP_TOKEN is a bearer
       # for /mcp — use a dedicated IdP client for the runner and scope it via
-      # TOPIC_SCOPE_BY_AUDIENCE so the recap agent only sees what it should.
+      # TOPIC_SCOPE_BY_AUDIENCE so the recap agent only sees what it should. The URL needs no
+      # setting in-stack (the runner defaults to this same value); the bearer is the only key.
+      # Job #3 also uses it — without it the audit cannot register pistes or keep watch notes.
       BRIEFING_TIME: ${BRIEFING_TIME:-}
       BRAIN_MCP_URL: ${BRAIN_MCP_URL:-http://brain-mcp:8765/mcp}
+      # Preferred: client_credentials — a fresh token per run, so nothing expires between runs.
+      # BRAIN_MCP_RESOURCE must be the brain's PUBLIC OAUTH_RESOURCE (what its `aud` is checked
+      # against), NOT the in-stack BRAIN_MCP_URL above.
+      BRAIN_MCP_CLIENT_ID: ${BRAIN_MCP_CLIENT_ID:-}
+      BRAIN_MCP_CLIENT_SECRET: ${BRAIN_MCP_CLIENT_SECRET:-}
+      BRAIN_MCP_ISSUER: ${BRAIN_MCP_ISSUER:-${OAUTH_ISSUER:-}}
+      BRAIN_MCP_RESOURCE: ${BRAIN_MCP_RESOURCE:-${OAUTH_RESOURCE:-}}
+      # Fallback for a manual test only — expires within the hour.
       BRAIN_MCP_TOKEN: ${BRAIN_MCP_TOKEN:-}
       # Daily investment audit (job #3): Claude web-collects quotes/news/Reddit, analyzes
       # the portfolio from the runner DB, writes the report to the vault. Empty

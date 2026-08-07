@@ -151,6 +151,32 @@ describe('upsert_instrument', () => {
     });
     expect(JSON.parse(calls[0]!.body!).account).toBe('av-life2');
   });
+
+  it("carries a piste's watch_note through, snake_case mapped to the runner's camelCase", async () => {
+    await upsertInstrumentTool(ctx).handler({
+      ticker: 'WSEM',
+      name: 'Piste',
+      watch: true,
+      watch_note: {
+        introduced: '2026-08-07',
+        intro_price: 12.3,
+        thesis: 'thematique X',
+        entry_condition: 'sous 11 EUR',
+        review_by: '2026-08-28',
+        status: 'watching',
+        log: [{ date: '2026-08-07', note: 'introduite' }],
+      },
+    });
+    expect(JSON.parse(calls[0]!.body!).watchNote).toEqual({
+      introduced: '2026-08-07',
+      introPrice: 12.3,
+      thesis: 'thematique X',
+      entryCondition: 'sous 11 EUR',
+      reviewBy: '2026-08-28',
+      status: 'watching',
+      log: [{ date: '2026-08-07', note: 'introduite' }],
+    });
+  });
 });
 
 describe('lookup_instrument', () => {

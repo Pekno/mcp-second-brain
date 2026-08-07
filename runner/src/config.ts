@@ -45,10 +45,34 @@ const schema = z.object({
     .regex(/^([01]?\d|2[0-3]):[0-5]\d$/)
     .or(z.literal(''))
     .default(''),
-  /** brain-mcp's /mcp endpoint — inside the stack: http://brain-mcp:8765/mcp. */
-  BRAIN_MCP_URL: z.string().default(''),
-  /** Bearer for /mcp (a dedicated IdP client for the runner; scope it via TOPIC_SCOPE_BY_AUDIENCE). */
+  /**
+   * brain-mcp's /mcp endpoint. Defaults to the compose service DNS name — the runner only ever
+   * ships alongside it, so the one deployment that matters needs no config here. Override for a
+   * split deployment.
+   */
+  BRAIN_MCP_URL: z.string().default('http://brain-mcp:8765/mcp'),
+  /**
+   * Static bearer for /mcp — the fallback path. Access tokens expire and nothing here refreshes
+   * one, so prefer the client-credentials keys below for an unattended deployment; this stays for
+   * a quick test or an IdP with no machine grant.
+   */
   BRAIN_MCP_TOKEN: z.string().default(''),
+  /**
+   * OAuth client-credentials for /mcp — the unattended path: the runner mints a FRESH token per
+   * run, so nothing expires between audits. Needs a dedicated IdP client with the grant enabled
+   * (Pocket ID: "Client Credentials"). Its token carries `client_id`/`azp`, so the brain's
+   * TOPIC_SCOPE_BY_AUDIENCE can bound what these agents see.
+   */
+  BRAIN_MCP_CLIENT_ID: z.string().default(''),
+  BRAIN_MCP_CLIENT_SECRET: z.string().default(''),
+  /** IdP issuer — the token endpoint is discovered from its OIDC metadata. */
+  BRAIN_MCP_ISSUER: z.string().default(''),
+  /**
+   * RFC 8707 resource the token is audienced to. Must be the brain's OAUTH_RESOURCE (its PUBLIC
+   * URL), which is not BRAIN_MCP_URL: the runner reaches the brain by its in-stack DNS name but
+   * the token's `aud` must match what the brain validates.
+   */
+  BRAIN_MCP_RESOURCE: z.string().default(''),
   /** Daily investment audit (job #3). Empty = job not scheduled. Container-local HH:MM; weekends skip. */
   INVEST_TIME: z
     .string()

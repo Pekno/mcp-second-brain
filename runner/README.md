@@ -75,7 +75,8 @@ OBSIDIAN_API_URL=… OBSIDIAN_API_KEY=… npm run migrate -- --apply
 ## Job #2: daily briefing (enriched recap)
 
 Set `BRIEFING_TIME` (HH:MM, container-local) to schedule it. At that time, Claude connects
-to brain-mcp over MCP (`BRAIN_MCP_URL`, bearer `BRAIN_MCP_TOKEN`), walks the agenda with
+to brain-mcp over MCP (`BRAIN_MCP_URL`, client_credentials via `BRAIN_MCP_CLIENT_ID`/`_SECRET`),
+walks the agenda with
 the brain's own tools (`get_agenda` → `get_note`/`get_related`), and the runner pushes the
 French recap to `NTFY_URL`. Without URL + token the job runs **dormant** (reports "dormant —
 set …", never alerts). Token guidance: create a dedicated client in your IdP for the runner
@@ -95,6 +96,18 @@ only when the pre-collected one is missing or stale), analyzes it all against th
 portfolio, and writes the dated report into the vault (`INVEST_VAULT_FOLDER`, default
 `Finance/Investments`, topic `INVEST_TOPIC_SLUG` — register it via `create_topic` first,
 like the bookmarks topics).
+
+With the brain's MCP credentials set (`BRAIN_MCP_CLIENT_ID`/`_SECRET`/`_ISSUER`/`_RESOURCE` — the
+runner mints a fresh client_credentials token per run, since a pasted access token expires within
+the hour), the run also gets `lookup_instrument` and
+`upsert_instrument` over MCP (watchlist-only writes — ledger writes stay human-gated), so a
+verified new piste is **registered** rather than left as a copy-paste block in the report.
+Each watchlist line carries its own memory in `watch_notes` — thesis, entry condition,
+introduction price, and a `review_by` deadline — written via `upsert_instrument`'s
+`watch_note` and read back on the line in `portfolio.json`. That's what turns a piste into a
+tracked one: every audit restates its price move and what the day's news said about it, and
+once `review_by` passes the agent must conclude enter / extend / drop instead of re-arguing
+the thesis forever. Without the MCP vars the job still runs; the memory just isn't persisted.
 
 The portfolio itself lives in the runner's SQLite DB (`/state/runner.db`) and is managed on
 the dashboard **/portfolio** page: instruments, buy/sell transactions (quantity + PRU are

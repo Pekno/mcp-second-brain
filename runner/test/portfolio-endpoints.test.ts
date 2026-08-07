@@ -188,6 +188,24 @@ describe('portfolio endpoints', () => {
     expect(((await nameless.json()) as { error: string }).error).toContain('needs a name');
   });
 
+  it('registers a piste with its watch_note in one call, and replaces the note on update', async () => {
+    const note = {
+      introduced: '2026-08-07', introPrice: 12.3, thesis: 'thematique X',
+      entryCondition: 'sous 11 EUR', reviewBy: '2026-08-28', status: 'watching',
+      log: [{ date: '2026-08-07', note: 'introduite' }],
+    };
+    expect((await post('/portfolio/instrument', { ticker: 'WSEM', name: 'Piste', watch: true, watchNote: note })).status).toBe(200);
+    expect(db.watchNotes()).toEqual([{ ...note, ticker: 'WSEM' }]);
+
+    // Replace semantics: the caller resends the whole note, log included.
+    const updated = { ...note, status: 'dropped', log: [...note.log, { date: '2026-08-20', note: 'these invalidee' }] };
+    await post('/portfolio/instrument', { ticker: 'WSEM', watchNote: updated });
+    expect(db.watchNotes()[0]).toMatchObject({ status: 'dropped', log: updated.log });
+
+    // Instrument fields the note-only call omitted are untouched (partial merge still applies).
+    expect(db.instruments().find((i) => i.ticker === 'WSEM')).toMatchObject({ name: 'Piste', watch: 1 });
+  });
+
   it('the transaction picker separates the same fund held in two envelopes', async () => {
     await post('/portfolio/account', { id: 'pea-b', label: 'PEA Boursorama', kind: 'pea' });
     await post('/portfolio/account', { id: 'av-b', label: 'AV Spirit 2', kind: 'av' });

@@ -466,6 +466,22 @@ export function buildDashboard(
     watch: z.boolean().optional(),
     /** Owning envelope; must exist so a typo cannot silently orphan a line. */
     account: z.string().optional(),
+    /**
+     * The audit's watchlist memory for this line — why it is watched and until when. Replaces the
+     * stored note wholesale (unlike the fields above): the caller reads the current one off
+     * portfolio.json, so a partial merge would just be a second way to lose the log.
+     */
+    watchNote: z
+      .object({
+        introduced: z.string().default(''),
+        introPrice: z.number().nullable().default(null),
+        thesis: z.string().default(''),
+        entryCondition: z.string().default(''),
+        reviewBy: z.string().default(''),
+        status: z.string().default('watching'),
+        log: z.array(z.object({ date: z.string(), note: z.string() })).default([]),
+      })
+      .optional(),
   });
 
   app.post('/portfolio/instrument', (req: Request, res: Response) => {
@@ -474,7 +490,7 @@ export function buildDashboard(
       res.status(400).json({ error: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ') });
       return;
     }
-    const { ticker: rawTicker, watch, ...fields } = parsed.data;
+    const { ticker: rawTicker, watch, watchNote, ...fields } = parsed.data;
     const ticker = rawTicker.toUpperCase().trim();
     const existing = db.instruments().find((i) => i.ticker === ticker);
     if (!existing && !fields.name) {
@@ -488,7 +504,9 @@ export function buildDashboard(
     const base = existing ?? { ticker, name: '', isin: '', yahooSymbol: '', bucket: '', role: '', watch: 0, account: '' };
     const defined = Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined));
     db.upsertInstrument({ ...base, ...defined, ticker, ...(watch !== undefined && { watch: watch ? 1 : 0 }) });
-    log.info('instrument upserted', { ticker, account: fields.account ?? base.account });
+    // After the instrument: the note's FK needs the row to exist (a new piste registers both at once).
+    if (watchNote) db.upsertWatchNote({ ...watchNote, ticker, log: watchNote.log.slice(-50) });
+    log.info('instrument upserted', { ticker, account: fields.account ?? base.account, note: !!watchNote });
     res.json({ ok: true });
   });
 

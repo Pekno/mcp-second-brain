@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { stringify as yamlStringify } from 'yaml';
 import type { Job, JobResult } from './types.js';
-import { runClaude } from '../claude.js';
+import { hasBrainMcp, runClaude, writeBrainMcpConfig } from '../claude.js';
 import type { ClaudeAuth } from '../claude.js';
 import { normalizeTag } from '../note.js';
 import { notify } from '../scheduler.js';
@@ -107,10 +107,23 @@ export function investmentAuditJob(
       await fs.writeFile(path.join(workDir, 'portfolio.json'), JSON.stringify(portfolio, null, 2), 'utf8');
 
       const prompt = await fs.readFile(path.resolve('prompts/investment-audit.md'), 'utf8');
+      // With /mcp wired, the agent registers verified watchlist pistes itself and keeps their
+      // memory (thesis, entry condition, review deadline) on the line via upsert_instrument's
+      // watch_note — watchlist-only writes; ledger writes stay human-gated. Without it, the
+      // prompt falls back to emitting a copy-paste registration block.
+      const brainMcp = hasBrainMcp(cfg) ? await writeBrainMcpConfig(cfg) : undefined;
+      if (!brainMcp) {
+        // The audit still produces its report — but nothing is registered and no thesis survives
+        // to the next run, which looks like the agent ignoring its own watchlist. Say so.
+        log.warn('audit running without /mcp — set BRAIN_MCP_CLIENT_ID/SECRET/ISSUER to register pistes and keep watch notes');
+      }
       // 30 min: agent-side web collection + analysis is by far the runner's longest run.
       await runClaude(prompt, cfg, auth, 1_800_000, {
         cwd: workDir,
-        allowedTools: 'Read,Write,Glob,WebSearch,WebFetch',
+        mcpConfigPath: brainMcp,
+        allowedTools:
+          'Read,Write,Glob,WebSearch,WebFetch' +
+          (brainMcp ? ',mcp__brain__lookup_instrument,mcp__brain__upsert_instrument' : ''),
       });
 
       const today = now.toISOString().slice(0, 10);
