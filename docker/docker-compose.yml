@@ -99,11 +99,13 @@ services:
       BRIEFING_TIME: ${BRIEFING_TIME:-}
       BRAIN_MCP_URL: ${BRAIN_MCP_URL:-http://brain-mcp:8765/mcp}
       # Preferred: client_credentials — a fresh token per run, so nothing expires between runs.
-      # BRAIN_MCP_RESOURCE must be the brain's PUBLIC OAUTH_RESOURCE (what its `aud` is checked
-      # against), NOT the in-stack BRAIN_MCP_URL above.
       BRAIN_MCP_CLIENT_ID: ${BRAIN_MCP_CLIENT_ID:-}
       BRAIN_MCP_CLIENT_SECRET: ${BRAIN_MCP_CLIENT_SECRET:-}
       BRAIN_MCP_ISSUER: ${BRAIN_MCP_ISSUER:-${OAUTH_ISSUER:-}}
+      # RFC 8707 resource indicator — REQUIRED: `mcp:access` hangs off this API resource, so the
+      # token request must name it or the scope can't resolve (and a scopeless token grants
+      # nothing). Grant the runner's client access to that resource at the IdP, else it answers
+      # access_denied. Same value as the brain's OAUTH_RESOURCE, NOT the in-stack BRAIN_MCP_URL.
       BRAIN_MCP_RESOURCE: ${BRAIN_MCP_RESOURCE:-${OAUTH_RESOURCE:-}}
       # Fallback for a manual test only — expires within the hour.
       BRAIN_MCP_TOKEN: ${BRAIN_MCP_TOKEN:-}

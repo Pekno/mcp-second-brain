@@ -47,6 +47,23 @@ describe('investment-audit job', () => {
     expect(result.message).toContain('weekend');
   });
 
+  it('a refused /mcp token degrades the run instead of failing it', async () => {
+    vi.useFakeTimers({ now: new Date('2026-07-16T19:30:00'), toFake: ['Date'] }); // a Thursday
+    const db = await tmpDb();
+    db.upsertInstrument({ ticker: 'PSP5', name: 'held', isin: '', yahooSymbol: '', bucket: '', role: '', watch: 0 });
+    db.addTransaction({ at: '2026-07-01', ticker: 'PSP5', side: 'buy', quantity: 1, unitPrice: 10, fees: 0, note: '' });
+    const cfg = loadConfig({
+      ...baseEnv,
+      BRAIN_MCP_ISSUER: 'https://auth.invalid',
+      BRAIN_MCP_CLIENT_ID: 'c',
+      BRAIN_MCP_CLIENT_SECRET: 's',
+    } as NodeJS.ProcessEnv);
+    const job = investmentAuditJob(cfg, explodingVault, new ClaudeAuth(cfg.STATE_DIR), db);
+    // The IdP is unreachable, so the token mint throws. The run must still get as far as Claude
+    // (which fails here only because no Claude session is signed in) — NOT die on the token.
+    await expect(job.run()).rejects.toThrow(/Not signed in to Claude/);
+  });
+
   it('runs dormant (ok, no alert) while no position is held', async () => {
     vi.useFakeTimers({ now: new Date('2026-07-16T19:30:00'), toFake: ['Date'] }); // a Thursday
     const db = await tmpDb();

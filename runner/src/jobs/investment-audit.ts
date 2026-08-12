@@ -111,10 +111,21 @@ export function investmentAuditJob(
       // memory (thesis, entry condition, review deadline) on the line via upsert_instrument's
       // watch_note — watchlist-only writes; ledger writes stay human-gated. Without it, the
       // prompt falls back to emitting a copy-paste registration block.
-      const brainMcp = hasBrainMcp(cfg) ? await writeBrainMcpConfig(cfg) : undefined;
-      if (!brainMcp) {
-        // The audit still produces its report — but nothing is registered and no thesis survives
-        // to the next run, which looks like the agent ignoring its own watchlist. Say so.
+      // Registration is an ENHANCEMENT, never a precondition: the report is this job's output, so a
+      // /mcp that is unconfigured — or configured but refusing to mint a token — degrades the run
+      // instead of failing it. (Job #2 is the opposite: there, MCP *is* the job.)
+      let brainMcp: string | undefined;
+      if (hasBrainMcp(cfg)) {
+        try {
+          brainMcp = await writeBrainMcpConfig(cfg);
+        } catch (e) {
+          log.warn('brain /mcp token failed — audit continues, pistes not registered', {
+            error: (e as Error).message.slice(0, 300),
+          });
+        }
+      } else {
+        // Nothing is registered and no thesis survives to the next run, which looks like the agent
+        // ignoring its own watchlist. Say so.
         log.warn('audit running without /mcp — set BRAIN_MCP_CLIENT_ID/SECRET/ISSUER to register pistes and keep watch notes');
       }
       // 30 min: agent-side web collection + analysis is by far the runner's longest run.
