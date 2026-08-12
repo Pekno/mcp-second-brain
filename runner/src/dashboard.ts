@@ -69,12 +69,16 @@ export function buildDashboard(
             signedIn: true,
             obtainedAt: token.obtainedAt,
             hasRefresh: Boolean(token.refreshToken),
+            // A stored token is not a working one: past expiry the run depends on the refresh
+            // succeeding, and when that fails every job reports "Not signed in" while this card
+            // still said "Signed in". Surface it instead of claiming health we haven't verified.
+            expired: token.expiresAt !== undefined && token.expiresAt < Date.now(),
             daysLeft:
               token.expiresAt !== undefined
                 ? Math.floor((token.expiresAt - Date.now()) / 86_400_000)
                 : null,
           }
-        : { signedIn: false, obtainedAt: '', hasRefresh: false, daysLeft: null },
+        : { signedIn: false, obtainedAt: '', hasRefresh: false, expired: false, daysLeft: null },
       ig: igStatus,
     }));
   });
@@ -549,7 +553,7 @@ interface PageState {
   jobs: ReturnType<JobScheduler['snapshot']>;
   /** Recent run history from the DB — the produced-notes list is derived from it. */
   runs: RunRow[];
-  claude: { signedIn: boolean; obtainedAt: string; hasRefresh: boolean; daysLeft: number | null };
+  claude: { signedIn: boolean; obtainedAt: string; hasRefresh: boolean; expired: boolean; daysLeft: number | null };
   ig: { ok: boolean; username?: string; checkedAt?: string };
 }
 
@@ -587,6 +591,7 @@ function health(s: PageState): { level: 'ok' | 'warn' | 'bad'; title: string; de
   }
   const issues: string[] = [];
   if (!s.claude.signedIn) issues.push('Claude not connected');
+  else if (s.claude.expired) issues.push('Claude token expired');
   else if (!s.claude.hasRefresh && s.claude.daysLeft !== null && s.claude.daysLeft <= 14)
     issues.push('Claude session expiring soon');
   if (!s.ig.ok) issues.push('Instagram not connected');
@@ -900,14 +905,18 @@ function renderPage(s: PageState): string {
 
   // Claude card body
   const c = s.claude;
-  const cWarn = c.signedIn && !c.hasRefresh && c.daysLeft !== null && c.daysLeft <= 14;
-  const cExpText = c.hasRefresh
-    ? 'Session auto-refreshes before each run.'
-    : c.daysLeft !== null
-      ? cWarn
-        ? `Expires in ${c.daysLeft} day(s) — reconnect soon to avoid interruption.`
-        : `Token expires in ${c.daysLeft} day(s).`
-      : 'Long-lived token (~1 year from issue).';
+  const cWarn = c.signedIn && (c.expired || (!c.hasRefresh && c.daysLeft !== null && c.daysLeft <= 14));
+  const cExpText = c.expired
+    ? c.hasRefresh
+      ? 'Access token expired — each run refreshes it; if jobs report "Not signed in", the refresh is being refused and you need to sign in again.'
+      : 'Token expired — sign in again.'
+    : c.hasRefresh
+      ? 'Session auto-refreshes before each run.'
+      : c.daysLeft !== null
+        ? cWarn
+          ? `Expires in ${c.daysLeft} day(s) — reconnect soon to avoid interruption.`
+          : `Token expires in ${c.daysLeft} day(s).`
+        : 'Long-lived token (~1 year from issue).';
   const guarded = s.credsAllowed ? '' : ' guarded';
   const guardNote = s.credsAllowed ? '' : `<div class="guard">${GUARD_TEXT}</div>`;
 

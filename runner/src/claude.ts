@@ -140,7 +140,9 @@ export class ClaudeAuth {
             client_id: OAUTH_CLIENT_ID,
           }),
         });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        // Carry the provider's body: "HTTP 400" alone can't distinguish an expired/rotated
+        // refresh token (invalid_grant → sign in again) from a malformed request (our bug).
+        if (!res.ok) throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
         const data = (await res.json()) as { access_token: string; refresh_token?: string; expires_in?: number };
         const next: StoredToken = {
           accessToken: data.access_token,
