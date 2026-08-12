@@ -157,7 +157,16 @@ export function investmentAuditJob(
 
       // Deliberate clobber: a same-day "Run now" replaces the day's report.
       const notePath = `${cfg.INVEST_VAULT_FOLDER}/${today}_audit.md`;
-      await vault.putNote(notePath, composeReportNote(report, today, cfg.INVEST_TOPIC_SLUG));
+      try {
+        await vault.putNote(notePath, composeReportNote(report, today, cfg.INVEST_TOPIC_SLUG));
+      } catch (e) {
+        // Bare "fetch failed" here reads as if the whole audit died, when in fact the expensive
+        // part succeeded and only the delivery failed. Name the endpoint and where the report is.
+        throw new Error(
+          `vault write failed for ${notePath} (${(e as Error).message}) — the report IS written, ` +
+            `at ${path.join(workDir, 'reports', `${today}.md`)}; check the Obsidian Local REST API is reachable`,
+        );
+      }
       log.info('audit note written', { note: notePath });
       await notify(
         { url: cfg.NTFY_URL, token: cfg.NTFY_TOKEN },
