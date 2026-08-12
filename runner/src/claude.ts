@@ -248,6 +248,24 @@ export async function writeBrainMcpConfig(cfg: BrainMcpConfig, fetchImpl: typeof
   return mcpConfigPath;
 }
 
+/**
+ * What actually went wrong, from a failed execFile. Both streams are included on purpose: the CLI
+ * puts usage limits and auth failures on STDOUT, while STDERR carries benign warnings — so
+ * preferring stderr (as this once did) reported "no stdin data received" and hid the real cause.
+ */
+export function describeClaudeFailure(
+  err: { code?: number | string; killed?: boolean; stdout?: string; stderr?: string; message: string },
+  timeoutMs: number,
+): string {
+  const status = err.killed
+    ? `timed out after ${timeoutMs}ms`
+    : err.code !== undefined
+      ? `exit ${err.code}`
+      : '';
+  const detail = [status, err.stdout?.trim(), err.stderr?.trim()].filter(Boolean).join(' · ');
+  return `claude failed: ${(detail || err.message).slice(0, 500)}`;
+}
+
 export async function runClaude(
   prompt: string,
   cfg: Pick<RunnerConfig, 'CLAUDE_BIN' | 'CLAUDE_MODEL' | 'CLAUDE_ATTEMPTS' | 'CLAUDE_BACKOFF_S'>,
@@ -275,21 +293,22 @@ export async function runClaude(
   let lastErr = '';
   for (let attempt = 1; attempt <= cfg.CLAUDE_ATTEMPTS; attempt++) {
     try {
-      const { stdout } = await execFileP(cfg.CLAUDE_BIN, args, {
+      const run = execFileP(cfg.CLAUDE_BIN, args, {
         env,
         cwd: opts.cwd ?? os.homedir(), // neutral cwd by default: no CLAUDE.md auto-discovery
         timeout: timeoutMs,
         maxBuffer: 10 * 1024 * 1024,
         encoding: 'utf8',
       });
+      // Nothing is ever piped in (the prompt rides on -p), so close stdin instead of leaving the
+      // CLI to wait 3s and warn about it on every single run.
+      run.child.stdin?.end();
+      const { stdout } = await run;
       const out = stdout.trim();
       if (out) return out;
       lastErr = 'claude exited 0 with empty output';
     } catch (e) {
-      const err = e as { code?: number; stdout?: string; stderr?: string; message: string };
-      // The CLI often reports the real failure (usage limits, overload) on STDOUT.
-      const detail = err.stderr?.trim() || err.stdout?.trim() || err.message;
-      lastErr = `claude failed: ${detail.slice(0, 300)}`;
+      lastErr = describeClaudeFailure(e as Parameters<typeof describeClaudeFailure>[0], timeoutMs);
     }
     if (attempt < cfg.CLAUDE_ATTEMPTS) {
       const backoffMs = cfg.CLAUDE_BACKOFF_S * 1000 * 2 ** (attempt - 1);

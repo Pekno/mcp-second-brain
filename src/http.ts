@@ -5,7 +5,6 @@ import { parseScopeRoots, scopeContext, type ServerContext } from './context.js'
 import { createServer } from './server.js';
 import { buildGraph, topicResources, agendaView, UI_HTML, UI_DENIED_HTML } from './ui.js';
 import { createVerifier, type TokenVerifier } from './oauth.js';
-import { parseScopeByAudience } from './config.js';
 import { createUiAuth, type UiAuth } from './uiauth.js';
 import { log } from './logging.js';
 
@@ -48,8 +47,6 @@ interface HttpAuth {
   metadataUrl?: string;
   /** Browser sign-in for /ui, run as the first client-id audience; unset = bearer-only dashboard. */
   ui?: UiAuth;
-  /** Optional audience → topic-scope map (TOPIC_SCOPE_BY_AUDIENCE) for claimless IdPs. */
-  scopeByAud?: Record<string, string>;
 }
 
 function sendJson(res: ServerResponse, status: number, payload: unknown): void {
@@ -76,27 +73,34 @@ async function verifyBearer(auth: HttpAuth, authHeader: string | undefined): Pro
   return auth.verifier ? auth.verifier.verify(token) : null;
 }
 
+/** OAuth scope granting access: bare `mcp:access` = the whole brain, `mcp:access:<root>` = a subtree. */
+const ACCESS_SCOPE = 'mcp:access';
+
 /**
  * Managed-connection scope for a verified token. A `topic_scope` claim wins: absent = fall through,
  * a string is parsed as scope roots, any other shape is fail-safe — an empty view, never full
- * access. Without the claim, TOPIC_SCOPE_BY_AUDIENCE maps the token's client identity to a scope
- * — the path for IdPs whose access tokens can't carry custom claims (e.g. Pocket ID). The client
- * is looked for in `aud` (plain login tokens are audienced to the client) AND in the RFC 9068
- * `client_id` / OIDC `azp` claims — with an RFC 8707 issuer the aud is the resource URL, identical
- * for every client, so only those claims still name the client. Several matches union their roots.
- * No claim and no mapped identity = unscoped.
+ * access. Otherwise the token's own OAuth `scope` decides, and it decides everything: bare
+ * `mcp:access` is the global grant (unscoped), each `mcp:access:<root>` grants that topic subtree
+ * (several union), and a token carrying NEITHER gets an empty view — no scope, no access. WHICH
+ * client may hold which scope is the IdP's call (Pocket ID: permissions on the Brain MCP API
+ * resource, granted per client), never a map in this server's env.
  */
-function tokenScopeRoots(payload: JWTPayload, scopeByAud: Record<string, string> | undefined): string[] | undefined {
+function tokenScopeRoots(payload: JWTPayload): string[] | undefined {
   const claim = payload['topic_scope'];
   if (claim !== undefined) {
     return typeof claim === 'string' ? parseScopeRoots(claim) : [];
   }
-  if (!scopeByAud) return undefined;
-  const auds = Array.isArray(payload.aud) ? payload.aud : payload.aud ? [payload.aud] : [];
-  const ids = [payload['client_id'], payload['azp']].filter((v): v is string => typeof v === 'string');
-  const mapped = [...auds, ...ids].filter((a) => a in scopeByAud);
-  if (mapped.length === 0) return undefined;
-  return [...new Set(mapped.flatMap((a) => parseScopeRoots(scopeByAud[a]!) ?? []))];
+  const scope = payload['scope'];
+  const values = typeof scope === 'string' ? scope.split(/\s+/) : [];
+  if (values.includes(ACCESS_SCOPE)) return undefined;
+  return [
+    ...new Set(
+      values
+        .filter((s) => s.startsWith(`${ACCESS_SCOPE}:`))
+        .map((s) => s.slice(ACCESS_SCOPE.length + 1))
+        .filter(Boolean),
+    ),
+  ];
 }
 
 /**
@@ -229,7 +233,7 @@ async function handle(
         return;
       }
       // The jobs link renders only when the viewer could actually open /ui/runner: unscoped view.
-      const unscoped = session ? session.roots === undefined : tokenScopeRoots(payload!, auth.scopeByAud) === undefined;
+      const unscoped = session ? session.roots === undefined : tokenScopeRoots(payload!) === undefined;
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(ctx.config.RUNNER_URL && unscoped ? UI_HTML.replace('<!--NAV_TABS-->', RUNNER_TABS_HTML) : UI_HTML);
       return;
@@ -257,7 +261,7 @@ async function handle(
           unauthorized(res, auth);
           return;
         }
-        granted = tokenScopeRoots(payload, auth.scopeByAud);
+        granted = tokenScopeRoots(payload);
       }
       // Optional ?scope= narrows the dashboard within the granted scope (never widens it).
       const uiCtx = scopeContext(ctx, narrowScope(granted, url.searchParams.get('scope')));
@@ -312,9 +316,9 @@ async function handle(
     sessionIdGenerator: undefined,
     enableJsonResponse: true,
   });
-  // A token carrying a `topic_scope` claim (or a mapped audience) gets a managed view — scoped
-  // store, registry, instructions, tools — rebuilt per request since the server is per-request anyway.
-  const server = createServer(scopeContext(ctx, tokenScopeRoots(payload, auth.scopeByAud)));
+  // A token carrying an `mcp:access:<root>` scope (or a `topic_scope` claim) gets a managed view —
+  // scoped store, registry, instructions, tools — rebuilt per request since the server is too.
+  const server = createServer(scopeContext(ctx, tokenScopeRoots(payload)));
   res.on('close', () => {
     void transport.close();
     void server.close();
@@ -327,7 +331,6 @@ async function handle(
 function buildAuth(ctx: ServerContext): HttpAuth {
   const { config } = ctx;
   const auth: HttpAuth = {};
-  auth.scopeByAud = parseScopeByAudience(config.TOPIC_SCOPE_BY_AUDIENCE);
   if (config.OAUTH_ISSUER && config.OAUTH_RESOURCE) {
     auth.verifier = createVerifier({
       issuer: config.OAUTH_ISSUER,
@@ -364,9 +367,9 @@ function buildAuth(ctx: ServerContext): HttpAuth {
         issuer: config.OAUTH_ISSUER,
         clientIds: uiClientIds,
         redirectUri: `${new URL(config.OAUTH_RESOURCE).origin}/ui/callback`,
-        // Same scope derivation as a /mcp bearer: topic_scope claim, else the audience map —
-        // the session sees exactly what this client's /mcp connection sees.
-        scopeOf: (payload) => tokenScopeRoots(payload, auth.scopeByAud),
+        // Same scope derivation as a /mcp bearer (the login's granted scopes are merged in by
+        // uiauth) — the session sees exactly what this client's /mcp connection sees.
+        scopeOf: tokenScopeRoots,
       });
     }
   }

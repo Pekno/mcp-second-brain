@@ -60,7 +60,7 @@ read-only and follows one rule: **MCP access = UI access**. Browsers sign in thr
 provider as the **same client** `/mcp` trusts — the first client id listed in `OAUTH_AUDIENCE`
 ([`src/uiauth.ts`](src/uiauth.ts); add `<OAUTH_RESOURCE origin>/ui/callback` as an additional
 callback URL on that client at the IdP). The session's topic scope is derived from the verified
-token exactly like a `/mcp` bearer's (`topic_scope` claim, else `TOPIC_SCOPE_BY_AUDIENCE`), so the
+token exactly like a `/mcp` bearer's (granted `mcp:access:*` scopes, or a `topic_scope` claim), so the
 dashboard shows what that client's MCP connection sees; `?scope=` can only narrow it. If
 `OAUTH_AUDIENCE` holds no client id (the RFC 8707 resource-URL default), the `/ui/api/*` endpoints
 accept only an OAuth bearer token.
@@ -86,33 +86,29 @@ see the `work` topic. The scoped connection behaves as if nothing else exists: t
 agenda, notes and tags are all contained, and adapters no in-scope topic routes are unusable
 (details in `CLAUDE.md` invariant #6, tests in [`test/scope.test.ts`](test/scope.test.ts)).
 
-Over http the scope comes from the verified **access token**, via one of two mechanisms:
+Over http the scope comes from the verified **access token** — nothing about it is configured in
+this server's `.env`, the IdP owns the whole mapping:
 
-- **Full version — `topic_scope` claim** (preferred when your IdP supports it): have the provider
-  stamp a `topic_scope` claim (comma-separated topic slugs, descendants included) on that client's
-  **access tokens** — e.g. one OAuth client per persona, each with its own claim value. No claim =
-  unscoped; a malformed claim fails safe to an *empty* view. Requires an IdP with claim mappers on
-  access tokens; since claims can also be mapped per **user or group**, this version can scope by
-  who logs in, not just which client connects.
+- **OAuth scope — `mcp:access[:<root>]`** (the normal path): bare `mcp:access` is the global grant
+  (unscoped); `mcp:access:work` pins every token that client mints to the `work` subtree, and
+  several `mcp:access:*` scopes union. **A token with neither gets an empty view** — no scope, no
+  access, so a client that was never granted anything can't read a thing. Because the IdP decides
+  which client (and, where it supports per-user/group consent, which person) may hold which scope,
+  adding a managed connection never touches the brain's config.
 
-- **Simple/degraded version — audience map** (works with ANY OIDC provider): if your IdP cannot
-  put custom claims in access tokens, map the token **audience** (`aud`, usually the client id —
-  present in every access token) to a scope via `TOPIC_SCOPE_BY_AUDIENCE`. Per-client only (all
-  users of a mapped client get the same scope), and the mapping lives in the brain's `.env` rather
-  than the IdP — but the containment is identical, and `aud` is signature-verified so a client
-  can't opt out. A `topic_scope` claim, when present, still wins over the map.
+- **`topic_scope` claim** (any IdP with claim mappers on access tokens — Keycloak, Authentik,
+  Zitadel, Auth0): a comma-separated list of topic slugs, descendants included. It wins over the
+  scopes; a malformed claim fails safe to an *empty* view.
 
-  Access-token custom-claim support at a glance: Keycloak ✅ (protocol mappers) · Authentik ✅
-  (property mappings) · Zitadel ✅ (actions) · Auth0 ✅ (actions) · **Pocket ID ❌** (custom
-  claims reach only the ID token/userinfo; its access tokens carry just
-  `iss`/`sub`/`aud`/`exp`/`scope`) → use the audience map.
-
-  **Pocket ID walkthrough** (audience map):
-  1. In Pocket ID, create a second OIDC client (e.g. *Claude Work*) with the same redirect URI.
-  2. Add its client id to `OAUTH_AUDIENCE` (comma-separated, next to your existing client).
-  3. Set `TOPIC_SCOPE_BY_AUDIENCE={"<work-client-id>":"work"}` in `.env` and redeploy.
+  **Pocket ID walkthrough** (scopes; it has no access-token claim mappers):
+  1. On the *Brain MCP* API resource, add a permission/scope named `mcp:access:work` (next to the
+     `mcp:access` your existing clients hold — every client needs one or the other, machine clients
+     included, or its tokens open an empty brain).
+  2. Create a second OIDC client (e.g. *Claude Work*) with the same redirect URI, and grant it
+     that scope (and *only* that one).
+  3. Add its client id to `OAUTH_AUDIENCE` (comma-separated) if you also want `/ui` sign-in as it.
   4. Connect the work machine through that client — every token it mints is scoped to `work`;
-     your personal client's tokens (unmapped `aud`) stay unscoped.
+     your personal client's tokens stay unscoped.
 
 - **stdio**: set `TOPIC_SCOPE=work` in the env of the MCP client config that spawns the server.
 - **dashboard**: the signed-in session carries the scope its token maps to (see above);
@@ -158,7 +154,6 @@ OAUTH_RESOURCE=https://brain.<your-domain>/mcp   # this server's public https UR
 OBSIDIAN_API_URL=http://<host>:27123             # your Obsidian's Local REST API
 OBSIDIAN_API_KEY=<key from the plugin>           # the key shown in the plugin's settings
 # OAUTH_AUDIENCE=<client id(s)>                    # also drives /ui sign-in (first client id)
-# TOPIC_SCOPE_BY_AUDIENCE={"<work-client-id>":"work"}  # managed connections (optional; see below)
 # RUNNER_URL=http://brain-runner:8766              # /ui/runner proxy (compose defaults this; empty = off)
 # BRAIN_MCP_IMAGE=ghcr.io/<owner>/second-brain-mcp:latest   # override if your namespace differs
 # + PAPERLESS_* / GITHUB_* / IMMICH_* for the adapters you use

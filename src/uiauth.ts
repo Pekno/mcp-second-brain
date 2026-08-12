@@ -9,9 +9,9 @@ import { log } from './logging.js';
  * the first by default, `?client=` picks another): MCP access and UI access are one grant, never
  * two. A browser can't present a bearer token, so the dashboard redirects to the IdP, exchanges
  * the code, verifies the ID token with the issuer's JWKS, then holds an HMAC-signed session
- * cookie. The topic scope is derived from the verified token (TOPIC_SCOPE_BY_AUDIENCE /
- * `topic_scope` claim) at login and sealed into the session — the same view that client gets on
- * `/mcp`; `?scope=` can only narrow it. Which PERSON may sign in as which client is the IdP's
+ * cookie. The topic scope is derived from the verified token (the login's granted `mcp:access:*`
+ * scopes / a `topic_scope` claim) at login and sealed into the session — the same view that client
+ * gets on `/mcp`; `?scope=` can only narrow it. Which PERSON may sign in as which client is the IdP's
  * call (e.g. Pocket ID allowed-user-groups per client) — that's where the managed/full split is
  * actually enforced.
  *
@@ -188,13 +188,17 @@ export function createUiAuth(settings: UiAuthSettings, deps: UiAuthDeps = {}): U
         log.warn('ui login: token exchange failed', { status: res.status, detail });
         return null;
       }
-      const tokens = (await res.json()) as { id_token?: string };
+      const tokens = (await res.json()) as { id_token?: string; scope?: string };
       const payload = tokens.id_token ? await verifier.verify(tokens.id_token) : null;
       if (!payload) {
         log.warn('ui login: id_token missing or invalid');
         return null;
       }
-      const roots = settings.scopeOf(payload);
+      // Scopes ride the access token, never the ID token — merge the granted `scope` from the
+      // token response (straight from the IdP over TLS) so scopeOf sees what a /mcp bearer carries.
+      const roots = settings.scopeOf(
+        typeof tokens.scope === 'string' ? { ...payload, scope: tokens.scope } : payload,
+      );
       const session = seal(secret, { s: roots ?? null, exp: epoch() + SESSION_TTL_S });
       return {
         location: `/ui${typeof flow.ret === 'string' ? flow.ret : ''}`,

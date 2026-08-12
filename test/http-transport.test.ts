@@ -146,7 +146,7 @@ describe('managed connections (topic_scope)', () => {
     expect(await listTopicSlugs(scoped)).toEqual(['work', 'work/proj']);
   });
 
-  it('a token without the claim stays unscoped', async () => {
+  it('a token with the global mcp:access grant and no claim stays unscoped', async () => {
     seed();
     expect(await listTopicSlugs(validToken)).toEqual(['personal', 'work', 'work/proj']);
   });
@@ -157,58 +157,31 @@ describe('managed connections (topic_scope)', () => {
     expect(await listTopicSlugs(broken)).toEqual([]);
   });
 
-  it('TOPIC_SCOPE_BY_AUDIENCE scopes claimless tokens by their aud (Pocket ID path)', async () => {
-    // Rebuild the server with an audience → scope map (the default-minted aud is oidc.resource).
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    const registry = new AdapterRegistry();
-    const store = new TopicStore(':memory:', registry);
-    const { config } = loadConfig({
-      DATA_DIR: './data',
-      MCP_TRANSPORT: 'http',
-      OAUTH_ISSUER: oidc.issuer,
-      OAUTH_RESOURCE: oidc.resource,
-      TOPIC_SCOPE_BY_AUDIENCE: JSON.stringify({ [oidc.resource]: 'work' }),
-    } as NodeJS.ProcessEnv);
-    ctx = { config: { ...config, MCP_HTTP_PORT: 0 }, registry, store, now: () => NOW };
-    server = await startHttpServer(ctx);
-    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  it('an mcp:access:<root> OAuth scope scopes the connection (no server-side map)', async () => {
+    // The IdP decides which client holds which scope — nothing here is configured per client.
     seed();
-
-    // Claimless token: scoped via the aud map.
-    expect(await listTopicSlugs(validToken)).toEqual(['work', 'work/proj']);
-    // An explicit topic_scope claim still wins over the map.
-    const claimed = await oidc.mint({ claims: { topic_scope: 'personal' } });
+    const scoped = await oidc.mint({ claims: { scope: 'openid profile mcp:access:work' } });
+    expect(await listTopicSlugs(scoped)).toEqual(['work', 'work/proj']);
+    // Several grants union; the bare scope is the global grant.
+    const both = await oidc.mint({ claims: { scope: 'mcp:access:work mcp:access:personal' } });
+    expect(await listTopicSlugs(both)).toEqual(['personal', 'work', 'work/proj']);
+    const full = await oidc.mint({ claims: { scope: 'openid mcp:access' } });
+    expect(await listTopicSlugs(full)).toEqual(['personal', 'work', 'work/proj']);
+    // A topic_scope claim still wins over the scopes when an IdP can mint one.
+    const claimed = await oidc.mint({ claims: { scope: 'mcp:access:work', topic_scope: 'personal' } });
     expect(await listTopicSlugs(claimed)).toEqual(['personal']);
   });
 
-  it('TOPIC_SCOPE_BY_AUDIENCE also matches the RFC 9068 client_id / azp claims', async () => {
-    // RFC 8707 issuers (Pocket ID ≥2.x) audience tokens to the resource URL — identical for every
-    // client — so the map must find the client in client_id/azp instead. Keyed on a client id the
-    // aud never contains: only those claims can match.
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    const registry = new AdapterRegistry();
-    const store = new TopicStore(':memory:', registry);
-    const { config } = loadConfig({
-      DATA_DIR: './data',
-      MCP_TRANSPORT: 'http',
-      OAUTH_ISSUER: oidc.issuer,
-      OAUTH_RESOURCE: oidc.resource,
-      TOPIC_SCOPE_BY_AUDIENCE: JSON.stringify({ 'work-client': 'work' }),
-    } as NodeJS.ProcessEnv);
-    ctx = { config: { ...config, MCP_HTTP_PORT: 0 }, registry, store, now: () => NOW };
-    server = await startHttpServer(ctx);
-    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  it('no mcp:access scope = no access (empty view), whatever the token otherwise says', async () => {
     seed();
-
-    const viaClientId = await oidc.mint({ claims: { client_id: 'work-client' } });
-    expect(await listTopicSlugs(viaClientId)).toEqual(['work', 'work/proj']);
-    const viaAzp = await oidc.mint({ claims: { azp: 'work-client' } });
-    expect(await listTopicSlugs(viaAzp)).toEqual(['work', 'work/proj']);
-    // A token naming no mapped client (aud = resource only) stays unscoped.
-    expect(await listTopicSlugs(validToken)).toEqual(['personal', 'work', 'work/proj']);
-    // A non-string client_id can never match (fail-safe against claim-shape surprises).
-    const weird = await oidc.mint({ claims: { client_id: ['work-client'] } });
-    expect(await listTopicSlugs(weird)).toEqual(['personal', 'work', 'work/proj']);
+    const bare = await oidc.mint({ claims: { scope: 'openid profile email' } });
+    expect(await listTopicSlugs(bare)).toEqual([]);
+    // A non-string scope claim grants nothing either (fail-safe against shape surprises).
+    const weird = await oidc.mint({ claims: { scope: ['mcp:access'] } });
+    expect(await listTopicSlugs(weird)).toEqual([]);
+    // …and a near-miss scope name is not the grant.
+    const typo = await oidc.mint({ claims: { scope: 'mcp:accessible' } });
+    expect(await listTopicSlugs(typo)).toEqual([]);
   });
 
   it('?scope= narrows /ui/api/graph to the scoped subtree', async () => {

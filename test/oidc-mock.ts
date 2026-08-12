@@ -23,13 +23,18 @@ export interface OidcMock {
   close(): Promise<void>;
 }
 
-export async function startOidcMock(): Promise<OidcMock> {
+/**
+ * @param grants client id → scopes the IdP grants that client on top of what it requested (an API
+ *   resource's pre-authorized permissions, e.g. `mcp:access:work`). Returned as the token
+ *   response's `scope`, which is where the browser flow reads them from.
+ */
+export async function startOidcMock(grants: Record<string, string> = {}): Promise<OidcMock> {
   const { publicKey, privateKey } = await generateKeyPair('RS256');
   const jwk = { ...(await exportJWK(publicKey)), kid: 'test', alg: 'RS256', use: 'sig' };
   let issuer = '';
 
   // Issued authorization codes → what /authorize recorded, for /token to check the PKCE proof.
-  const codes = new Map<string, { challenge: string; clientId: string; redirectUri: string }>();
+  const codes = new Map<string, { challenge: string; clientId: string; redirectUri: string; scope: string }>();
 
   const mintIdToken = (clientId: string): Promise<string> =>
     new SignJWT({ sub: 'test-user' })
@@ -65,6 +70,7 @@ export async function startOidcMock(): Promise<OidcMock> {
         challenge: url.searchParams.get('code_challenge') ?? '',
         clientId: url.searchParams.get('client_id') ?? '',
         redirectUri: url.searchParams.get('redirect_uri') ?? '',
+        scope: url.searchParams.get('scope') ?? '',
       });
       const back = new URL(url.searchParams.get('redirect_uri') ?? '');
       back.searchParams.set('code', code);
@@ -98,6 +104,7 @@ export async function startOidcMock(): Promise<OidcMock> {
             JSON.stringify({
               access_token: 'test-access-token',
               token_type: 'Bearer',
+              scope: [rec.scope, grants[rec.clientId]].filter(Boolean).join(' '),
               id_token: await mintIdToken(rec.clientId),
             }),
           );
@@ -118,7 +125,8 @@ export async function startOidcMock(): Promise<OidcMock> {
     issuer,
     resource,
     mint: ({ issuer: iss = issuer, expSeconds = 3600, audience = resource, claims = {} } = {}) => {
-      let jwt = new SignJWT({ scope: 'openid', ...claims })
+      // Default = a client granted the global `mcp:access`; override `scope` for the scoped cases.
+      let jwt = new SignJWT({ scope: 'openid mcp:access', ...claims })
         .setProtectedHeader({ alg: 'RS256', kid: 'test' })
         .setIssuer(iss)
         .setIssuedAt()

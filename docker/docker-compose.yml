@@ -27,9 +27,9 @@ services:
       OAUTH_JWKS_URI: ${OAUTH_JWKS_URI:-}
       # /ui dashboard: no extra keys — browser sign-in runs as the first client id in
       # OAUTH_AUDIENCE (add <OAUTH_RESOURCE origin>/ui/callback to that client at the IdP).
-      # Managed connections: map token audience (client id) → topic scope, JSON — e.g.
-      # {"<work-client-id>":"work"}. See DEPLOY.md. (TOPIC_SCOPE itself is stdio-only — not listed.)
-      TOPIC_SCOPE_BY_AUDIENCE: ${TOPIC_SCOPE_BY_AUDIENCE:-}
+      # Access + managed connections need no key here: every OIDC client must hold an `mcp:access`
+      # (global) or `mcp:access:<topic-root>` (scoped) grant at the IdP, else its tokens see
+      # nothing. See DEPLOY.md. (TOPIC_SCOPE itself is stdio-only — not listed.)
       # brain-runner ops dashboard proxied at /ui/runner (unscoped /ui sessions only) —
       # same-stack DNS name; empty disables the proxy (and hides the JOBS link).
       # RUNNER_URL also enables the `runner` adapter (gather-only portfolio search).
@@ -52,6 +52,7 @@ services:
       NTFY_URL: ${NTFY_URL:-}
       NTFY_TOKEN: ${NTFY_TOKEN:-}
       DIGEST_TIME: ${DIGEST_TIME:-}
+      LOG_LEVEL: ${LOG_LEVEL:-info} # debug | info | warn | error — JSON lines on stderr
       TZ: ${TZ:-Europe/Paris}
     volumes:
       - ./data:/data # DATA_DIR — holds topics.db; must persist across restarts
@@ -91,8 +92,8 @@ services:
       NTFY_TOKEN: ${NTFY_TOKEN:-}
       # Daily enriched briefing (job #2): Claude connects to brain-mcp over MCP and pushes
       # the recap to ntfy. Empty BRIEFING_TIME = job disabled. BRAIN_MCP_TOKEN is a bearer
-      # for /mcp — use a dedicated IdP client for the runner and scope it via
-      # TOPIC_SCOPE_BY_AUDIENCE so the recap agent only sees what it should. The URL needs no
+      # for /mcp — use a dedicated IdP client for the runner and give it an `mcp:access:<root>`
+      # scope (required, and it bounds what the recap agent sees). The URL needs no
       # setting in-stack (the runner defaults to this same value); the bearer is the only key.
       # Job #3 also uses it — without it the audit cannot register pistes or keep watch notes.
       BRIEFING_TIME: ${BRIEFING_TIME:-}

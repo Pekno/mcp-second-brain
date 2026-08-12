@@ -60,8 +60,8 @@ const schema = z.object({
   /**
    * OAuth client-credentials for /mcp — the unattended path: the runner mints a FRESH token per
    * run, so nothing expires between audits. Needs a dedicated IdP client with the grant enabled
-   * (Pocket ID: "Client Credentials"). Its token carries `client_id`/`azp`, so the brain's
-   * TOPIC_SCOPE_BY_AUDIENCE can bound what these agents see.
+   * (Pocket ID: "Client Credentials"). That client MUST hold an `mcp:access[:<root>]` scope or the
+   * brain answers with an empty view; the `:<root>` form bounds what these agents see.
    */
   BRAIN_MCP_CLIENT_ID: z.string().default(''),
   BRAIN_MCP_CLIENT_SECRET: z.string().default(''),

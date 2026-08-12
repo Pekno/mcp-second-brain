@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { dailyBriefingJob } from '../src/jobs/daily-briefing.js';
 import { loadConfig } from '../src/config.js';
-import { brainMcpToken, ClaudeAuth, hasBrainMcp } from '../src/claude.js';
+import { brainMcpToken, ClaudeAuth, describeClaudeFailure, hasBrainMcp } from '../src/claude.js';
 
 const baseEnv = {
   OBSIDIAN_API_URL: 'https://vault.example:27124',
@@ -83,6 +83,30 @@ describe('daily-briefing job', () => {
         : ({ ok: false, status: 400, text: async () => '{"error":"unauthorized_client"}' } as Response)) as unknown as typeof fetch;
     await expect(brainMcpToken(refusing, denies)).rejects.toThrow(/unauthorized_client/);
     await expect(brainMcpToken(refusing, denies)).rejects.not.toThrow(/s3cret/);
+  });
+
+  it('reports the real claude failure instead of a benign stderr warning', () => {
+    // The regression: a harmless stderr notice used to win over the actual cause on stdout.
+    const msg = describeClaudeFailure(
+      {
+        code: 1,
+        stdout: 'Claude usage limit reached. Your limit will reset at 3pm.',
+        stderr: 'Warning: no stdin data received in 3s, proceeding without it.',
+        message: 'Command failed',
+      },
+      1000,
+    );
+    expect(msg).toContain('exit 1');
+    expect(msg).toContain('usage limit reached'); // the cause survives...
+    expect(msg).toContain('no stdin data'); // ...alongside the warning, not replaced by it
+
+    expect(describeClaudeFailure({ killed: true, message: 'Command failed' }, 1_800_000)).toContain(
+      'timed out after 1800000ms',
+    );
+    // Nothing useful on either stream: fall back to the thrown message rather than an empty string.
+    expect(describeClaudeFailure({ stdout: '', stderr: '  ', message: 'spawn ENOENT' }, 1000)).toBe(
+      'claude failed: spawn ENOENT',
+    );
   });
 
   it('rejects a malformed BRIEFING_TIME at config load', () => {

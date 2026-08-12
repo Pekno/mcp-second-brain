@@ -22,8 +22,12 @@ describe('/ui OIDC sign-in (uiauth)', () => {
     await oidc.close();
   });
 
-  async function start(extra: Record<string, string> = {}): Promise<void> {
-    oidc = await startOidcMock();
+  /** @param grants client id → scopes the IdP grants it; UI_CLIENT defaults to global access. */
+  async function start(
+    extra: Record<string, string> = {},
+    grants: Record<string, string> = {},
+  ): Promise<void> {
+    oidc = await startOidcMock({ [UI_CLIENT]: 'mcp:access', ...grants });
     const registry = new AdapterRegistry();
     store = new TopicStore(':memory:', registry);
     const { config } = loadConfig({
@@ -101,11 +105,8 @@ describe('/ui OIDC sign-in (uiauth)', () => {
     expect(callback.headers.get('location')).toBe('/ui?scope=work');
   });
 
-  it('seals the audience-mapped topic scope into the session (provider-driven view)', async () => {
-    await start({
-      OAUTH_AUDIENCE: UI_CLIENT,
-      TOPIC_SCOPE_BY_AUDIENCE: JSON.stringify({ [UI_CLIENT]: 'work' }),
-    });
+  it('seals the granted mcp:access scope into the session (provider-driven view)', async () => {
+    await start({ OAUTH_AUDIENCE: UI_CLIENT }, { [UI_CLIENT]: 'mcp:access:work' });
     seed();
     const session = await login();
     const res = await fetch(`${base}/ui/api/graph`, { headers: { cookie: session } });
@@ -117,10 +118,7 @@ describe('/ui OIDC sign-in (uiauth)', () => {
   });
 
   it('?scope= can only narrow the sealed scope, never widen it', async () => {
-    await start({
-      OAUTH_AUDIENCE: UI_CLIENT,
-      TOPIC_SCOPE_BY_AUDIENCE: JSON.stringify({ [UI_CLIENT]: 'work' }),
-    });
+    await start({ OAUTH_AUDIENCE: UI_CLIENT }, { [UI_CLIENT]: 'mcp:access:work' });
     seed();
     const session = await login();
     // Narrowing to a sub-topic works…
@@ -134,13 +132,10 @@ describe('/ui OIDC sign-in (uiauth)', () => {
     expect(out.nodes.filter((n) => n.id.startsWith('topic:'))).toEqual([]);
   });
 
-  it('?client= signs in as another configured audience client, sealing ITS mapped scope', async () => {
-    await start({
-      OAUTH_AUDIENCE: `${UI_CLIENT}, work-ui`,
-      TOPIC_SCOPE_BY_AUDIENCE: JSON.stringify({ 'work-ui': 'work' }),
-    });
+  it('?client= signs in as another configured audience client, sealing ITS granted scope', async () => {
+    await start({ OAUTH_AUDIENCE: `${UI_CLIENT}, work-ui` }, { 'work-ui': 'mcp:access:work' });
     seed();
-    // Default (first) client: no audience mapping → unscoped view.
+    // Default (first) client: no mcp:access grant → unscoped view.
     const personal = await login();
     const full = await fetch(`${base}/ui/api/graph`, { headers: { cookie: personal } });
     const fullIds = ((await full.json()) as { nodes: Array<{ id: string }> }).nodes.map((n) => n.id);
@@ -155,6 +150,15 @@ describe('/ui OIDC sign-in (uiauth)', () => {
     const fallback = await fetch(`${base}/ui?client=not-configured`, { redirect: 'manual' });
     const target = new URL(fallback.headers.get('location')!);
     expect(target.searchParams.get('client_id')).toBe(UI_CLIENT);
+  });
+
+  it('a client the IdP granted no mcp:access sees an empty view, never the full brain', async () => {
+    await start({ OAUTH_AUDIENCE: UI_CLIENT }, { [UI_CLIENT]: '' });
+    seed();
+    const session = await login();
+    const res = await fetch(`${base}/ui/api/graph`, { headers: { cookie: session } });
+    const graph = (await res.json()) as { nodes: Array<{ id: string }> };
+    expect(graph.nodes.filter((n) => n.id.startsWith('topic:'))).toEqual([]);
   });
 
   it('rejects a tampered session cookie (redirects the shell, 401s the api)', async () => {
@@ -224,11 +228,13 @@ describe('/ui OIDC sign-in (uiauth)', () => {
   });
 
   it('refuses /ui/runner to a managed (scoped) session and hides the jobs link', async () => {
-    await start({
-      OAUTH_AUDIENCE: UI_CLIENT,
-      RUNNER_URL: 'http://127.0.0.1:9', // must never be reached
-      TOPIC_SCOPE_BY_AUDIENCE: JSON.stringify({ [UI_CLIENT]: 'work' }),
-    });
+    await start(
+      {
+        OAUTH_AUDIENCE: UI_CLIENT,
+        RUNNER_URL: 'http://127.0.0.1:9', // must never be reached
+      },
+      { [UI_CLIENT]: 'mcp:access:work' },
+    );
     seed();
     const session = await login();
     const page = await fetch(`${base}/ui/runner/`, { headers: { cookie: session } });

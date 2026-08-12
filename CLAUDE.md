@@ -141,8 +141,9 @@ In short:
   provider as a client `/mcp` trusts (a client id in `OAUTH_AUDIENCE`; first is the default,
   `/ui?client=<id>` picks another — which people may use which client is enforced at the IdP;
   [`src/uiauth.ts`](src/uiauth.ts)): authorization-code + PKCE, ID token verified via the issuer's
-  JWKS, then an HMAC-signed session cookie whose sealed topic scope (from
-  `topic_scope`/`TOPIC_SCOPE_BY_AUDIENCE`) bounds every `/ui/api/*` view — the same view that
+  JWKS, then an HMAC-signed session cookie whose sealed topic scope (from the login's granted
+  `mcp:access:*` scopes — read off the token response, since scopes never ride an ID token — or a
+  `topic_scope` claim) bounds every `/ui/api/*` view — the same view that
   client gets on `/mcp`. No client-id audience (RFC 8707 default) = data endpoints accept only an
   OAuth bearer. With `RUNNER_URL` set, the brain-runner ops dashboard is proxied at `/ui/runner/`
   behind the SAME session — but only an **unscoped** session may pass (it triggers jobs and accepts
@@ -165,12 +166,11 @@ These are tested in [`test/security.test.ts`](test/security.test.ts) and
 4. `move_note` and deletes require `confirm: true`; `tag_resource` is additive-only (never removes a tag).
 5. Credentials come from env only — never logged, returned, or written to the vault.
 6. **Managed connections (topic scope)**: a connection can be pinned to a subset of topics —
-   `TOPIC_SCOPE` env (stdio), `topic_scope` JWT claim or the `TOPIC_SCOPE_BY_AUDIENCE` map (http;
-   keyed by client id, matched in `aud` AND the RFC 9068 `client_id`/OIDC `azp` claims — RFC 8707
-   issuers audience tokens to the resource URL, so only those claims still name the client; the map
-   exists because Pocket ID access tokens can't carry custom claims — claim wins when both apply),
-   the signed-in OIDC session (UI — see below; `?scope=` only narrows
-   within it, never widens). `scopeContext`
+   `TOPIC_SCOPE` env (stdio), the token's own OAuth scopes or a `topic_scope` JWT claim (http: bare
+   `mcp:access` is the global grant, each `mcp:access:<root>` grants that subtree and several union,
+   and **no `mcp:access*` scope at all = no access**, an empty view; the claim wins when both apply
+   — so the client→scope mapping lives in the IdP, never in this server's env), the signed-in OIDC
+   session (UI — see below; `?scope=` only narrows within it, never widens). `scopeContext`
    ([`src/context.ts`](src/context.ts)) swaps in a scoped `TopicStore` view (out-of-scope topics
    don't exist, reads AND writes) and a filtered registry (an adapter no in-scope topic routes is
    unusable). Route containment ([`src/routing/scope.ts`](src/routing/scope.ts)) pins the raw

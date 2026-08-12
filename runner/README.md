@@ -80,7 +80,8 @@ walks the agenda with
 the brain's own tools (`get_agenda` → `get_note`/`get_related`), and the runner pushes the
 French recap to `NTFY_URL`. Without URL + token the job runs **dormant** (reports "dormant —
 set …", never alerts). Token guidance: create a dedicated client in your IdP for the runner
-and map it in brain-mcp's `TOPIC_SCOPE_BY_AUDIENCE` so the recap only sees intended topics.
+and grant it an `mcp:access:<topic-root>` scope — required (no scope, no access) and it bounds
+what the recap sees.
 If your IdP only issues short-lived tokens, say so — the job can grow a client-credentials
 refresh, it just isn't built until needed. This *complements* brain-mcp's factual ntfy
 digest; disable that one (`DIGEST_TIME` empty) if two morning pushes is one too many.

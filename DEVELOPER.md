@@ -40,7 +40,8 @@ flowchart TB
 A `ServerContext` ([`src/context.ts`](src/context.ts)) bundles `{ config, registry, store, now }`
 and is the single dependency every tool handler takes — which keeps handlers source-agnostic and
 deterministic under test (the clock is injected). For a **managed connection** (a topic scope from
-`TOPIC_SCOPE`, the `topic_scope` token claim, or `?scope=` on the UI), `scopeContext` swaps in a
+`TOPIC_SCOPE`, an `mcp:access:<root>` scope / `topic_scope` claim on the token, or `?scope=` on the
+UI), `scopeContext` swaps in a
 scoped store view + a registry filtered to the adapters the in-scope topics route — so the whole
 tool layer is contained without per-tool changes; per-resource containment lives in
 [`src/routing/scope.ts`](src/routing/scope.ts).
