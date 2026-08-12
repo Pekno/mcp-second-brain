@@ -65,12 +65,29 @@ function unauthorized(res: ServerResponse, auth: HttpAuth): void {
   res.end(JSON.stringify({ error: 'unauthorized' }));
 }
 
-/** The token claims if the request carries a valid OAuth access token, else null. */
-async function verifyBearer(auth: HttpAuth, authHeader: string | undefined): Promise<JWTPayload | null> {
+/** Response tagged with who the caller is, so the access log can name them. Never holds the token. */
+type TaggedResponse = ServerResponse & { caller?: string; rpc?: string; scope?: string };
+
+/** Topic scope as logged: `all` = unscoped, `none` = empty view, else the roots. */
+function scopeLabel(roots: string[] | undefined): string {
+  return roots === undefined ? 'all' : roots.join(',') || 'none';
+}
+
+/**
+ * The token claims if the request carries a valid OAuth access token, else null. Tags `res` with
+ * the caller identity (`sub@client`) for the access log — every bearer path goes through here.
+ */
+async function verifyBearer(
+  auth: HttpAuth,
+  authHeader: string | undefined,
+  res: TaggedResponse,
+): Promise<JWTPayload | null> {
   const prefix = 'Bearer ';
   if (!authHeader || !authHeader.startsWith(prefix)) return null;
   const token = authHeader.slice(prefix.length);
-  return auth.verifier ? auth.verifier.verify(token) : null;
+  const payload = auth.verifier ? await auth.verifier.verify(token) : null;
+  if (payload) res.caller = `${payload.sub ?? '?'}@${payload.azp ?? payload['client_id'] ?? '?'}`;
+  return payload;
 }
 
 /** OAuth scope granting access: bare `mcp:access` = the whole brain, `mcp:access:<root>` = a subtree. */
@@ -137,7 +154,7 @@ async function handle(
   ctx: ServerContext,
   auth: HttpAuth,
   req: IncomingMessage,
-  res: ServerResponse,
+  res: TaggedResponse,
 ): Promise<void> {
   const method = req.method ?? 'GET';
   const url = new URL(req.url ?? '/', 'http://localhost');
@@ -178,6 +195,7 @@ async function handle(
       }
       return;
     }
+    res.caller = 'ui-session';
     if (session.roots !== undefined) {
       if (method === 'GET') {
         res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' });
@@ -219,7 +237,8 @@ async function handle(
   if (method === 'GET' && path.startsWith('/ui')) {
     if (path === '/ui' || path === '/ui/') {
       const session = auth.ui?.session(req.headers.cookie);
-      const payload = session ? null : await verifyBearer(auth, req.headers.authorization);
+      const payload = session ? null : await verifyBearer(auth, req.headers.authorization, res);
+      if (session) res.caller = 'ui-session';
       if (!session && !payload) {
         if (auth.ui) {
           // ?client=<id> signs in as another configured audience client (see buildAuth).
@@ -255,8 +274,9 @@ async function handle(
       const session = auth.ui?.session(req.headers.cookie);
       if (session) {
         granted = session.roots;
+        res.caller = 'ui-session';
       } else {
-        const payload = await verifyBearer(auth, req.headers.authorization);
+        const payload = await verifyBearer(auth, req.headers.authorization, res);
         if (!payload) {
           unauthorized(res, auth);
           return;
@@ -264,7 +284,9 @@ async function handle(
         granted = tokenScopeRoots(payload);
       }
       // Optional ?scope= narrows the dashboard within the granted scope (never widens it).
-      const uiCtx = scopeContext(ctx, narrowScope(granted, url.searchParams.get('scope')));
+      const effective = narrowScope(granted, url.searchParams.get('scope'));
+      res.scope = scopeLabel(effective);
+      const uiCtx = scopeContext(ctx, effective);
       if (path === '/ui/api/graph') {
         sendJson(res, 200, buildGraph(uiCtx));
         return;
@@ -296,7 +318,7 @@ async function handle(
     return;
   }
 
-  const payload = await verifyBearer(auth, req.headers.authorization);
+  const payload = await verifyBearer(auth, req.headers.authorization, res);
   if (!payload) {
     unauthorized(res, auth);
     return;
@@ -318,7 +340,10 @@ async function handle(
   });
   // A token carrying an `mcp:access:<root>` scope (or a `topic_scope` claim) gets a managed view —
   // scoped store, registry, instructions, tools — rebuilt per request since the server is too.
-  const server = createServer(scopeContext(ctx, tokenScopeRoots(payload)));
+  res.rpc = (body as { method?: string } | undefined)?.method;
+  const roots = tokenScopeRoots(payload);
+  res.scope = scopeLabel(roots);
+  const server = createServer(scopeContext({ ...ctx, caller: res.caller }, roots));
   res.on('close', () => {
     void transport.close();
     void server.close();
@@ -384,7 +409,23 @@ function buildAuth(ctx: ServerContext): HttpAuth {
 export function startHttpServer(ctx: ServerContext): Promise<http.Server> {
   const auth = buildAuth(ctx);
 
-  const httpServer = http.createServer((req, res) => {
+  const httpServer = http.createServer((req, res: TaggedResponse) => {
+    const started = Date.now();
+    res.on('finish', () => {
+      const path = new URL(req.url ?? '/', 'http://localhost').pathname;
+      if (path === '/health') return; // ponytail: probe traffic would drown the log
+      log.info('http request', {
+        method: req.method,
+        path,
+        rpc: res.rpc,
+        scope: res.scope,
+        status: res.statusCode,
+        ms: Date.now() - started,
+        caller: res.caller,
+        ip: req.headers['x-forwarded-for'] ?? req.socket.remoteAddress,
+        ua: req.headers['user-agent'],
+      });
+    });
     handle(ctx, auth, req, res).catch((err) => {
       log.error('http handler error', { error: (err as Error).message });
       if (res.headersSent) res.end();

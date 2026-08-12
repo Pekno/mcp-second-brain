@@ -99,6 +99,21 @@ export function renderInstructions(ctx: ServerContext): string {
   return lines.join('\n');
 }
 
+/** Args as logged: scalars only, strings clipped, bodies reduced to a length. Never log note text. */
+const OPAQUE_ARGS = new Set(['content', 'body', 'text', 'watch_note', 'thesis']);
+function argSummary(args: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(args)) {
+    if (v === undefined || v === null) continue;
+    if (OPAQUE_ARGS.has(k)) out[k] = `<${String(v).length} chars>`;
+    else if (typeof v === 'string') out[k] = v.length > 120 ? `${v.slice(0, 120)}…` : v;
+    else if (typeof v === 'number' || typeof v === 'boolean') out[k] = v;
+    else if (Array.isArray(v)) out[k] = `[${v.length} items]`;
+    else out[k] = '{…}';
+  }
+  return out;
+}
+
 export function createServer(ctx: ServerContext): McpServer {
   const server = new McpServer(
     { name: 'second-brain-mcp', version: '0.1.0' },
@@ -108,7 +123,19 @@ export function createServer(ctx: ServerContext): McpServer {
   for (const factory of TOOL_FACTORIES) {
     const def = factory(ctx);
     server.registerTool(def.name, def.config, async (args: Record<string, unknown>) => {
+      const started = Date.now();
       const result = await def.handler(args ?? {});
+      log.info('tool call', {
+        tool: def.name,
+        caller: ctx.caller,
+        // `all` = unscoped connection, `none` = a scope that resolved to an empty view.
+        scope: ctx.scope ? ctx.scope.join(',') || 'none' : 'all',
+        ms: Date.now() - started,
+        error: result.isError
+          ? ((result.structuredContent as { code?: string } | undefined)?.code ?? 'error')
+          : undefined,
+        args: argSummary(args ?? {}),
+      });
       return result as never;
     });
     log.debug('registered tool', { tool: def.name });
@@ -116,7 +143,8 @@ export function createServer(ctx: ServerContext): McpServer {
 
   registerPrompts(server, ctx);
 
-  log.info('server constructed', {
+  // debug, not info: the http transport builds a server per request — this would drown the log.
+  log.debug('server constructed', {
     tools: TOOL_FACTORIES.length,
     adapters: ctx.registry.all().map((a) => a.id),
   });

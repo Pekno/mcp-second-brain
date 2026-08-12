@@ -19,6 +19,8 @@ export interface ServerContext {
    * the route-containment checks that need to know a scope is active. Unset = unscoped.
    */
   scope?: readonly string[];
+  /** Who this connection is (OAuth `sub@client`), for the call log only. Unset on stdio. */
+  caller?: string;
 }
 
 export const isoNow = (): string => new Date().toISOString();
