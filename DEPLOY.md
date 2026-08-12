@@ -86,29 +86,41 @@ see the `work` topic. The scoped connection behaves as if nothing else exists: t
 agenda, notes and tags are all contained, and adapters no in-scope topic routes are unusable
 (details in `CLAUDE.md` invariant #6, tests in [`test/scope.test.ts`](test/scope.test.ts)).
 
-Over http the scope comes from the verified **access token** — nothing about it is configured in
-this server's `.env`, the IdP owns the whole mapping:
+Over http, access itself and its scope both come from the verified **access token** — nothing about
+either is configured in this server's `.env`, the IdP owns it:
 
-- **OAuth scope — `mcp:access[:<root>]`** (the normal path): bare `mcp:access` is the global grant
-  (unscoped); `mcp:access:work` pins every token that client mints to the `work` subtree, and
-  several `mcp:access:*` scopes union. **A token with neither gets an empty view** — no scope, no
-  access, so a client that was never granted anything can't read a thing. Because the IdP decides
-  which client (and, where it supports per-user/group consent, which person) may hold which scope,
-  adding a managed connection never touches the brain's config.
+- **OAuth scope — `mcp:access[:<root>]`**: bare `mcp:access` is the global grant (unscoped);
+  `mcp:access:work` pins the token to the `work` subtree, and several `mcp:access:*` union.
+  **A token with neither gets an empty view** — no scope, no access.
 
-- **`topic_scope` claim** (any IdP with claim mappers on access tokens — Keycloak, Authentik,
-  Zitadel, Auth0): a comma-separated list of topic slugs, descendants included. It wins over the
-  scopes; a malformed claim fails safe to an *empty* view.
+  Note what "granted" means at the AS: a token carries the **intersection of requested and
+  allowed** scopes, so a client that never *asks* for `mcp:access` doesn't get it. That's why the
+  server advertises it in `scopes_supported` (MCP hosts read that metadata and request it) and asks
+  for it by name in the `/ui` sign-in. Consequence: after enabling this, **existing connectors must
+  re-authenticate** to pick up the new scope, and any client the IdP hasn't been granted it for
+  fails the authorize with `invalid_request` instead of silently seeing nothing.
 
-  **Pocket ID walkthrough** (scopes; it has no access-token claim mappers):
-  1. On the *Brain MCP* API resource, add a permission/scope named `mcp:access:work` (next to the
-     `mcp:access` your existing clients hold — every client needs one or the other, machine clients
-     included, or its tokens open an empty brain).
-  2. Create a second OIDC client (e.g. *Claude Work*) with the same redirect URI, and grant it
-     that scope (and *only* that one).
-  3. Add its client id to `OAUTH_AUDIENCE` (comma-separated) if you also want `/ui` sign-in as it.
-  4. Connect the work machine through that client — every token it mints is scoped to `work`;
-     your personal client's tokens stay unscoped.
+- **`topic_scope` claim** — a comma-separated list of topic slugs, descendants included. It wins
+  over the scopes and a malformed value fails safe to an *empty* view. Needs an IdP that can put
+  custom claims on the token: **access-token** mappers (Keycloak, Authentik, Zitadel, Auth0) scope
+  `/mcp`; an **ID-token** claim (Pocket ID's per-user/group custom claims) scopes the `/ui` session,
+  since that's the token the browser flow verifies.
+
+  **Pocket ID specifics.** Its `mcp:access` lives as a permission on the *Brain MCP* API resource,
+  granted per client — and per [`api_resource.go`](https://github.com/pocket-id/pocket-id/blob/main/backend/internal/oidc/api_resource.go)
+  a granted-but-unrequested permission is *not* put in an authorization-code token. So:
+  1. Every client needs `mcp:access` granted **and** requested — the advertised metadata handles
+     the request side for MCP hosts; re-connect them once after this change.
+  2. **Machine clients** (client_credentials, e.g. brain-runner) are the one case that can be
+     scoped per client: a request with a `resource` and *no* `scope` parameter is auto-granted
+     everything that client is allowed, so granting it only `mcp:access:finance` scopes it. It
+     needs the API-resource grant for the **client** subject type, and `BRAIN_MCP_RESOURCE` set to
+     `OAUTH_RESOURCE` — without the resource the token can carry no API scope at all.
+  3. **Scoping an MCP host** (a *Claude Work* client pinned to `work`) is not reachable today: the
+     requested scope list comes from one global metadata document, and asking for a scope the
+     client isn't allowed hard-fails the authorize. Scope the browser instead (a `topic_scope`
+     ID-token claim on that user/group), or wait for upstream to include granted API scopes in
+     user-flow tokens.
 
 - **stdio**: set `TOPIC_SCOPE=work` in the env of the MCP client config that spawns the server.
 - **dashboard**: the signed-in session carries the scope its token maps to (see above);

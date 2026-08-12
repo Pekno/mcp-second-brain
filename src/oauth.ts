@@ -11,6 +11,15 @@ import { log } from './logging.js';
  * `jwks_uri`) lazily on first use and cached by `createRemoteJWKSet`, so the server boots even
  * if the AS is briefly unreachable and refetches keys on rotation.
  */
+/**
+ * OAuth scope that grants access at all: bare `mcp:access` = the whole brain, `mcp:access:<root>` =
+ * that topic subtree (see `tokenScopeRoots` in http.ts). Clients must REQUEST it — an IdP grants
+ * only the intersection of requested and allowed scopes (Pocket ID auto-fills solely for
+ * client_credentials with no `scope` param) — so it is advertised in the protected-resource
+ * metadata and asked for by name in the /ui sign-in.
+ */
+export const MCP_ACCESS_SCOPE = 'mcp:access';
+
 export interface OAuthSettings {
   /** AS issuer URL, e.g. https://auth.example.com — validated against the token `iss`. */
   issuer: string;

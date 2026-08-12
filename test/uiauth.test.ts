@@ -22,12 +22,15 @@ describe('/ui OIDC sign-in (uiauth)', () => {
     await oidc.close();
   });
 
-  /** @param grants client id → scopes the IdP grants it; UI_CLIENT defaults to global access. */
+  /** @param idp mock IdP setup; UI_CLIENT is granted the global `mcp:access` unless overridden. */
   async function start(
     extra: Record<string, string> = {},
-    grants: Record<string, string> = {},
+    idp: { grants?: Record<string, string>; idClaims?: Record<string, Record<string, unknown>> } = {},
   ): Promise<void> {
-    oidc = await startOidcMock({ [UI_CLIENT]: 'mcp:access', ...grants });
+    oidc = await startOidcMock({
+      ...idp,
+      grants: { [UI_CLIENT]: 'mcp:access', ...idp.grants },
+    });
     const registry = new AdapterRegistry();
     store = new TopicStore(':memory:', registry);
     const { config } = loadConfig({
@@ -80,6 +83,10 @@ describe('/ui OIDC sign-in (uiauth)', () => {
     expect(target.origin).toBe(oidc.issuer);
     expect(target.searchParams.get('client_id')).toBe(UI_CLIENT);
     expect(target.searchParams.get('code_challenge_method')).toBe('S256');
+    // The access scope is asked for by name, against the API it belongs to — a custom scope is
+    // not grantable without the resource, and an unrequested one is never granted at all.
+    expect(target.searchParams.get('scope')).toBe('openid mcp:access');
+    expect(target.searchParams.get('resource')).toBe(oidc.resource);
     expect(res.headers.getSetCookie()[0]).toContain('ui_oidc=');
     expect(res.headers.getSetCookie()[0]).toContain('HttpOnly');
   });
@@ -105,8 +112,8 @@ describe('/ui OIDC sign-in (uiauth)', () => {
     expect(callback.headers.get('location')).toBe('/ui?scope=work');
   });
 
-  it('seals the granted mcp:access scope into the session (provider-driven view)', async () => {
-    await start({ OAUTH_AUDIENCE: UI_CLIENT }, { [UI_CLIENT]: 'mcp:access:work' });
+  it('seals the token topic scope into the session (provider-driven view)', async () => {
+    await start({ OAUTH_AUDIENCE: UI_CLIENT }, { idClaims: { [UI_CLIENT]: { topic_scope: 'work' } } });
     seed();
     const session = await login();
     const res = await fetch(`${base}/ui/api/graph`, { headers: { cookie: session } });
@@ -118,7 +125,7 @@ describe('/ui OIDC sign-in (uiauth)', () => {
   });
 
   it('?scope= can only narrow the sealed scope, never widen it', async () => {
-    await start({ OAUTH_AUDIENCE: UI_CLIENT }, { [UI_CLIENT]: 'mcp:access:work' });
+    await start({ OAUTH_AUDIENCE: UI_CLIENT }, { idClaims: { [UI_CLIENT]: { topic_scope: 'work' } } });
     seed();
     const session = await login();
     // Narrowing to a sub-topic works…
@@ -132,15 +139,18 @@ describe('/ui OIDC sign-in (uiauth)', () => {
     expect(out.nodes.filter((n) => n.id.startsWith('topic:'))).toEqual([]);
   });
 
-  it('?client= signs in as another configured audience client, sealing ITS granted scope', async () => {
-    await start({ OAUTH_AUDIENCE: `${UI_CLIENT}, work-ui` }, { 'work-ui': 'mcp:access:work' });
+  it('?client= signs in as another configured audience client, sealing ITS scope', async () => {
+    await start(
+      { OAUTH_AUDIENCE: `${UI_CLIENT}, work-ui` },
+      { grants: { 'work-ui': 'mcp:access' }, idClaims: { 'work-ui': { topic_scope: 'work' } } },
+    );
     seed();
-    // Default (first) client: no mcp:access grant → unscoped view.
+    // Default (first) client: global mcp:access, no topic_scope → unscoped view.
     const personal = await login();
     const full = await fetch(`${base}/ui/api/graph`, { headers: { cookie: personal } });
     const fullIds = ((await full.json()) as { nodes: Array<{ id: string }> }).nodes.map((n) => n.id);
     expect(fullIds).toContain('topic:personal');
-    // ?client=work-ui: the session runs as the scoped client → only its mapped topics exist.
+    // ?client=work-ui: the session runs as the scoped client → only its topics exist.
     const work = await login('?client=work-ui');
     const scoped = await fetch(`${base}/ui/api/graph`, { headers: { cookie: work } });
     const workIds = ((await scoped.json()) as { nodes: Array<{ id: string }> }).nodes.map((n) => n.id);
@@ -153,7 +163,9 @@ describe('/ui OIDC sign-in (uiauth)', () => {
   });
 
   it('a client the IdP granted no mcp:access sees an empty view, never the full brain', async () => {
-    await start({ OAUTH_AUDIENCE: UI_CLIENT }, { [UI_CLIENT]: '' });
+    // The login asks for `mcp:access`; an AS grants requested ∩ allowed, so an ungranted client
+    // comes back with `openid` alone — and that seals an empty view, not a full one.
+    await start({ OAUTH_AUDIENCE: UI_CLIENT }, { grants: { [UI_CLIENT]: '' } });
     seed();
     const session = await login();
     const res = await fetch(`${base}/ui/api/graph`, { headers: { cookie: session } });
@@ -233,7 +245,7 @@ describe('/ui OIDC sign-in (uiauth)', () => {
         OAUTH_AUDIENCE: UI_CLIENT,
         RUNNER_URL: 'http://127.0.0.1:9', // must never be reached
       },
-      { [UI_CLIENT]: 'mcp:access:work' },
+      { idClaims: { [UI_CLIENT]: { topic_scope: 'work' } } },
     );
     seed();
     const session = await login();

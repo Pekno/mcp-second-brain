@@ -4,7 +4,7 @@ import type { JWTPayload } from 'jose';
 import { parseScopeRoots, scopeContext, type ServerContext } from './context.js';
 import { createServer } from './server.js';
 import { buildGraph, topicResources, agendaView, UI_HTML, UI_DENIED_HTML } from './ui.js';
-import { createVerifier, type TokenVerifier } from './oauth.js';
+import { createVerifier, MCP_ACCESS_SCOPE as ACCESS_SCOPE, type TokenVerifier } from './oauth.js';
 import { createUiAuth, type UiAuth } from './uiauth.js';
 import { log } from './logging.js';
 
@@ -89,9 +89,6 @@ async function verifyBearer(
   if (payload) res.caller = `${payload.sub ?? '?'}@${payload.azp ?? payload['client_id'] ?? '?'}`;
   return payload;
 }
-
-/** OAuth scope granting access: bare `mcp:access` = the whole brain, `mcp:access:<root>` = a subtree. */
-const ACCESS_SCOPE = 'mcp:access';
 
 /**
  * Managed-connection scope for a verified token. A `topic_scope` claim wins: absent = fall through,
@@ -373,8 +370,11 @@ function buildAuth(ctx: ServerContext): HttpAuth {
       resource: config.OAUTH_RESOURCE,
       authorization_servers: [config.OAUTH_ISSUER],
       // Advertised so MCP clients that send no scope unless told (Claude Code) request these —
-      // an IdP given an EMPTY scope may stall its consent step (Pocket ID does).
-      scopes_supported: ['openid', 'profile', 'email'],
+      // an IdP given an EMPTY scope may stall its consent step (Pocket ID does). ACCESS_SCOPE is
+      // in the list because a client that never REQUESTS it gets a token without it, hence an
+      // empty view: IdPs grant requested ∩ allowed. A client the IdP hasn't been given that scope
+      // for fails the authorize outright — visible, unlike silently seeing nothing.
+      scopes_supported: ['openid', 'profile', 'email', ACCESS_SCOPE],
     };
     auth.metadataUrl = `${new URL(config.OAUTH_RESOURCE).origin}/.well-known/oauth-protected-resource`;
     // MCP access = UI access: the browser flow runs as an IdP client /mcp trusts — any
@@ -392,6 +392,7 @@ function buildAuth(ctx: ServerContext): HttpAuth {
         issuer: config.OAUTH_ISSUER,
         clientIds: uiClientIds,
         redirectUri: `${new URL(config.OAUTH_RESOURCE).origin}/ui/callback`,
+        resource: config.OAUTH_RESOURCE,
         // Same scope derivation as a /mcp bearer (the login's granted scopes are merged in by
         // uiauth) — the session sees exactly what this client's /mcp connection sees.
         scopeOf: tokenScopeRoots,

@@ -23,12 +23,21 @@ export interface OidcMock {
   close(): Promise<void>;
 }
 
+/** Always grantable, whatever the client is allowed (mirrors Pocket ID's `standardScopes`). */
+const STANDARD_SCOPES = ['openid', 'profile', 'email', 'groups', 'offline_access'];
+
 /**
- * @param grants client id → scopes the IdP grants that client on top of what it requested (an API
- *   resource's pre-authorized permissions, e.g. `mcp:access:work`). Returned as the token
- *   response's `scope`, which is where the browser flow reads them from.
+ * @param opts.grants client id → the custom scopes that client MAY be granted (e.g. `mcp:access`).
+ *   Like a real AS, the token response's `scope` is what was REQUESTED ∩ (standard ∪ these) — a
+ *   scope the client never asked for is not granted, and one it isn't allowed is dropped.
+ * @param opts.idClaims client id → extra ID-token claims (e.g. `{ topic_scope: 'work' }`).
  */
-export async function startOidcMock(grants: Record<string, string> = {}): Promise<OidcMock> {
+export async function startOidcMock(
+  opts: {
+    grants?: Record<string, string>;
+    idClaims?: Record<string, Record<string, unknown>>;
+  } = {},
+): Promise<OidcMock> {
   const { publicKey, privateKey } = await generateKeyPair('RS256');
   const jwk = { ...(await exportJWK(publicKey)), kid: 'test', alg: 'RS256', use: 'sig' };
   let issuer = '';
@@ -37,13 +46,18 @@ export async function startOidcMock(grants: Record<string, string> = {}): Promis
   const codes = new Map<string, { challenge: string; clientId: string; redirectUri: string; scope: string }>();
 
   const mintIdToken = (clientId: string): Promise<string> =>
-    new SignJWT({ sub: 'test-user' })
+    new SignJWT({ sub: 'test-user', ...opts.idClaims?.[clientId] })
       .setProtectedHeader({ alg: 'RS256', kid: 'test' })
       .setIssuer(issuer)
       .setAudience(clientId)
       .setIssuedAt()
       .setExpirationTime('3600s')
       .sign(privateKey);
+
+  const grantedScope = (clientId: string, requested: string): string => {
+    const allowed = [...STANDARD_SCOPES, ...(opts.grants?.[clientId] ?? '').split(/\s+/)];
+    return requested.split(/\s+/).filter((s) => s && allowed.includes(s)).join(' ');
+  };
 
   const server = http.createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
@@ -65,6 +79,15 @@ export async function startOidcMock(grants: Record<string, string> = {}): Promis
       return;
     }
     if (url.pathname === '/authorize') {
+      // A custom scope is resolved against the targeted API, so asking for one with no RFC 8707
+      // `resource` is an error — the AS can only grant standard scopes then (Pocket ID's
+      // resolveResource: an empty resource yields identity scopes only).
+      const requested = (url.searchParams.get('scope') ?? '').split(/\s+/).filter(Boolean);
+      if (!url.searchParams.get('resource') && requested.some((s) => !STANDARD_SCOPES.includes(s))) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'invalid_scope' }));
+        return;
+      }
       const code = randomUUID();
       codes.set(code, {
         challenge: url.searchParams.get('code_challenge') ?? '',
@@ -104,7 +127,7 @@ export async function startOidcMock(grants: Record<string, string> = {}): Promis
             JSON.stringify({
               access_token: 'test-access-token',
               token_type: 'Bearer',
-              scope: [rec.scope, grants[rec.clientId]].filter(Boolean).join(' '),
+              scope: grantedScope(rec.clientId, rec.scope),
               id_token: await mintIdToken(rec.clientId),
             }),
           );

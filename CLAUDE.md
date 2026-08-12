@@ -169,8 +169,12 @@ These are tested in [`test/security.test.ts`](test/security.test.ts) and
    `TOPIC_SCOPE` env (stdio), the token's own OAuth scopes or a `topic_scope` JWT claim (http: bare
    `mcp:access` is the global grant, each `mcp:access:<root>` grants that subtree and several union,
    and **no `mcp:access*` scope at all = no access**, an empty view; the claim wins when both apply
-   — so the client→scope mapping lives in the IdP, never in this server's env), the signed-in OIDC
-   session (UI — see below; `?scope=` only narrows within it, never widens). `scopeContext`
+   — so the client→scope mapping lives in the IdP, never in this server's env). An AS grants
+   requested ∩ allowed, so the scope must be *asked for*: it is advertised in `scopes_supported`
+   ([`src/http.ts`](src/http.ts)) and requested by name in the `/ui` login
+   ([`src/uiauth.ts`](src/uiauth.ts)) — drop either and every client silently drops to an empty
+   view. Also the signed-in OIDC session (UI — see below; `?scope=` only narrows within it, never
+   widens). `scopeContext`
    ([`src/context.ts`](src/context.ts)) swaps in a scoped `TopicStore` view (out-of-scope topics
    don't exist, reads AND writes) and a filtered registry (an adapter no in-scope topic routes is
    unusable). Route containment ([`src/routing/scope.ts`](src/routing/scope.ts)) pins the raw

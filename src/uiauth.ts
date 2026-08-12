@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { JWTPayload } from 'jose';
-import { createVerifier, type TokenVerifier } from './oauth.js';
+import { createVerifier, MCP_ACCESS_SCOPE, type TokenVerifier } from './oauth.js';
 import { log } from './logging.js';
 
 /**
@@ -25,6 +25,12 @@ export interface UiAuthSettings {
   clientIds: string[];
   /** Absolute URL of this server's /ui/callback (derived from the OAUTH_RESOURCE origin). */
   redirectUri: string;
+  /**
+   * RFC 8707 resource indicator (OAUTH_RESOURCE) — the API that MCP_ACCESS_SCOPE belongs to.
+   * Required: an AS resolves a custom scope against the targeted resource, so a request without it
+   * can be granted standard scopes only and asking for `mcp:access` fails outright.
+   */
+  resource: string;
   /** Maps verified ID-token claims to topic-scope roots (undefined = unscoped). */
   scopeOf: (payload: JWTPayload) => string[] | undefined;
 }
@@ -132,7 +138,12 @@ export function createUiAuth(settings: UiAuthSettings, deps: UiAuthDeps = {}): U
       location.searchParams.set('response_type', 'code');
       location.searchParams.set('client_id', cid);
       location.searchParams.set('redirect_uri', settings.redirectUri);
-      location.searchParams.set('scope', 'openid');
+      // Ask for the access scope by name: an IdP grants requested ∩ allowed, so a login that
+      // requested only `openid` would seal an EMPTY view (fail-closed). A client the IdP hasn't
+      // been granted it for fails here rather than signing in blind. `resource` names the API the
+      // scope hangs off — without it the scope isn't even resolvable.
+      location.searchParams.set('scope', `openid ${MCP_ACCESS_SCOPE}`);
+      location.searchParams.set('resource', settings.resource);
       location.searchParams.set('state', state);
       location.searchParams.set('code_challenge', createHash('sha256').update(codeVerifier).digest('base64url'));
       location.searchParams.set('code_challenge_method', 'S256');
@@ -175,6 +186,7 @@ export function createUiAuth(settings: UiAuthSettings, deps: UiAuthDeps = {}): U
         redirect_uri: settings.redirectUri,
         client_id: flow.cid,
         code_verifier: flow.cv,
+        resource: settings.resource,
       });
       const res = await fetchImpl(token, {
         method: 'POST',

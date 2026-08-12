@@ -120,7 +120,9 @@ describe('http transport (oauth resource server)', () => {
     expect(await res.json()).toEqual({
       resource: RESOURCE,
       authorization_servers: [ISSUER],
-      scopes_supported: ['openid', 'profile', 'email'],
+      // mcp:access is advertised so clients REQUEST it — an unrequested scope is never granted,
+      // and a token without it gets an empty view.
+      scopes_supported: ['openid', 'profile', 'email', 'mcp:access'],
     });
   });
 
