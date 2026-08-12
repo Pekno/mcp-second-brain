@@ -54,6 +54,8 @@ describe('investment-audit job', () => {
     db.addTransaction({ at: '2026-07-01', ticker: 'PSP5', side: 'buy', quantity: 1, unitPrice: 10, fees: 0, note: '' });
     const cfg = loadConfig({
       ...baseEnv,
+      // Own the state dir: the run reaches mkdir, and the default (/state) is not ours to create.
+      STATE_DIR: await fs.mkdtemp(path.join(os.tmpdir(), 'runner-state-')),
       BRAIN_MCP_ISSUER: 'https://auth.invalid',
       BRAIN_MCP_CLIENT_ID: 'c',
       BRAIN_MCP_CLIENT_SECRET: 's',
