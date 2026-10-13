@@ -115,13 +115,15 @@ export function investmentAuditJob(
       // /mcp that is unconfigured — or configured but refusing to mint a token — degrades the run
       // instead of failing it. (Job #2 is the opposite: there, MCP *is* the job.)
       let brainMcp: string | undefined;
+      // Degraded-but-ok findings a human must fix — the scheduler pushes them (alerts.ts).
+      const warnings: string[] = [];
       if (hasBrainMcp(cfg)) {
         try {
           brainMcp = await writeBrainMcpConfig(cfg);
         } catch (e) {
-          log.warn('brain /mcp token failed — audit continues, pistes not registered', {
-            error: (e as Error).message.slice(0, 300),
-          });
+          const error = (e as Error).message.slice(0, 300);
+          log.warn('brain /mcp token failed — audit continues, pistes not registered', { error });
+          warnings.push(`brain /mcp token refused — pistes not registered this run: ${error}`);
         }
       } else {
         // Nothing is registered and no thesis survives to the next run, which looks like the agent
@@ -149,7 +151,7 @@ export function investmentAuditJob(
       try {
         report = await fs.readFile(path.join(workDir, 'reports', `${today}.md`), 'utf8');
       } catch {
-        return { ok: false, items: 0, message: `claude run produced no reports/${today}.md` };
+        return { ok: false, items: 0, message: `claude run produced no reports/${today}.md`, warnings };
       }
 
       const summary = summaryFromReport(report);
@@ -176,7 +178,7 @@ export function investmentAuditJob(
         fetch,
         'brain,chart_with_upwards_trend',
       );
-      return { ok: true, items: 1, notes: [notePath] };
+      return { ok: true, items: 1, notes: [notePath], ...(warnings.length > 0 && { warnings }) };
     },
   };
 }

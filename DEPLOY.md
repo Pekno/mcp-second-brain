@@ -172,6 +172,7 @@ OBSIDIAN_API_KEY=<key from the plugin>           # the key shown in the plugin's
 # NTFY_URL=http://<nas>:<port>/<topic>             # daily agenda digest (optional; unset = off)
 # NTFY_TOKEN=tk_…                                  # if the ntfy topic requires auth (deny-all)
 # DIGEST_TIME=07:30                                # container-local; compose sets TZ=Europe/Paris
+# DIGEST_SUMMARY=                                  # unset = off when BRIEFING_TIME is set (briefing replaces it)
 ```
 
 `MCP_HTTP_PORT` and `DATA_DIR=/data` are already set by the compose file — don't duplicate them.

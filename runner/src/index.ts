@@ -5,6 +5,7 @@ import { VaultClient } from './vault.js';
 import { ClaudeAuth } from './claude.js';
 import { RunnerDb } from './db.js';
 import { JobScheduler } from './scheduler.js';
+import { dashboardUrl } from './alerts.js';
 import { buildDashboard } from './dashboard.js';
 import { loadJson } from './jobs/types.js';
 import type { JobStatus } from './jobs/types.js';
@@ -26,7 +27,7 @@ const auth = new ClaudeAuth(cfg.STATE_DIR);
 const db = new RunnerDb(path.join(cfg.STATE_DIR, 'runner.db'));
 // One-time: carry the legacy jobs.json history into the DB (no-op once job_runs has rows).
 db.importLegacyStatus(await loadJson<Record<string, JobStatus>>(path.join(cfg.STATE_DIR, 'jobs.json'), {}));
-const scheduler = new JobScheduler(db, { url: cfg.NTFY_URL, token: cfg.NTFY_TOKEN });
+const scheduler = new JobScheduler(db, { url: cfg.NTFY_URL, token: cfg.NTFY_TOKEN, dashboardUrl: dashboardUrl(cfg) });
 
 scheduler.register(instagramBookmarksJob(cfg, vault, auth));
 // Jobs #2/#3 exist only when scheduled — set their HH:MM env to enable.

@@ -112,6 +112,8 @@ milestone inside one. GitHub contributes its own deadlines (open milestones with
   (no LLM involved) to a self-hosted [ntfy](https://ntfy.sh) topic at `DIGEST_TIME` (default 07:30).
   Timed items also get an individual push at their `HH:MM`, scheduled via ntfy's native delayed
   delivery. High-sensitivity items never leave the box; the digest body is secret-scanned.
+  When brain-runner's LLM briefing is scheduled (`BRIEFING_TIME`), the summary push is skipped by
+  default — the briefing replaces it — and only the timed reminders go out.
 - The MCP prompt **`daily_briefing`** ships the same agenda plus enrichment instructions, so any
   LLM runtime (a Claude cloud routine, a local CLI cron, ChatGPT) can produce an identical
   note-aware briefing — the business logic stays versioned server-side.
@@ -231,7 +233,7 @@ into `DATA_DIR/topics.db`; each topic's source slices are pruned to the adapters
 | Paperless | `PAPERLESS_URL`, `PAPERLESS_TOKEN`, `PAPERLESS_PUBLIC_URL` |
 | GitHub | `GITHUB_PAT`, `GITHUB_OWNER`, `LOCAL_REPOS_ROOT` |
 | Immich | `IMMICH_API_URL`, `IMMICH_API_KEY`, `IMMICH_PUBLIC_URL` |
-| Daily digest | `NTFY_URL` (full ntfy topic URL; unset = scheduler off), `NTFY_TOKEN`, `DIGEST_TIME` (default `07:30`, container-local) |
+| Daily digest | `NTFY_URL` (full ntfy topic URL; unset = scheduler off), `NTFY_TOKEN`, `DIGEST_TIME` (default `07:30`, container-local), `DIGEST_SUMMARY` (default: off when `BRIEFING_TIME` is set, on otherwise; off = timed reminders only) |
 | Topic scope | `TOPIC_SCOPE` (stdio managed connection — comma-separated topic slugs). http needs no key: access rides the token (`mcp:access[:<root>]` OAuth scope, or a `topic_scope` claim) |
 | Storage | `DATA_DIR` (holds `topics.db`), `VAULT_PRIVATE_PREFIX` |
 

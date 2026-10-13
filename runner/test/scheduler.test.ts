@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { JobScheduler, msUntilNext, nextDelayMs, notify, FAILURE_ALERT_THRESHOLD } from '../src/scheduler.js';
+import { JobScheduler, msUntilNext, nextDelayMs, notify, ntfyHeader, FAILURE_ALERT_THRESHOLD } from '../src/scheduler.js';
 import { RunnerDb } from '../src/db.js';
 import type { Job } from '../src/jobs/types.js';
 
@@ -43,6 +43,33 @@ describe('notify', () => {
     await expect(notify({}, 't', 'b')).resolves.toBeUndefined();
     const failing = vi.fn(async () => new Response('', { status: 500 })) as unknown as typeof fetch;
     await expect(notify({ url: 'https://x.example' }, 't', 'b', failing)).resolves.toBeUndefined();
+  });
+
+  it('a non-Latin1 title (the audit\'s em dash) is RFC 2047-encoded, so real fetch accepts it', async () => {
+    expect(ntfyHeader('plain ascii')).toBe('plain ascii');
+    const encoded = ntfyHeader('Audit portefeuille — 2026-10-13');
+    expect(encoded).toMatch(/^=\?UTF-8\?B\?[A-Za-z0-9+/=]+\?=$/);
+    expect(Buffer.from(encoded.slice(10, -2), 'base64').toString('utf8')).toBe('Audit portefeuille — 2026-10-13');
+    expect(ntfyHeader('a\r\nInjected: x')).toBe('a Injected: x');
+    // The raw value is what used to throw inside fetch; the encoded one builds a valid Headers.
+    expect(() => new Headers({ Title: 'Audit portefeuille — x' })).toThrow();
+    expect(() => new Headers({ Title: encoded })).not.toThrow();
+  });
+
+  it('carries priority / click / actions extras', async () => {
+    let headers: Record<string, string> = {};
+    const fetchImpl = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      headers = init?.headers as Record<string, string>;
+      return new Response('', { status: 200 });
+    }) as unknown as typeof fetch;
+    await notify({ url: 'https://ntfy.example/brain' }, 't', 'b', fetchImpl, 'brain', {
+      priority: 4,
+      click: 'https://brain.example/ui/runner/',
+      actions: 'view, Open dashboard, https://brain.example/ui/runner/',
+    });
+    expect(headers.Priority).toBe('4');
+    expect(headers.Click).toBe('https://brain.example/ui/runner/');
+    expect(headers.Actions).toContain('Open dashboard');
   });
 });
 
@@ -145,5 +172,59 @@ describe('JobScheduler', () => {
 
   it('threshold constant stays sane', () => {
     expect(FAILURE_ALERT_THRESHOLD).toBeGreaterThan(1);
+  });
+
+  it('pushes a failed run at once with the fix and a dashboard link, then its recovery', async () => {
+    const pushes: Array<Record<string, string> & { body: string }> = [];
+    const fetchImpl = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      pushes.push({ ...(init?.headers as Record<string, string>), body: String(init?.body) });
+      return new Response('', { status: 200 });
+    }) as unknown as typeof fetch;
+    const db = await tmpDb();
+    const sched = new JobScheduler(
+      db,
+      { url: 'https://ntfy.example/brain', dashboardUrl: 'https://brain.example/ui/runner/' },
+      Math.random,
+      fetchImpl,
+    );
+    const job = fakeJob([
+      { ok: false, items: 0, message: 'Not signed in to Claude — open the dashboard and sign in.' },
+      { ok: false, items: 0, message: 'Not signed in to Claude — open the dashboard and sign in.' },
+      { ok: true, items: 2 },
+    ]);
+    sched.register(job);
+    for (let i = 0; i < 3; i++) {
+      await sched.trigger('fake');
+      await vi.waitFor(() => expect(db.latestRuns().length).toBe(i + 1));
+      await vi.waitFor(() => expect(sched.snapshot()[0]!.running).toBe(false));
+    }
+    // Run 1 alerts, run 2 (same error) stays quiet, run 3 announces the recovery.
+    await vi.waitFor(() => expect(pushes.length).toBe(2));
+    expect(pushes[0]!.Title).toBe('brain-runner: fake failed');
+    expect(pushes[0]!.Priority).toBe('4');
+    expect(pushes[0]!.Click).toBe('https://brain.example/ui/runner/');
+    expect(pushes[0]!.body).toMatch(/^Reconnect Claude/);
+    expect(pushes[1]!.Title).toBe('brain-runner: fake recovered');
+    expect(pushes[1]!.Priority).toBe('2');
+  });
+
+  it('a degraded success is pushed and its warning lands in the stored message', async () => {
+    const pushes: string[] = [];
+    const fetchImpl = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      pushes.push((init?.headers as Record<string, string>).Title ?? '');
+      return new Response('', { status: 200 });
+    }) as unknown as typeof fetch;
+    const db = await tmpDb();
+    const sched = new JobScheduler(db, { url: 'https://ntfy.example/brain' }, Math.random, fetchImpl);
+    sched.register({
+      id: 'audit',
+      intervalMinutes: 999,
+      jitterMinutes: 0,
+      run: async () => ({ ok: true, items: 1, warnings: ['brain /mcp token refused'] }),
+    });
+    await sched.trigger('audit');
+    await vi.waitFor(() => expect(pushes).toEqual(['brain-runner: audit needs attention']));
+    expect(db.latestRuns()[0]!.message).toBe('⚠ brain /mcp token refused');
+    expect(sched.snapshot()[0]!.lastResult?.message).toBe('⚠ brain /mcp token refused');
   });
 });

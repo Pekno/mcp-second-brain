@@ -27,24 +27,40 @@ export type Reel = z.infer<typeof ReelSchema>;
 const helperPath = (): string => path.resolve('helpers/ig_fetch.py');
 const igStateDir = (cfg: Pick<RunnerConfig, 'STATE_DIR'>): string => path.join(cfg.STATE_DIR, 'ig');
 
+/**
+ * What a failed helper run says, minus the noise. execFile's own message is the full command line
+ * plus ALL of stderr; the cause is at the tail — Python's final traceback line, or the helper's
+ * last log line ("no valid Instagram session …") — so keep that, plus the exit status.
+ */
+export function describeHelperFailure(err: { code?: number | string; killed?: boolean; stderr?: string; message: string }): string {
+  const status = err.killed ? 'timed out' : err.code !== undefined ? `exit ${err.code}` : '';
+  const tail = (err.stderr ?? '').split('\n').map((l) => l.trim()).filter(Boolean).slice(-3).join(' | ');
+  return `instagram fetch failed${status ? ` (${status})` : ''}: ${(tail || err.message).slice(0, 500)}`;
+}
+
 /** Run the fetch mode: download new reels, return validated metadata. Long timeout — CDN pacing is slow by design. */
 export async function fetchReels(
   cfg: Pick<RunnerConfig, 'PYTHON_BIN' | 'STATE_DIR' | 'SCAN_AMOUNT' | 'SCAN_MAX_PAGES'>,
   outDir: string,
   skipFile: string,
 ): Promise<Reel[]> {
-  const { stdout } = await execFileP(
-    cfg.PYTHON_BIN,
-    [
-      helperPath(), 'fetch',
-      '--state', igStateDir(cfg),
-      '--out', outDir,
-      '--skip', skipFile,
-      '--max', String(cfg.SCAN_AMOUNT),
-      '--max-pages', String(cfg.SCAN_MAX_PAGES),
-    ],
-    { timeout: 45 * 60_000, maxBuffer: 10 * 1024 * 1024, encoding: 'utf8' },
-  );
+  let stdout: string;
+  try {
+    ({ stdout } = await execFileP(
+      cfg.PYTHON_BIN,
+      [
+        helperPath(), 'fetch',
+        '--state', igStateDir(cfg),
+        '--out', outDir,
+        '--skip', skipFile,
+        '--max', String(cfg.SCAN_AMOUNT),
+        '--max-pages', String(cfg.SCAN_MAX_PAGES),
+      ],
+      { timeout: 45 * 60_000, maxBuffer: 10 * 1024 * 1024, encoding: 'utf8' },
+    ));
+  } catch (e) {
+    throw new Error(describeHelperFailure(e as Parameters<typeof describeHelperFailure>[0]));
+  }
   return z.array(ReelSchema).parse(JSON.parse(stdout));
 }
 

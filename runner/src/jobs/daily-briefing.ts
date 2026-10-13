@@ -8,7 +8,8 @@ import type { RunnerConfig } from '../config.js';
  * Job #2: the enriched daily recap — the "external agentic runtime firing daily_briefing"
  * that brain-mcp's design always assumed. Claude connects to the brain over MCP (bearer-
  * gated /mcp), walks the agenda with the brain's own tools, and the result is pushed to
- * ntfy. Complements (does not replace) brain-mcp's factual digest.
+ * ntfy. Supersedes brain-mcp's factual digest summary (which BRIEFING_TIME switches off); the
+ * digest's delayed per-item reminders for timed items stay brain-mcp's job.
  *
  * Dormant until BRAIN_MCP_URL + BRAIN_MCP_TOKEN are configured — a dormant run reports
  * ok with a clear message instead of counting as a failure.

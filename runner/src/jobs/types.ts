@@ -3,7 +3,7 @@ import path from 'node:path';
 
 /**
  * The minimal generic job model: a job has an id, a cadence, and a run(). The scheduler
- * (../scheduler.ts) owns timers and failure alerting; jobs own only their pipeline.
+ * (../scheduler.ts) owns timers and run alerting (../alerts.ts); jobs own only their pipeline.
  * Instagram bookmarks is job #1; a future `daily_briefing` enrichment agent is job #2.
  */
 
@@ -14,6 +14,11 @@ export interface JobResult {
   message?: string;
   /** Vault paths of the notes this run produced — surfaced on the dashboard per run. */
   notes?: string[];
+  /**
+   * The run succeeded DEGRADED and a human must fix something (a refused token…). Pushed to
+   * ntfy on every run and folded into the stored message (../alerts.ts) — not for routine noise.
+   */
+  warnings?: string[];
 }
 
 export interface Job {

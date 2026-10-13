@@ -14,6 +14,20 @@ describe('loadConfig', () => {
     expect(config.PAPERLESS_URL).toBeUndefined();
   });
 
+  it('DIGEST_SUMMARY defaults off when the runner briefing is scheduled, on otherwise', () => {
+    const load = (v?: string, briefing?: string) =>
+      loadConfig({ DIGEST_SUMMARY: v, BRIEFING_TIME: briefing } as NodeJS.ProcessEnv).config
+        .DIGEST_SUMMARY;
+    expect(load(undefined)).toBe(true); // no briefing → the digest is the only summary
+    expect(load('', '')).toBe(true); // compose ${VAR:-} empties count as unset
+    expect(load(undefined, '07:00')).toBe(false); // briefing scheduled → it replaces the summary
+    expect(load('', '07:00')).toBe(false);
+    expect(load('true', '07:00')).toBe(true); // explicit value always wins
+    expect(load('false')).toBe(false);
+    expect(load('0')).toBe(false);
+    expect(() => load('nope')).toThrow(/DIGEST_SUMMARY/);
+  });
+
   it('requires OAuth for http transport', () => {
     expect(() => loadConfig({ MCP_TRANSPORT: 'http' } as NodeJS.ProcessEnv)).toThrow(
       /OAUTH_ISSUER/,

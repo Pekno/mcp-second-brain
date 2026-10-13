@@ -1,4 +1,5 @@
 import { log } from './log.js';
+import { runAlert, runSummary } from './alerts.js';
 import type { Job, JobResult, JobStatus } from './jobs/types.js';
 import type { RunnerDb } from './db.js';
 
@@ -8,10 +9,11 @@ const emptyStatus = (): JobStatus => ({ consecutiveFailures: 0, totalItems: 0 })
  * Per-job setTimeout chain — same pattern as the server's digest scheduler (a cron dep
  * for "every N minutes ± jitter" would be overkill). Jitter keeps the Instagram access
  * pattern non-robotic. Every finished run is appended to the DB's job_runs table (the
- * dashboard's history + produced-notes source), and repeated failures raise one ntfy
- * alert instead of failing silently.
+ * dashboard's history + produced-notes source), and failures, recoveries and degraded
+ * runs push to ntfy with the fix spelled out (policy + wording: ./alerts.ts).
  */
 
+/** Consecutive failures that earn one "still failing" reminder; the dashboard flags a job from here too. */
 export const FAILURE_ALERT_THRESHOLD = 3;
 
 /** Delay to the next run: interval plus 0..jitter random minutes. Pure, testable. */
@@ -31,19 +33,44 @@ export function msUntilNext(time: string, now: Date): number {
 export interface NtfyConfig {
   url?: string | undefined;
   token?: string | undefined;
+  /** Public dashboard URL — run alerts open it on tap. */
+  dashboardUrl?: string | undefined;
 }
 
-/** Fire-and-forget ntfy push (failure alerts, briefing delivery). */
+export interface NtfyExtras {
+  /** 1 min … 5 max; ntfy's default is 3. */
+  priority?: number;
+  /** URL opened when the notification is tapped. */
+  click?: string;
+  /** ntfy action buttons, e.g. `view, Open dashboard, https://…`. */
+  actions?: string;
+}
+
+/**
+ * fetch refuses header values above U+00FF — the audit's "Audit portefeuille — <date>" title
+ * threw, and the push silently never left. ntfy decodes RFC 2047 encoded-words, so anything
+ * non-ASCII goes out base64'd; newlines would split the header, so they become spaces.
+ */
+export function ntfyHeader(value: string): string {
+  const flat = value.replace(/[\r\n]+/g, ' ');
+  return /^[\x20-\x7e]*$/.test(flat) ? flat : `=?UTF-8?B?${Buffer.from(flat, 'utf8').toString('base64')}?=`;
+}
+
+/** Fire-and-forget ntfy push (run alerts, briefing and audit delivery). */
 export async function notify(
   ntfy: NtfyConfig,
   title: string,
   body: string,
   fetchImpl: typeof fetch = fetch,
   tags = 'brain,warning',
+  extras: NtfyExtras = {},
 ): Promise<void> {
   if (!ntfy.url) return;
   try {
-    const headers: Record<string, string> = { Title: title, Tags: tags };
+    const headers: Record<string, string> = { Title: ntfyHeader(title), Tags: tags };
+    if (extras.priority !== undefined) headers.Priority = String(extras.priority);
+    if (extras.click) headers.Click = ntfyHeader(extras.click);
+    if (extras.actions) headers.Actions = ntfyHeader(extras.actions);
     if (ntfy.token) headers.Authorization = `Bearer ${ntfy.token}`;
     const res = await fetchImpl(ntfy.url, { method: 'POST', headers, body });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -62,6 +89,7 @@ export class JobScheduler {
     private readonly db: RunnerDb,
     private readonly ntfy: NtfyConfig = {},
     private readonly rand: () => number = Math.random,
+    private readonly fetchImpl: typeof fetch = fetch,
   ) {}
 
   register(job: Job): void {
@@ -125,23 +153,29 @@ export class JobScheduler {
       result = { ok: false, items: 0, message: (e as Error).message };
     }
     this.running.delete(job.id);
+    // Captured before the update: the alert policy compares this run against the streak so far.
+    const prev = { failures: s.consecutiveFailures, message: s.lastResult?.message };
+    // Stored with warnings folded into the message, so the dashboard shows a degraded run too.
+    const summary = runSummary(result);
+    const recorded: JobResult = { ...result, message: summary };
     s.lastRunAt = new Date().toISOString();
-    s.lastResult = result;
+    s.lastResult = recorded;
     s.totalItems += result.items;
     s.consecutiveFailures = result.ok ? 0 : s.consecutiveFailures + 1;
     this.status.set(job.id, s);
     try {
-      this.db.recordRun(job.id, s.lastRunAt, result);
+      this.db.recordRun(job.id, s.lastRunAt, recorded);
     } catch (e) {
       log.warn('job run persist failed', { error: (e as Error).message });
     }
-    log.info('job finished', { job: job.id, ok: result.ok, items: result.items, message: result.message });
-    if (s.consecutiveFailures === FAILURE_ALERT_THRESHOLD) {
-      await notify(
-        this.ntfy,
-        `brain-runner: ${job.id} failing`,
-        `${s.consecutiveFailures} consecutive failures. Last error: ${result.message ?? 'unknown'}. Check the dashboard.`,
-      );
+    log.info('job finished', { job: job.id, ok: result.ok, items: result.items, message: summary });
+    const alert = runAlert(job.id, prev, result, FAILURE_ALERT_THRESHOLD);
+    if (alert) {
+      const url = this.ntfy.dashboardUrl;
+      await notify(this.ntfy, `brain-runner: ${alert.title}`, alert.body, this.fetchImpl, alert.tags, {
+        priority: alert.priority,
+        ...(url && { click: url, actions: `view, Open dashboard, ${url}` }),
+      });
     }
   }
 }

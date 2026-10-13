@@ -52,6 +52,15 @@ const schema = z.object({
     .string()
     .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'DIGEST_TIME must be HH:MM')
     .default('07:30'),
+  // false = skip the "Agenda du …" summary push but still schedule today's timed per-item
+  // reminders. Unset = off when brain-runner's LLM briefing is scheduled (BRIEFING_TIME, the
+  // runner's own key, shared through the stack's .env — read here only for this default), on
+  // otherwise. Resolved in the transform below.
+  DIGEST_SUMMARY: z
+    .enum(['true', 'false', '1', '0'], { message: 'DIGEST_SUMMARY must be true or false' })
+    .transform((v) => v === 'true' || v === '1')
+    .optional(),
+  BRIEFING_TIME: z.string().optional(),
 
   // managed connection scope (stdio only) — comma-separated topic slugs; this connection then sees
   // only those subtrees and the sources they route. The http transport takes the scope from each
@@ -63,7 +72,7 @@ const schema = z.object({
   VAULT_PRIVATE_PREFIX: z.string().default('_Private/'),
 
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
-});
+}).transform((c) => ({ ...c, DIGEST_SUMMARY: c.DIGEST_SUMMARY ?? !c.BRIEFING_TIME }));
 
 export type Config = z.infer<typeof schema>;
 

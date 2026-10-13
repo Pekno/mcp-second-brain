@@ -109,6 +109,7 @@ export function instagramBookmarksJob(cfg: RunnerConfig, vault: VaultClient, aut
       const done = new Set(processed);
       const notes: string[] = [];
       let failures = 0;
+      let lastError = '';
       for (const reel of reels) {
         try {
           notes.push(await processReel(reel, template));
@@ -116,7 +117,8 @@ export function instagramBookmarksJob(cfg: RunnerConfig, vault: VaultClient, aut
           await saveJson(processedFile, [...done].sort()); // after each success — crash-safe
         } catch (e) {
           failures++;
-          log.error('reel failed (will retry next cycle)', { code: reel.code, error: (e as Error).message });
+          lastError = (e as Error).message;
+          log.error('reel failed (will retry next cycle)', { code: reel.code, error: lastError });
         } finally {
           await fs.unlink(reel.file).catch(() => {});
         }
@@ -125,7 +127,8 @@ export function instagramBookmarksJob(cfg: RunnerConfig, vault: VaultClient, aut
         ok: failures === 0,
         items: notes.length,
         notes,
-        ...(failures > 0 && { message: `${failures} reel(s) failed` }),
+        // The cause rides along: "3 reel(s) failed" alone can't tell a signed-out Claude from a down vault.
+        ...(failures > 0 && { message: `${failures} reel(s) failed — last error: ${lastError}` }),
       };
     },
   };

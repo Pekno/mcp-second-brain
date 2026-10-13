@@ -52,6 +52,10 @@ services:
       NTFY_URL: ${NTFY_URL:-}
       NTFY_TOKEN: ${NTFY_TOKEN:-}
       DIGEST_TIME: ${DIGEST_TIME:-}
+      # The "Agenda du" summary is skipped automatically when BRIEFING_TIME (the runner's briefing,
+      # below) is set — timed reminders still go out. DIGEST_SUMMARY=true/false overrides that.
+      DIGEST_SUMMARY: ${DIGEST_SUMMARY:-}
+      BRIEFING_TIME: ${BRIEFING_TIME:-}
       LOG_LEVEL: ${LOG_LEVEL:-info} # debug | info | warn | error — JSON lines on stderr
       TZ: ${TZ:-Europe/Paris}
     volumes:
@@ -90,6 +94,9 @@ services:
       ALLOW_INSECURE_AUTH: ${RUNNER_ALLOW_INSECURE_AUTH:-}
       NTFY_URL: ${NTFY_URL:-}
       NTFY_TOKEN: ${NTFY_TOKEN:-}
+      # Failed/recovered/degraded runs push to ntfy with the fix; a tap opens the dashboard.
+      # Empty = derived from BRAIN_MCP_RESOURCE's origin + /ui/runner/ (no setting needed here).
+      DASHBOARD_PUBLIC_URL: ${RUNNER_DASHBOARD_URL:-}
       # Daily enriched briefing (job #2): Claude connects to brain-mcp over MCP and pushes
       # the recap to ntfy. Empty BRIEFING_TIME = job disabled. BRAIN_MCP_TOKEN is a bearer
       # for /mcp — use a dedicated IdP client for the runner and give it an `mcp:access:<root>`

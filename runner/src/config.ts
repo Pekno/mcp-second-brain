@@ -39,6 +39,11 @@ const schema = z.object({
   PYTHON_BIN: z.string().default('python3'),
   NTFY_URL: z.string().url().optional(),
   NTFY_TOKEN: z.string().default(''),
+  /**
+   * Where a run alert opens on tap. Empty = derived from BRAIN_MCP_RESOURCE (the brain's public
+   * URL) + /ui/runner/ — the proxy that is the dashboard's only entry. Set it for a split deploy.
+   */
+  DASHBOARD_PUBLIC_URL: z.string().default(''),
   /** Daily enriched briefing (job #2). Empty = job not scheduled. Container-local HH:MM. */
   BRIEFING_TIME: z
     .string()

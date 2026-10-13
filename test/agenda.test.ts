@@ -355,6 +355,25 @@ describe('scheduler', () => {
     expect(calls[0]?.body).toContain('à 23:59'); // digest line carries the time too
   });
 
+  it('sendDigest with DIGEST_SUMMARY=false sends no summary but keeps the timed reminders', async () => {
+    const vault = new FakeAgendable('vault', false, [
+      entry({ uri: 'rdv.md', text: 'RDV dentiste', time: '23:59' }),
+      entry({ uri: 'ct.md', text: 'CT voiture' }), // untimed → only ever in the summary
+    ]);
+    const { ctx } = ctxWith([vault]);
+    ctx.config = { ...ctx.config, NTFY_URL: 'https://ntfy.example.com/brain', DIGEST_SUMMARY: false };
+    const calls: { body?: string; title?: string }[] = [];
+    const fetchImpl: FetchLike = async (_url, init) => {
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      calls.push({ body: init?.body as string, title: headers.Title });
+      return new Response('', { status: 200 });
+    };
+
+    expect(await sendDigest(ctx, fetchImpl)).toBe(true);
+    expect(calls.map((c) => c.title)).toEqual(['Rappel']);
+    expect(calls[0]?.body).toContain('RDV dentiste à 23:59');
+  });
+
   it('sendDigest skips the POST entirely when nothing is due', async () => {
     const { ctx } = ctxWith([new FakeAgendable('vault', false, [])]);
     ctx.config = { ...ctx.config, NTFY_URL: 'https://ntfy.example.com/brain' };

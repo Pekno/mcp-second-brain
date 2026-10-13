@@ -83,8 +83,10 @@ set …", never alerts). Token guidance: create a dedicated client in your IdP f
 and grant it an `mcp:access:<topic-root>` scope — required (no scope, no access) and it bounds
 what the recap sees.
 If your IdP only issues short-lived tokens, say so — the job can grow a client-credentials
-refresh, it just isn't built until needed. This *complements* brain-mcp's factual ntfy
-digest; disable that one (`DIGEST_TIME` empty) if two morning pushes is one too many.
+refresh, it just isn't built until needed. This supersedes brain-mcp's factual ntfy
+digest: with `BRIEFING_TIME` set, brain-mcp drops its "Agenda du" push by default but keeps its
+per-item reminders at each timed item's `HH:MM` (the briefing can't schedule those).
+`DIGEST_SUMMARY=true` on brain-mcp brings the summary back.
 
 ## Job #3: investment audit (claude-pea, in-house)
 
@@ -189,5 +191,21 @@ npm run typecheck && npm test
 npm run dev        # needs OBSIDIAN_API_URL / OBSIDIAN_API_KEY exported
 ```
 
-Alerting: 3 consecutive job failures → one ntfy push (same `NTFY_URL` as the digest).
 Whisper too slow on the NAS? `WHISPER_MODEL=base`.
+
+## Alerting
+
+Every run outcome that needs you goes to ntfy (same `NTFY_URL` as the digest), with the fix
+spelled out first ("Reconnect Claude: dashboard → Claude → Sign in", "Reconnect Instagram…",
+"Brain /mcp token refused: check the runner's IdP client…") followed by the redacted error:
+
+- **failed run**: the first failure of a streak (high priority), a failure whose error changed,
+  and one reminder at 3 in a row. Then quiet until it recovers, so an hourly job stuck on one
+  error is one push, not 24;
+- **recovered**: the first OK run after failures (low priority), which confirms a reconnect worked;
+- **needs attention**: a run that succeeded degraded (the audit with its `/mcp` token refused,
+  so no piste got registered). Pushed every run, and shown in the dashboard's run history.
+
+Tapping an alert opens the dashboard: `DASHBOARD_PUBLIC_URL`, or by default
+`BRAIN_MCP_RESOURCE`'s origin + `/ui/runner/` (the brain's public proxy). Policy, wording and
+the error → fix table live in `src/alerts.ts`.

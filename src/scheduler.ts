@@ -29,6 +29,7 @@ export function msUntilNext(time: string, now: Date): number {
  * Collect, format, POST to ntfy. Returns false when there was nothing to send.
  * Today's TIMED items (`HH:MM` on the date) additionally get one delayed per-item push each,
  * using ntfy's native scheduled delivery (`Delay` header) — no extra infra, ntfy holds them.
+ * `DIGEST_SUMMARY=false` drops the summary push and keeps only those timed reminders.
  */
 export async function sendDigest(
   ctx: ServerContext,
@@ -47,18 +48,20 @@ export async function sendDigest(
   const auth: Record<string, string> = ctx.config.NTFY_TOKEN
     ? { Authorization: `Bearer ${ctx.config.NTFY_TOKEN}` }
     : {};
-  const body = scanForSecrets(formatDigest(sendable)).clean;
-  const res = await fetchImpl(ctx.config.NTFY_URL!, {
-    method: 'POST',
-    // Header values are ASCII-safe here (title has no accents; emoji stay in the body).
-    headers: { ...auth, Title: `Agenda du ${today}`, Tags: 'brain,calendar' },
-    body,
-  });
-  if (!res.ok) throw new Error(`ntfy POST failed (${res.status})`);
-  log.info('digest sent', { today, items: sendable.length });
+  if (ctx.config.DIGEST_SUMMARY) {
+    const body = scanForSecrets(formatDigest(sendable)).clean;
+    const res = await fetchImpl(ctx.config.NTFY_URL!, {
+      method: 'POST',
+      // Header values are ASCII-safe here (title has no accents; emoji stay in the body).
+      headers: { ...auth, Title: `Agenda du ${today}`, Tags: 'brain,calendar' },
+      body,
+    });
+    if (!res.ok) throw new Error(`ntfy POST failed (${res.status})`);
+    log.info('digest sent', { today, items: sendable.length });
+  }
 
   // Delayed per-item pushes for today's timed items still ahead of us (ntfy needs >10s lead;
-  // anything already past was covered by the digest we just sent).
+  // anything already past was covered by the morning summary — the digest or the briefing).
   const now = new Date(ctx.now());
   for (const item of sendable.filter((i) => i.daysUntil === 0 && i.time)) {
     const [h = 0, m = 0] = item.time!.split(':').map(Number);
@@ -100,5 +103,8 @@ export function startScheduler(ctx: ServerContext, fetchImpl: FetchLike = fetch)
     timer.unref(); // never keep an exiting stdio process alive just for the digest
   };
   schedule();
-  log.info('digest scheduler armed', { time: ctx.config.DIGEST_TIME });
+  log.info('digest scheduler armed', {
+    time: ctx.config.DIGEST_TIME,
+    summary: ctx.config.DIGEST_SUMMARY,
+  });
 }
