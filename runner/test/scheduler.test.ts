@@ -2,7 +2,16 @@ import { describe, expect, it, vi } from 'vitest';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { JobScheduler, msUntilNext, nextDelayMs, notify, ntfyHeader, FAILURE_ALERT_THRESHOLD } from '../src/scheduler.js';
+import {
+  JobScheduler,
+  msUntilNext,
+  nextDelayMs,
+  notify,
+  ntfyHeader,
+  fitNtfyBody,
+  FAILURE_ALERT_THRESHOLD,
+  NTFY_MAX_BODY_BYTES,
+} from '../src/scheduler.js';
 import { RunnerDb } from '../src/db.js';
 import type { Job } from '../src/jobs/types.js';
 
@@ -39,10 +48,30 @@ describe('notify', () => {
     expect(headers.Authorization).toBe('Bearer t0k');
   });
 
-  it('no url → silent no-op; failures never throw', async () => {
+  it('no url → silent no-op; failures never throw, they resolve the reason', async () => {
     await expect(notify({}, 't', 'b')).resolves.toBeUndefined();
     const failing = vi.fn(async () => new Response('', { status: 500 })) as unknown as typeof fetch;
-    await expect(notify({ url: 'https://x.example' }, 't', 'b', failing)).resolves.toBeUndefined();
+    await expect(notify({ url: 'https://x.example' }, 't', 'b', failing)).resolves.toBe('HTTP 500');
+    const refused = vi.fn(
+      async () => new Response('{"code":40014,"http":400,"error":"invalid request: attachments not allowed"}', { status: 400 }),
+    ) as unknown as typeof fetch;
+    await expect(notify({ url: 'https://x.example' }, 't', 'b', refused)).resolves.toMatch(/HTTP 400 .*attachments not allowed/);
+    const ok = vi.fn(async () => new Response('', { status: 200 })) as unknown as typeof fetch;
+    await expect(notify({ url: 'https://x.example' }, 't', 'b', ok)).resolves.toBeUndefined();
+  });
+
+  it('a 4000-char French report goes out under ntfy\'s 4096-BYTE limit (it used to be refused)', async () => {
+    let sent = '';
+    const fetchImpl = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      sent = String(init?.body);
+      return new Response('', { status: 200 });
+    }) as unknown as typeof fetch;
+    const report = '## Résumé exécutif — 12 345,67 € 📈\n'.repeat(400);
+    expect(Buffer.byteLength(report.slice(0, 4000), 'utf8')).toBeGreaterThan(NTFY_MAX_BODY_BYTES); // the old cut
+    await notify({ url: 'https://ntfy.example/brain' }, 't', report, fetchImpl);
+    expect(Buffer.byteLength(sent, 'utf8')).toBeLessThanOrEqual(NTFY_MAX_BODY_BYTES);
+    expect(sent.endsWith('\n…')).toBe(true);
+    expect(report.startsWith(sent.slice(0, -2))).toBe(true);
   });
 
   it('a non-Latin1 title (the audit\'s em dash) is RFC 2047-encoded, so real fetch accepts it', async () => {
@@ -70,6 +99,22 @@ describe('notify', () => {
     expect(headers.Priority).toBe('4');
     expect(headers.Click).toBe('https://brain.example/ui/runner/');
     expect(headers.Actions).toContain('Open dashboard');
+  });
+});
+
+describe('fitNtfyBody', () => {
+  it('leaves a fitting body alone and never splits a multi-byte character', () => {
+    expect(fitNtfyBody('court é')).toBe('court é');
+    const exact = 'é'.repeat(NTFY_MAX_BODY_BYTES / 2); // exactly the limit
+    expect(fitNtfyBody(exact)).toBe(exact);
+    for (const unit of ['é', '€', '📈']) {
+      for (const pad of ['', 'a', 'aa', 'aaa']) {
+        const out = fitNtfyBody(pad + unit.repeat(3000), 100);
+        expect(Buffer.byteLength(out, 'utf8')).toBeLessThanOrEqual(100);
+        expect(out).not.toContain('�');
+        expect(out.slice(0, -2).replace(pad, '').split(unit).every((s) => s === '')).toBe(true);
+      }
+    }
   });
 });
 

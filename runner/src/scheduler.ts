@@ -56,7 +56,35 @@ export function ntfyHeader(value: string): string {
   return /^[\x20-\x7e]*$/.test(flat) ? flat : `=?UTF-8?B?${Buffer.from(flat, 'utf8').toString('base64')}?=`;
 }
 
-/** Fire-and-forget ntfy push (run alerts, briefing and audit delivery). */
+/**
+ * ntfy's default message-size-limit, in BYTES. A larger body is not truncated by ntfy: it becomes
+ * an "attachment.txt" file, or — attachments off, the common self-hosted setup — the publish is
+ * refused with a 400. The audit's old `slice(0, 4000)` counted CHARACTERS, and French text (é, €,
+ * —) runs past 4096 bytes well before 4000 chars, so the report push silently never arrived.
+ */
+export const NTFY_MAX_BODY_BYTES = 4096;
+
+/** `text` cut to fit `maxBytes` of UTF-8 — on a code-point boundary, the cut marked with "…". */
+export function fitNtfyBody(text: string, maxBytes = NTFY_MAX_BODY_BYTES): string {
+  if (Buffer.byteLength(text, 'utf8') <= maxBytes) return text;
+  const marker = '\n…';
+  const budget = maxBytes - Buffer.byteLength(marker, 'utf8');
+  let bytes = 0;
+  let end = 0;
+  for (const ch of text) {
+    const n = Buffer.byteLength(ch, 'utf8');
+    if (bytes + n > budget) break;
+    bytes += n;
+    end += ch.length; // a surrogate pair is one code point but two UTF-16 units
+  }
+  return text.slice(0, end) + marker;
+}
+
+/**
+ * Fire-and-forget ntfy push (run alerts, briefing and audit delivery). Never throws: resolves the
+ * failure reason (already logged) so a job whose push IS its delivery can surface it, or undefined
+ * when sent — or when ntfy is off.
+ */
 export async function notify(
   ntfy: NtfyConfig,
   title: string,
@@ -64,18 +92,22 @@ export async function notify(
   fetchImpl: typeof fetch = fetch,
   tags = 'brain,warning',
   extras: NtfyExtras = {},
-): Promise<void> {
-  if (!ntfy.url) return;
+): Promise<string | undefined> {
+  if (!ntfy.url) return undefined;
   try {
     const headers: Record<string, string> = { Title: ntfyHeader(title), Tags: tags };
     if (extras.priority !== undefined) headers.Priority = String(extras.priority);
     if (extras.click) headers.Click = ntfyHeader(extras.click);
     if (extras.actions) headers.Actions = ntfyHeader(extras.actions);
     if (ntfy.token) headers.Authorization = `Bearer ${ntfy.token}`;
-    const res = await fetchImpl(ntfy.url, { method: 'POST', headers, body });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const res = await fetchImpl(ntfy.url, { method: 'POST', headers, body: fitNtfyBody(body) });
+    // ntfy's JSON error names the cause ("attachments not allowed", "unauthorized"…) — keep it.
+    if (!res.ok) throw new Error(`HTTP ${res.status} ${(await res.text().catch(() => '')).slice(0, 200)}`.trim());
+    return undefined;
   } catch (e) {
-    log.warn('ntfy alert failed', { error: (e as Error).message });
+    const error = (e as Error).message;
+    log.warn('ntfy alert failed', { error });
+    return error;
   }
 }
 

@@ -53,6 +53,10 @@ const DIAGNOSES: Array<[RegExp, string]> = [
     'Obsidian Local REST API unreachable or refusing: check Obsidian is running with the plugin enabled, then Run now.',
   ],
   [
+    /push to ntfy failed/i,
+    'ntfy refused the push: check NTFY_URL / NTFY_TOKEN (write access to the topic). The report itself is in the vault.',
+  ],
+  [
     /quotes failed/i,
     'Yahoo is refusing quotes (often a temporary IP block) — the audit agent stays the fallback source.',
   ],

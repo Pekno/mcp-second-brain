@@ -2,7 +2,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { composeReportNote, investmentAuditJob, snapshotsFromData, summaryFromReport } from '../src/jobs/investment-audit.js';
+import {
+  auditPushBody,
+  composeReportNote,
+  investmentAuditJob,
+  snapshotsFromData,
+  summaryFromReport,
+} from '../src/jobs/investment-audit.js';
 import { loadConfig } from '../src/config.js';
 import { ClaudeAuth } from '../src/claude.js';
 import { RunnerDb } from '../src/db.js';
@@ -146,6 +152,18 @@ describe('summaryFromReport', () => {
   it('handles plain numbered headings, accents, and a missing section', () => {
     expect(summaryFromReport('1. Résumé exécutif\nRAS.\n2. Mes positions\nx')).toBe('RAS.');
     expect(summaryFromReport('no sections here')).toBe('');
+  });
+});
+
+describe('auditPushBody', () => {
+  it('pushes only the summary; a report without one pushes a pointer, never the whole report', () => {
+    const note = 'Finance/Investments/2026-07-16_audit.md';
+    expect(auditPushBody('RAS.\nLe portefeuille progresse de 0,4 %.', note)).toBe(
+      'RAS.\nLe portefeuille progresse de 0,4 %.',
+    );
+    const fallback = auditPushBody(summaryFromReport('## 2. Mes positions\nPSP5 …'), note);
+    expect(fallback).toContain(note);
+    expect(fallback).not.toContain('PSP5');
   });
 });
 

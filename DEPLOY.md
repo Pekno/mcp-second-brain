@@ -167,7 +167,7 @@ OBSIDIAN_API_URL=http://<host>:27123             # your Obsidian's Local REST AP
 OBSIDIAN_API_KEY=<key from the plugin>           # the key shown in the plugin's settings
 # OAUTH_AUDIENCE=<client id(s)>                    # also drives /ui sign-in (first client id)
 # RUNNER_URL=http://brain-runner:8766              # /ui/runner proxy (compose defaults this; empty = off)
-# BRAIN_MCP_IMAGE=ghcr.io/<owner>/second-brain-mcp:latest   # override if your namespace differs
+# BRAIN_MCP_IMAGE=ghcr.io/<owner>/mcp-second-brain:latest   # override if your namespace differs
 # + PAPERLESS_* / GITHUB_* / IMMICH_* for the adapters you use
 # NTFY_URL=http://<nas>:<port>/<topic>             # daily agenda digest (optional; unset = off)
 # NTFY_TOKEN=tk_…                                  # if the ntfy topic requires auth (deny-all)

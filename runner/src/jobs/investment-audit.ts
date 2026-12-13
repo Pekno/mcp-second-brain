@@ -60,6 +60,15 @@ export function summaryFromReport(report: string): string {
   return body.join('\n');
 }
 
+/**
+ * The ntfy push: the executive summary only — the same text as the dashboard's "Audit summary"
+ * card; the full report is read in the vault. A report missing its section 1 pushes a pointer to
+ * the note rather than the whole report.
+ */
+export function auditPushBody(summary: string, notePath: string): string {
+  return summary || `Résumé exécutif introuvable — rapport complet dans le vault : ${notePath}`;
+}
+
 /** Conventions frontmatter + the report body — mirror of note.ts composeNote for reports. */
 export function composeReportNote(report: string, date: string, topicSlug: string): string {
   const frontmatter = yamlStringify({
@@ -170,14 +179,15 @@ export function investmentAuditJob(
         );
       }
       log.info('audit note written', { note: notePath });
-      await notify(
+      const pushFailed = await notify(
         { url: cfg.NTFY_URL, token: cfg.NTFY_TOKEN },
         `Audit portefeuille — ${today}`,
-        // ntfy shows ~4 KB inline; the full report lives in the vault note anyway.
-        report.trim().slice(0, 4000),
+        auditPushBody(summary, notePath),
         fetch,
         'brain,chart_with_upwards_trend',
       );
+      // The push is how the summary reaches the phone: a refused one must not pass as a clean run.
+      if (pushFailed) warnings.push(`report push to ntfy failed (${pushFailed}) — the note is in the vault: ${notePath}`);
       return { ok: true, items: 1, notes: [notePath], ...(warnings.length > 0 && { warnings }) };
     },
   };

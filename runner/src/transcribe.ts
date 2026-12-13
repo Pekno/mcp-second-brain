@@ -56,17 +56,42 @@ async function getContext(modelFile: string): Promise<WhisperContext> {
   return context;
 }
 
-/** mp4 → text. `workDir` holds the intermediate wav (caller cleans its staging dir). */
+/** Runs a binary, rejecting on a non-zero exit. Injectable so tests need no ffmpeg. */
+export type Exec = (file: string, args: string[], opts: { timeout: number }) => Promise<{ stdout: string }>;
+
+/** Some reels are video-only (silent clip, or music stripped by Instagram). */
+export async function hasAudioStream(videoPath: string, exec: Exec = execFileP): Promise<boolean> {
+  const { stdout } = await exec(
+    'ffprobe',
+    ['-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=index', '-of', 'csv=p=0', videoPath],
+    { timeout: 30_000 },
+  );
+  return stdout.trim() !== '';
+}
+
+/**
+ * mp4 → text; '' when there is nothing to hear. `workDir` holds the intermediate wav (caller
+ * cleans its staging dir).
+ */
 export async function transcribeVideo(
   videoPath: string,
   workDir: string,
   modelsDir: string,
   model: string,
+  exec: Exec = execFileP,
 ): Promise<string> {
+  // ffmpeg exits non-zero on a video-only file, which would leave the reel failing every cycle.
+  if (!(await hasAudioStream(videoPath, exec))) {
+    log.info('reel has no audio track, skipping transcription', { file: path.basename(videoPath) });
+    return '';
+  }
   const wav = path.join(workDir, `${path.parse(videoPath).name}.wav`);
-  await execFileP('ffmpeg', ['-y', '-i', videoPath, '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', wav], {
-    timeout: 120_000,
-  });
+  // -loglevel error: stderr ends up in the failure alert, so keep the build banner out of it.
+  await exec(
+    'ffmpeg',
+    ['-hide_banner', '-loglevel', 'error', '-y', '-i', videoPath, '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', wav],
+    { timeout: 120_000 },
+  );
   try {
     const ctx = await getContext(await ensureModel(modelsDir, model));
     const { promise } = ctx.transcribeFile(wav, { language: 'auto', temperature: 0 });

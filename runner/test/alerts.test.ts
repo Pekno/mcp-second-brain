@@ -25,6 +25,10 @@ describe('diagnose', () => {
     expect(diagnose('vault write failed for Finance/x.md (fetch failed) — check the Obsidian Local REST API')).toMatch(
       /Obsidian/,
     );
+    // The audit's own warning: names "vault" but must not be mistaken for a vault failure.
+    expect(
+      diagnose('report push to ntfy failed (HTTP 403 forbidden) — the note is in the vault: Finance/Investments/x.md'),
+    ).toMatch(/NTFY_TOKEN/);
   });
 
   it('a usage limit is not mistaken for an auth failure (a 401 inside a timestamp is not a 401)', () => {
