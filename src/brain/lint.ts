@@ -25,6 +25,7 @@ export const LINT_KEYS = [
   'noncanonical_status',
   'expired',
   'supersedes_unpaired',
+  'lesson_malformed',
 ] as const;
 export type LintKey = (typeof LINT_KEYS)[number];
 export type LintCounts = Record<LintKey, number>;
@@ -37,6 +38,8 @@ export interface LintReport {
 }
 
 export const SAMPLE_MAX = 20;
+/** `kind` values a `lesson` note may carry. */
+export const LESSON_KINDS = new Set(['preference', 'correction', 'outcome']);
 /** Canonical `status` values; `archive` is the known misspelling of `archived`. */
 export const CANONICAL_STATUS = new Set(['active', 'done', 'closed', 'archived', 'obsolete']);
 
@@ -130,6 +133,8 @@ export function lintVault(notes: LintNote[], topicSlugs: string[], today: string
 
     const status = fm.status === undefined ? '' : String(fm.status);
     if (status && !CANONICAL_STATUS.has(status)) add('noncanonical_status', `${n.path} (${status})`);
+
+    if (fm.type === 'lesson' && !LESSON_KINDS.has(String(fm.kind ?? ''))) add('lesson_malformed', `${n.path} (kind: ${String(fm.kind ?? 'missing')})`);
 
     const until = ymd(fm.valid_until);
     if (until && until.date < today && !isRetiredStatus(fm.status)) add('expired', `${n.path} (${until.date})`);

@@ -93,8 +93,25 @@ describe('lintVault', () => {
   });
 });
 
+describe('lesson notes', () => {
+  it('counts a lesson without a valid kind as lesson_malformed', () => {
+    const r = lintVault(
+      [
+        note('L/ok.md', { type: 'lesson', kind: 'correction' }),
+        note('L/none.md', { type: 'lesson' }),
+        note('L/bad.md', { type: 'lesson', kind: 'rant' }),
+        note('L/other.md', { type: 'note' }),
+      ],
+      ['house'],
+      TODAY,
+    );
+    expect(r.counts.lesson_malformed).toBe(2);
+    expect(r.samples.lesson_malformed).toEqual(['L/none.md (kind: missing)', 'L/bad.md (kind: rant)']);
+  });
+});
+
 describe('lintDeltaLine', () => {
-  const zero = { isolated: 0, dead_links: 0, duplicate_sources: 0, unknown_domain: 0, no_domain: 0, stray_tags: 0, singleton_tags: 0, noncanonical_status: 0, expired: 0, supersedes_unpaired: 0 };
+  const zero = { isolated: 0, dead_links: 0, duplicate_sources: 0, unknown_domain: 0, no_domain: 0, stray_tags: 0, singleton_tags: 0, noncanonical_status: 0, expired: 0, supersedes_unpaired: 0, lesson_malformed: 0 };
   it('leaves singleton_tags out of the line', () => {
     expect(lintDeltaLine(zero, { ...zero, singleton_tags: 600 })).toBe('');
     expect(lintDeltaLine(undefined, { ...zero, singleton_tags: 600 })).toBe('');

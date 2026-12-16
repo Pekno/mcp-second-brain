@@ -109,6 +109,7 @@ export function renderInstructions(ctx: ServerContext): string {
     '',
     'CAPTURE BY DEFAULT: when the user shares something worth keeping (a decision, fact, idea,',
     'or reference), save it with `create_note` in the routed topic without being asked — then answer.',
+    'When the user corrects you or states a lasting preference, save a `lesson` note (extra_frontmatter `kind`: preference|correction|outcome, `evidence`: a link).',
     '',
     'Before answering a topic-scoped request, follow the topic rules (`persona`) returned by',
     '`search_knowledge` or `describe_topic`.',

@@ -75,6 +75,18 @@ describe('create_note', () => {
     expect(stored.frontmatter.domain).toEqual(['house']);
   });
 
+  it('accepts type lesson with kind/evidence through extra_frontmatter', async () => {
+    const tool = createNote(ctx);
+    expect(z.object(tool.config.inputSchema as z.ZodRawShape).safeParse({ topic: 'house', title: 't', body: 'b', type: 'lesson' }).success).toBe(true);
+    const res = await tool.handler({
+      topic: 'house', title: 'Prefers tabs', body: 'b', type: 'lesson',
+      extra_frontmatter: { kind: 'preference', evidence: '[[Router setup]]' },
+    });
+    expect(res.isError).toBeFalsy();
+    const fm = parseNote(obs.notes.get('Home/Prefers tabs.md')!).frontmatter;
+    expect(fm).toMatchObject({ type: 'lesson', kind: 'preference', evidence: '[[Router setup]]' });
+  });
+
   it('rejects an unknown topic', async () => {
     const res = await createNote(ctx).handler({ topic: 'ghost', title: 'x', body: 'y' });
     expect(res.isError).toBe(true);

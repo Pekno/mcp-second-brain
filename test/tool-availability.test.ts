@@ -71,6 +71,11 @@ describe('list_topics and instructions stay compact', () => {
     expect(line.length).toBeLessThan(170);
   });
 
+  it('renderInstructions tells the agent to record lessons', async () => {
+    const { renderInstructions } = await import('../src/mcp/server.js');
+    expect(renderInstructions(makeCtx())).toContain('save a `lesson` note (extra_frontmatter `kind`: preference|correction|outcome, `evidence`: a link).');
+  });
+
   it('clips a hint with no space or an emoji at the cut without collapsing or splitting a pair', async () => {
     const ctx = makeCtx();
     const { renderInstructions } = await import('../src/mcp/server.js');
