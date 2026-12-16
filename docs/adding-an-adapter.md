@@ -14,7 +14,7 @@ REST API). The same shape applies to Readwise, Immich, Miniflux, a second Paperl
 
 ## 0. The contract in one screen
 
-Every adapter implements the base [`Adapter`](../src/adapters/types.ts) (`id` + `healthcheck`) and
+Every adapter implements the base [`Adapter`](../src/brain/adapters/types.ts) (`id` + `healthcheck`) and
 then **opts into capabilities** by implementing their interfaces:
 
 | Capability | Interface | Methods | Used by |
@@ -28,14 +28,14 @@ then **opts into capabilities** by implementing their interfaces:
 
 Most new "API tools like GitHub" are **gather** sources, so they implement **`Searchable`** and that's
 it. Routing, taxonomy, tools, and the `sources` schema all pick it up through the
-[`AdapterRegistry`](../src/adapters/registry.ts) — there is no central list to edit.
+[`AdapterRegistry`](../src/brain/adapters/registry.ts) — there is no central list to edit.
 
 `Searchable` requires a **`routeSchema`**: a strict zod object describing *this adapter's slice* of a
 topic's `sources` map. The store validates `sources[<your-id>]` against it automatically.
 
 > Naming tip: if your route filters by tags, call the field **`tags`** (and treat an empty match as
 > "return nothing", like Paperless/Immich do). Managed connections
-> ([`src/routing/scope.ts`](../src/routing/scope.ts)) read that shared vocabulary generically —
+> ([`src/brain/routing/scope.ts`](../src/brain/routing/scope.ts)) read that shared vocabulary generically —
 > `tags` (and `folder` for path-based sources) — so a well-named route gets scope containment for
 > free; an adapter routed by an in-scope topic with an empty/unnamed route is treated as
 > unconstrained for that scope.
@@ -57,7 +57,7 @@ interface KnowledgeHit {
 
 ## 1. Add config + an availability flag
 
-[`src/config.ts`](../src/config.ts) — add the env keys (optional, so the server still runs without
+[`src/brain/config.ts`](../src/brain/config.ts) — add the env keys (optional, so the server still runs without
 them) and an availability flag so the adapter is only constructed when configured.
 
 ```ts
@@ -83,8 +83,8 @@ Add the same keys to [`.env.example`](../.env.example) with placeholders, and ex
 
 ## 2. Write the adapter
 
-Create `src/adapters/linkding.ts`. Copy the shape of an existing gather adapter
-([`paperless.ts`](../src/adapters/paperless.ts) / [`github.ts`](../src/adapters/github.ts)). Two
+Create `src/brain/adapters/linkding.ts`. Copy the shape of an existing gather adapter
+([`paperless.ts`](../src/brain/adapters/paperless.ts) / [`github.ts`](../src/brain/adapters/github.ts)). Two
 patterns to keep:
 
 - **Take an injectable `fetchImpl?: FetchLike`** (defaulting to global `fetch`) so the adapter is
@@ -173,7 +173,7 @@ store, the `sources` column, or any tool.
 
 ## 3. Register it
 
-[`src/server.ts`](../src/server.ts) — one block in `buildContext`, gated on the availability flag:
+[`src/mcp/server.ts`](../src/mcp/server.ts) — one block in `buildContext`, gated on the availability flag:
 
 ```ts
 import { LinkdingAdapter } from './adapters/linkding.js';
@@ -228,7 +228,7 @@ If you give it a malformed slice (e.g. `"tags": "oops"`), the store rejects it w
 `Invalid route for adapter 'linkding'` — the adapter's own `routeSchema` enforces the shape.
 
 To make the seed domains carry the new source automatically, optionally add the slice to the
-relevant entries in [`src/taxonomy/migrate.ts`](../src/taxonomy/migrate.ts) (`seedTopics` prunes it
+relevant entries in [`src/brain/taxonomy/migrate.ts`](../src/brain/taxonomy/migrate.ts) (`seedTopics` prunes it
 on machines where the adapter isn't configured).
 
 ---
@@ -259,7 +259,7 @@ Run `npm run typecheck && npm test`.
 For completeness, the existing integrations are configured purely through env (see
 [`.env.example`](../.env.example)); the adapter is constructed only when its keys are present.
 
-### Obsidian ([`obsidian.ts`](../src/adapters/obsidian.ts)) — read/write/search
+### Obsidian ([`obsidian.ts`](../src/brain/adapters/obsidian.ts)) — read/write/search
 - `OBSIDIAN_API_KEY` — the key shown in the **Local REST API** plugin's settings; the MCP sends it as
   a bearer token. Set it in `.env`.
 - `OBSIDIAN_API_URL` — where that plugin listens; defaults to `http://127.0.0.1:27123` (local
@@ -267,12 +267,12 @@ For completeness, the existing integrations are configured purely through env (s
   HTTPS port (`27124`) and trusts the cert when you point it there.
 - Requires an Obsidian with the Local REST API plugin enabled and reachable.
 
-### Paperless-ngx ([`paperless.ts`](../src/adapters/paperless.ts)) — search + tag creation
+### Paperless-ngx ([`paperless.ts`](../src/brain/adapters/paperless.ts)) — search + tag creation
 - `PAPERLESS_URL` — e.g. `http://192.168.1.200:30070` (the adapter appends `/api`).
 - `PAPERLESS_TOKEN` — `Authorization: Token <…>`; create one in Paperless under your user's tokens.
 - `PAPERLESS_PUBLIC_URL` — optional proxy base used to build citation URLs.
 
-### GitHub ([`github.ts`](../src/adapters/github.ts)) — search
+### GitHub ([`github.ts`](../src/brain/adapters/github.ts)) — search
 - `GITHUB_PAT` — fine-grained, **read-only** on the relevant repos.
 - `GITHUB_OWNER` — default owner so a topic can list bare repo names (`"repos": ["my-app"]`).
 - `LOCAL_REPOS_ROOT` — optional path to local clones for an offline fallback.
@@ -285,7 +285,7 @@ A topic opts into each via its `sources` map: `{ "github": { "repos": ["owner/na
 ## Checklist
 
 - [ ] env keys + availability flag in `config.ts` (and `.env.example`)
-- [ ] `src/adapters/<name>.ts` implementing the right capabilities + a strict `routeSchema`, with an
+- [ ] `src/brain/adapters/<name>.ts` implementing the right capabilities + a strict `routeSchema`, with an
       injectable `fetchImpl`
 - [ ] `registry.register(...)` in `server.ts`, gated on availability
 - [ ] `external = false` set if it's local (off-box sources are gated by default)

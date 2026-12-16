@@ -108,7 +108,7 @@ milestone inside one. GitHub contributes its own deadlines (open milestones with
 
 - `get_agenda` returns overdue / today / upcoming across every time-aware source, each item citing
   its origin; `create_reminder` and `complete_task` write and close them through the vault.
-- An in-process scheduler ([`src/scheduler.ts`](src/scheduler.ts)) POSTs a **factual daily digest**
+- An in-process scheduler ([`src/brain/scheduler.ts`](src/brain/scheduler.ts)) POSTs a **factual daily digest**
   (no LLM involved) to a self-hosted [ntfy](https://ntfy.sh) topic at `DIGEST_TIME` (default 07:30).
   Timed items also get an individual push at their `HH:MM`, scheduled via ntfy's native delayed
   delivery. High-sensitivity items never leave the box; the digest body is secret-scanned.
@@ -181,8 +181,8 @@ so a connecting agent gets routing guidance and is told to adopt each topic's pe
 
 ## Conventions & security (enforced in code)
 
-Frontmatter is built on every write ([`src/conventions.ts`](src/conventions.ts)) so the rules can't
-be forgotten. Security gates ([`src/security.ts`](src/security.ts)) are hard:
+Frontmatter is built on every write ([`src/brain/conventions.ts`](src/brain/conventions.ts)) so the rules can't
+be forgotten. Security gates ([`src/brain/security.ts`](src/brain/security.ts)) are hard:
 
 - **`_Private/` + path safety** — traversal (`..`), absolute paths, and null bytes are rejected on
   every read/list/search/write; `_Private/` is excluded everywhere.
@@ -238,7 +238,7 @@ into `DATA_DIR/topics.db`; each topic's source slices are pruned to the adapters
 | Storage | `DATA_DIR` (holds `topics.db`), `VAULT_PRIVATE_PREFIX` |
 
 An adapter is constructed only when its required keys are present
-([`loadConfig` availability](src/config.ts)). For Obsidian, point `OBSIDIAN_API_URL` at an instance
+([`loadConfig` availability](src/brain/config.ts)). For Obsidian, point `OBSIDIAN_API_URL` at an instance
 you already run that has the **Local REST API** plugin enabled, and set `OBSIDIAN_API_KEY` to the
 key shown in that plugin's settings.
 

@@ -16,12 +16,12 @@ flowchart TB
 
     subgraph Brain["Second Brain MCP"]
         direction TB
-        Tools["Tool layer<br/><code>src/tools/*</code> — zod-validated, structured errors"]
-        Routing["Routing engine<br/><code>src/routing/</code> — topic → sources, parallel fan-out, merge"]
-        Store["Taxonomy store<br/><code>src/taxonomy/</code> — SQLite, generic <code>sources</code> map"]
-        Conv["Conventions<br/><code>src/conventions.ts</code> — frontmatter on every write"]
-        Sec["Security<br/><code>src/security.ts</code> — path guard · secret scan · sensitivity gate"]
-        Registry["Adapter registry<br/><code>src/adapters/</code> — capability-based, pluggable"]
+        Tools["Tool layer<br/><code>src/mcp/tools/*</code> — zod-validated, structured errors"]
+        Routing["Routing engine<br/><code>src/brain/routing/</code> — topic → sources, parallel fan-out, merge"]
+        Store["Taxonomy store<br/><code>src/brain/taxonomy/</code> — SQLite, generic <code>sources</code> map"]
+        Conv["Conventions<br/><code>src/brain/conventions.ts</code> — frontmatter on every write"]
+        Sec["Security<br/><code>src/brain/security.ts</code> — path guard · secret scan · sensitivity gate"]
+        Registry["Adapter registry<br/><code>src/brain/adapters/</code> — capability-based, pluggable"]
 
         Tools --> Routing & Store
         Tools --> Conv & Sec
@@ -37,14 +37,14 @@ flowchart TB
     GH --> GHApi["api.github.com"]
 ```
 
-A `ServerContext` ([`src/context.ts`](src/context.ts)) bundles `{ config, registry, store, now }`
+A `ServerContext` ([`src/brain/context.ts`](src/brain/context.ts)) bundles `{ config, registry, store, now }`
 and is the single dependency every tool handler takes — which keeps handlers source-agnostic and
 deterministic under test (the clock is injected). For a **managed connection** (a topic scope from
 `TOPIC_SCOPE`, an `mcp:access:<root>` scope / `topic_scope` claim on the token, or `?scope=` on the
 UI), `scopeContext` swaps in a
 scoped store view + a registry filtered to the adapters the in-scope topics route — so the whole
 tool layer is contained without per-tool changes; per-resource containment lives in
-[`src/routing/scope.ts`](src/routing/scope.ts).
+[`src/brain/routing/scope.ts`](src/brain/routing/scope.ts).
 
 ### `search_knowledge` — one call, routed fan-out
 
@@ -86,7 +86,7 @@ concrete adapter exists. Three mechanisms make that true.
 
 An adapter is just an object with a stable `id` that implements whichever capability interfaces it
 supports — `Searchable`, `Readable`, `Writable`, `Taggable`, `Relatable`, `Agendable`
-([`src/adapters/types.ts`](src/adapters/types.ts)). These form three write tiers: **gather**
+([`src/brain/adapters/types.ts`](src/brain/adapters/types.ts)). These form three write tiers: **gather**
 (`Searchable`/`Readable`/`Relatable`/`Agendable` — all read-only), **tag-write** (`Taggable` =
 `ensureTag` + additive `tagResource`), and
 **full write** (`Writable`, vault only) — an adapter's allowed mutations are exactly the capabilities
@@ -94,7 +94,7 @@ it implements. Each capability is a narrow interface, and the only way the rest 
 an adapter is through **structural guards**, never `instanceof` or an `id` check:
 
 ```ts
-// src/adapters/types.ts
+// src/brain/adapters/types.ts
 export interface Searchable extends Routable {
   search(query: string, route: unknown, limit: number): Promise<KnowledgeHit[]>;
 }
@@ -115,12 +115,12 @@ deliberately, so a new adapter's hits need no type change.
 
 ### 2. One registry, queried by capability
 
-[`src/adapters/registry.ts`](src/adapters/registry.ts) is the single place that knows which adapters
+[`src/brain/adapters/registry.ts`](src/brain/adapters/registry.ts) is the single place that knows which adapters
 exist. Everything else asks it *by capability* and gets back only the adapters that qualify — so the
 routing engine never enumerates a hardcoded source list:
 
 ```ts
-// src/adapters/registry.ts
+// src/brain/adapters/registry.ts
 /** Every adapter that can answer search_knowledge. The routing engine iterates this. */
 searchable(): Searchable[] {
   return this.all().filter(isSearchable);
@@ -134,7 +134,7 @@ writable(id: string): Writable | undefined {
 Registration is the whole integration surface:
 
 ```ts
-// src/server.ts — buildContext, gated on availability
+// src/mcp/server.ts — buildContext, gated on availability
 if (available.readwise) registry.register(new ReadwiseAdapter({ token: config.READWISE_TOKEN! }));
 ```
 
@@ -145,7 +145,7 @@ adapter declares the zod `routeSchema` for *its* slice; the store validates `sou
 whatever the registry hands back, knowing nothing about any specific service:
 
 ```ts
-// src/taxonomy/store.ts
+// src/brain/taxonomy/store.ts
 private validateSources(sources: Record<string, unknown>): void {
   for (const [id, route] of Object.entries(sources)) {
     const schema = this.registry.routeSchemaFor(id);
@@ -217,7 +217,7 @@ classDiagram
 ### Adding a new source (e.g. Readwise, Linkding, Immich)
 
 ```ts
-// src/adapters/readwise.ts
+// src/brain/adapters/readwise.ts
 export class ReadwiseAdapter implements Searchable {
   readonly id = 'readwise';
   readonly routeSchema = z.object({ collections: z.array(z.string()) }).strict();
@@ -227,7 +227,7 @@ export class ReadwiseAdapter implements Searchable {
 ```
 
 ```ts
-// src/server.ts — one line
+// src/mcp/server.ts — one line
 if (available.readwise) registry.register(new ReadwiseAdapter({ token: config.READWISE_TOKEN! }));
 ```
 
@@ -246,28 +246,36 @@ built-in sources): [`docs/adding-an-adapter.md`](docs/adding-an-adapter.md).
 ```
 src/
   index.ts            entry: load config, build context, seed, select transport
-  server.ts           registry wiring, tool registration, instructions render
-  config.ts           env load + zod validation + adapter availability
-  context.ts          ServerContext bundle + injected clock
-  conventions.ts      frontmatter build / parse / validate
-  security.ts         path guard · secret scanner · sensitivity gate
-  logging.ts          stderr JSON logger (never logs secrets)
-  agenda.ts           agenda collector (fan-out over Agendable) + factual digest formatting
-  scheduler.ts        daily ntfy digest timer + delayed per-item pushes (no-op without NTFY_URL)
-  adapters/
-    types.ts          capability interfaces + structural guards   ← the generic contract
-    registry.ts       AdapterRegistry
-    obsidian.ts       Readable + Writable + Searchable + Taggable + Relatable + Agendable
-    paperless.ts      Searchable + Taggable (gather + tag-write)
-    github.ts         Searchable + Agendable (open milestones with due_on)
-    immich.ts         Searchable + Taggable + TagListable + Relatable
-  taxonomy/
-    store.ts          SQLite CRUD + column migration; slug-path hierarchy (effective sensitivity / layered persona); validates sources per adapter (schema inlined)
-    scaffold.ts       create_topic side effects: persona fallback, tag fan-out (transactional, rollback)
-    migrate.ts        seed the known domains (rows only; never deletes vault files)
-  routing/engine.ts   resolveTopics + searchKnowledge fan-out (+ in-band persona)
-  routing/scope.ts    managed-connection route containment (in-scope tags / vault folders)
-  tools/              notes.ts · topics.ts · search.ts · resources.ts · agenda.ts · types.ts (ToolDef + ok/fail/guard)
+  http.ts · oauth.ts  one listener serving /mcp and /ui; OAuth token check
+  brain/              the knowledge system — never imports the MCP SDK, http, src/mcp or src/web
+    gates.ts          guardPath · externalBlocked · redact · BrainError
+    core.ts           one function per operation (tag, notes, agenda, related, UI drill-down)
+    config.ts         env load + zod validation + adapter availability
+    context.ts        ServerContext bundle + injected clock
+    conventions.ts    frontmatter build / parse / validate
+    security.ts       pure path guard · secret scanner · sensitivity assertion
+    logging.ts        stderr JSON logger (never logs secrets)
+    agenda.ts         agenda collector (fan-out over Agendable) + factual digest formatting
+    scheduler.ts      daily ntfy digest timer + delayed per-item pushes (no-op without NTFY_URL)
+    adapters/
+      types.ts        capability interfaces + structural guards   <- the generic contract
+      registry.ts     AdapterRegistry
+      obsidian.ts     Readable + Writable + Searchable + Taggable + Relatable + Agendable
+      paperless.ts    Searchable + Taggable (gather + tag-write)
+      github.ts       Searchable + Agendable (open milestones with due_on)
+      immich.ts       Searchable + Taggable + TagListable + Relatable
+    taxonomy/
+      store.ts        SQLite CRUD + column migration; slug-path hierarchy (effective sensitivity / layered persona); validates sources per adapter (schema inlined)
+      scaffold.ts     create_topic side effects: persona fallback, tag fan-out (transactional, rollback)
+      migrate.ts      seed the known domains (rows only; never deletes vault files)
+    routing/engine.ts resolveTopics + searchKnowledge fan-out (+ in-band persona)
+    routing/scope.ts  managed-connection route containment (in-scope tags / vault folders)
+  mcp/                what agents connect to
+    server.ts         registry wiring, tool registration, instructions render
+    prompts.ts        invocable prompts
+    tools/            notes.ts · topics.ts · search.ts · resources.ts · agenda.ts · types.ts (ToolDef + ok/fail/guard)
+  web/                what browsers connect to
+    ui.ts · uiauth.ts read-only dashboard + OIDC sign-in
 test/                 18 specs, 189 tests
 docker/               docker-compose.yml (M5 — brain-mcp only; bring your own Obsidian)
 ```

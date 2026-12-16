@@ -33,7 +33,7 @@ Always run `npm run typecheck && npm test` before declaring a change done. `tsco
 This is the project's headline design constraint. **Adding a new source must touch only one new
 adapter file plus one `register()` line.** Do not undo this.
 
-- Capabilities are interfaces in [`src/adapters/types.ts`](src/adapters/types.ts): `Searchable`,
+- Capabilities are interfaces in [`src/brain/adapters/types.ts`](src/brain/adapters/types.ts): `Searchable`,
   `Readable`, `Writable`, `Taggable`, `Relatable`, `Agendable`. An adapter implements whichever it
   supports. They form three write tiers: **gather** (`Searchable`/`Readable`/`Relatable`/`Agendable` — all read-only) · **tag-write**
   (`Taggable` = `ensureTag` + additive `tagResource`) · **full write** (`Writable`, vault only). An
@@ -48,8 +48,8 @@ adapter file plus one `register()` line.** Do not undo this.
   `due:`/`remind:` frontmatter + unchecked `- [ ] … 📅 date` task lines, date optionally
   `YYYY-MM-DD HH:MM` — a timed item also gets an individual delayed ntfy push on its day, scheduled
   at digest time via ntfy's native `Delay` header; extraction convention in
-  [`src/conventions.ts`](src/conventions.ts); GitHub: open milestones with `due_on`). The collector
-  ([`src/agenda.ts`](src/agenda.ts)) fans out over `registry.agendable()` and hands each adapter the
+  [`src/brain/conventions.ts`](src/brain/conventions.ts); GitHub: open milestones with `due_on`). The collector
+  ([`src/brain/agenda.ts`](src/brain/agenda.ts)) fans out over `registry.agendable()` and hands each adapter the
   `{topic, route}` scopes of the topics that route it — an adapter may ignore them (the vault
   self-declares topics via `domain` frontmatter) or consume them (GitHub's `route.repos`); topics
   whose `effectiveSensitivity` is `high` are never passed as scopes to an external adapter. A source
@@ -61,7 +61,7 @@ adapter file plus one `register()` line.** Do not undo this.
   `search_photos`/`get_photo` (`instanceof ImmichAdapter`) use `instanceof` deliberately because they
   are source-specific endpoints — that is the exception, not the pattern to copy.)
 - A topic's per-source routing is a generic `sources` JSON map keyed by adapter id. Each routable
-  adapter exposes a `routeSchema`; [`TopicStore.validateSources`](src/taxonomy/store.ts) validates
+  adapter exposes a `routeSchema`; [`TopicStore.validateSources`](src/brain/taxonomy/store.ts) validates
   `sources[id]` against it. The store must stay ignorant of any specific service.
 
 ### To add an adapter
@@ -69,14 +69,14 @@ adapter file plus one `register()` line.** Do not undo this.
 Full guide with a complete worked example: [`docs/adding-an-adapter.md`](docs/adding-an-adapter.md).
 In short:
 
-1. Create `src/adapters/<name>.ts`. Implement `Searchable` (and/or other capabilities) and a
+1. Create `src/brain/adapters/<name>.ts`. Implement `Searchable` (and/or other capabilities) and a
    `routeSchema` (a strict zod object). Accept an injectable `fetchImpl?: FetchLike` so it is
    testable without network (see existing adapters).
-2. Add env keys + an availability flag in [`src/config.ts`](src/config.ts), then register it in
-   [`src/server.ts`](src/server.ts) `buildContext`, gated on that flag.
+2. Add env keys + an availability flag in [`src/brain/config.ts`](src/brain/config.ts), then register it in
+   [`src/mcp/server.ts`](src/mcp/server.ts) `buildContext`, gated on that flag.
 3. Set `readonly external` on the adapter: `true` (or leave it unset — it defaults to external, so
    the sensitivity gate is fail-safe) for any source that reaches off-box; set `external = false`
-   only for a local source like the vault. The routing gate ([`src/routing/engine.ts`](src/routing/engine.ts))
+   only for a local source like the vault. The routing gate ([`src/brain/routing/engine.ts`](src/brain/routing/engine.ts))
    reads this flag via `isExternalAdapter`, so a new off-box source is gated by default.
 4. Add a test mirroring [`test/adapters-rest.test.ts`](test/adapters-rest.test.ts) (assert request
    shape + `KnowledgeHit` mapping via an injected fetch).
@@ -85,34 +85,41 @@ In short:
 
 - **ESM + NodeNext.** All relative imports include the `.js` extension (e.g. `./store.js`) even
   though the source is `.ts`. This is required; don't drop it.
-- **Tools** are factories `(ctx: ServerContext) => ToolDef` in `src/tools/*`. Each returns
+- **Three folders, one rule.** `src/brain/` is the knowledge system (taxonomy, adapters, routing, the
+  gates in [`gates.ts`](src/brain/gates.ts), the operations in [`core.ts`](src/brain/core.ts), conventions,
+  agenda/digest); `src/mcp/` is what agents connect to (tools, prompts, instructions); `src/web/` is what
+  browsers connect to (`/ui`). `src/index.ts`, `http.ts` and `oauth.ts` stay at the top. Brain never imports
+  the MCP SDK, `http`, `src/mcp/` or `src/web/` — enforced by [`test/architecture.test.ts`](test/architecture.test.ts).
+  A tool handler only validates its arguments, calls the core and wraps the answer with `ok`/`fail`;
+  the core applies path, scope, sensitivity and redaction itself and throws a `BrainError` with the code.
+- **Tools** are factories `(ctx: ServerContext) => ToolDef` in `src/mcp/tools/*`. Each returns
   `{ name, config: { title, description, inputSchema }, handler }`. Validate inputs with zod in
   `inputSchema`. Wrap handler bodies in `guard(async () => …)` and return via `ok(payload)` /
-  `fail(code, message)` from [`src/tools/types.ts`](src/tools/types.ts) — errors are structured
+  `fail(code, message)` from [`src/mcp/tools/types.ts`](src/mcp/tools/types.ts) — errors are structured
   `{ code, message }`, never thrown across the MCP boundary. Register new tools by adding the factory
   to the relevant array (`noteTools` / `topicTools` / `searchTools`), which feed `TOOL_FACTORIES`.
 - **Determinism for tests.** Time comes from `ctx.now()` (injected); the store and conventions take
   an explicit `now` string. Don't call `new Date()` inside core logic — pass it in.
-- **Paths.** Every vault path crosses `normalizeVaultPath(path, ctx.config.VAULT_PRIVATE_PREFIX)`
-  before use. Never build a vault request from a raw tool argument.
-- **Tags** cross `normalizeTag` ([`src/tags.ts`](src/tags.ts)) on every write (note frontmatter,
+- **Paths.** Every vault path crosses `guardPath(ctx, path)` ([`gates.ts`](src/brain/gates.ts): `normalizeVaultPath`
+  + scope check) inside the core before use. Never build a vault request from a raw tool argument.
+- **Tags** cross `normalizeTag` ([`src/brain/tags.ts`](src/brain/tags.ts)) on every write (note frontmatter,
   `tag_resource`, topic `tags`, scaffold) → lowercase, ASCII, dash-joined, `/` kept as the sub-tag
   separator. `/` is hierarchy: a route tag gathers its descendants (`lang` → `lang/*`) via `tagMatches`
   (Paperless filters with it; Obsidian nests natively). Paperless tag *names are never renamed* (out of
   the tag-write tier) — `resolveTagId` reuses an existing tag by normalized name instead of duplicating.
-- **Logging** goes to **stderr** as JSON ([`src/logging.ts`](src/logging.ts)) — stdout belongs to the
+- **Logging** goes to **stderr** as JSON ([`src/brain/logging.ts`](src/brain/logging.ts)) — stdout belongs to the
   stdio MCP transport. Never log credentials, tokens, or full note bodies.
-- **Outbound content** (excerpts, bodies, OCR text) passes through `scanForSecrets` before leaving a
-  tool. Keep that in place when adding read paths.
+- **Outbound content** (excerpts, bodies, OCR text) passes through `scanForSecrets` (`redact` in
+  `gates.ts`) before leaving the core. Keep that in place when adding read paths.
 
 ## Non-obvious things that will bite you
 
-- **The SQLite schema is inlined** as `SCHEMA_SQL` in [`src/taxonomy/store.ts`](src/taxonomy/store.ts)
+- **The SQLite schema is inlined** as `SCHEMA_SQL` in [`src/brain/taxonomy/store.ts`](src/brain/taxonomy/store.ts)
   — a string, not a `.sql` file, because `tsc` does not copy non-TS files into `dist` (a separate
   schema file would not be readable at runtime). Change the inlined constant when you change the schema.
 - **Build output path is `dist/src/index.js`**, not `dist/index.js` (rootDir is the repo root because
   tests are included in the program). MCP client configs and `npm start` point at `dist/src/index.js`.
-- **Seeding prunes sources to available adapters** ([`migrate.ts`](src/taxonomy/migrate.ts)). With no
+- **Seeding prunes sources to available adapters** ([`migrate.ts`](src/brain/taxonomy/migrate.ts)). With no
   GitHub configured, the seeded `projects.github` slice is dropped — otherwise `validateSources`
   would reject it. Re-add via `update_topic` once the adapter exists.
 - **Server `instructions` render once at startup** from the taxonomy. There is no live re-render on
@@ -123,7 +130,7 @@ In short:
 - **Adapters take an injectable `fetchImpl`.** The Obsidian adapter additionally uses an undici
   `Agent` with `rejectUnauthorized: false` for the Local REST API's self-signed HTTPS cert — keep
   that path when touching its constructor.
-- **Topic hierarchy is the slug path, not a column** ([`store.ts`](src/taxonomy/store.ts)):
+- **Topic hierarchy is the slug path, not a column** ([`store.ts`](src/brain/taxonomy/store.ts)):
   `projects/side-app` is a child of `projects`. `parentSlug`/`lineageOf`/`descendantsOf` derive
   ancestry from the path. Two values are computed at **read-time, never stored**:
   `effectiveSensitivity` (ancestor-max — feeds invariant #3) and `layeredPersona` (lineage personas
@@ -132,7 +139,7 @@ In short:
   `effectiveSensitivity`). `deleteTopic` removes only the leaf, so the `delete_topic` tool must
   refuse-or-cascade on a topic with descendants — orphaning a child of a deleted `high` ancestor
   would silently drop it to `normal` and open the external gate.
-- **The read-only web UI is inlined** in [`src/ui.ts`](src/ui.ts) (`UI_HTML` string + `buildGraph` /
+- **The read-only web UI is inlined** in [`src/web/ui.ts`](src/web/ui.ts) (`UI_HTML` string + `buildGraph` /
   `topicResources`), served by the http transport at `GET /ui` + `/ui/api/*` — inlined for the same
   reason as `SCHEMA_SQL`. It is gather-only: the drill-down branches on capability (Readable →
   `listFolder`, else Searchable → `search`) and reuses `effectiveSensitivity` + `scanForSecrets`, so
@@ -140,7 +147,7 @@ In short:
   Browsers reach it under one rule — MCP access = UI access: an OIDC sign-in against the same
   provider as a client `/mcp` trusts (a client id in `OAUTH_AUDIENCE`; first is the default,
   `/ui?client=<id>` picks another — which people may use which client is enforced at the IdP;
-  [`src/uiauth.ts`](src/uiauth.ts)): authorization-code + PKCE, ID token verified via the issuer's
+  [`src/web/uiauth.ts`](src/web/uiauth.ts)): authorization-code + PKCE, ID token verified via the issuer's
   JWKS, then an HMAC-signed session cookie whose sealed topic scope (from the login's granted
   `mcp:access:*` scopes — read off the token response, since scopes never ride an ID token — or a
   `topic_scope` claim) bounds every `/ui/api/*` view — the same view that
@@ -172,15 +179,15 @@ These are tested in [`test/security.test.ts`](test/security.test.ts) and
    — so the client→scope mapping lives in the IdP, never in this server's env). An AS grants
    requested ∩ allowed, so the scope must be *asked for*: it is advertised in `scopes_supported`
    ([`src/http.ts`](src/http.ts)) and requested by name in the `/ui` login
-   ([`src/uiauth.ts`](src/uiauth.ts)) — drop either and every client silently drops to an empty
+   ([`src/web/uiauth.ts`](src/web/uiauth.ts)) — drop either and every client silently drops to an empty
    view. Also the signed-in OIDC session (UI — see below; `?scope=` only narrows within it, never
    widens). `scopeContext`
-   ([`src/context.ts`](src/context.ts)) swaps in a scoped `TopicStore` view (out-of-scope topics
+   ([`src/brain/context.ts`](src/brain/context.ts)) swaps in a scoped `TopicStore` view (out-of-scope topics
    don't exist, reads AND writes) and a filtered registry (an adapter no in-scope topic routes is
-   unusable). Route containment ([`src/routing/scope.ts`](src/routing/scope.ts)) pins the raw
+   unusable). Route containment ([`src/brain/routing/scope.ts`](src/brain/routing/scope.ts)) pins the raw
    source tools inside the in-scope routes: Paperless documents must carry an in-scope route tag,
    Immich searches run per in-scope slice, vault paths must sit under in-scope topic folders (the
-   `guardPath` seam in [`src/tools/notes.ts`](src/tools/notes.ts)), external `get_related` is
+   `guardPath` seam in [`src/brain/gates.ts`](src/brain/gates.ts)), external `get_related` is
    refused, the engine's no-match fallback never sweeps unconstrained, and the agenda drops
    out-of-scope/undomained entries. Sensitivity lineage stays FULL-store under scope (`lineageOf`
    reads raw) so scoping a child of a `high` parent can never weaken invariant #3. Fail-safe
@@ -191,9 +198,9 @@ These are tested in [`test/security.test.ts`](test/security.test.ts) and
 
 In scope: Obsidian read/write, Paperless + GitHub + Immich **read/gather** (Immich: photo search by
 recognized people / place / time + CLIP smart search via `search_photos`/`get_photo`), the
-brain-runner portfolio ([`src/adapters/runner.ts`](src/adapters/runner.ts)): **gather** via routed
+brain-runner portfolio ([`src/brain/adapters/runner.ts`](src/brain/adapters/runner.ts)): **gather** via routed
 search over the runner's `/portfolio.json` (positions/PRU/quotes/value history) plus a bounded
-**ledger-write** tier via the source-specific tools in [`src/tools/portfolio.ts`](src/tools/portfolio.ts)
+**ledger-write** tier via the source-specific tools in [`src/mcp/tools/portfolio.ts`](src/mcp/tools/portfolio.ts)
 (`get_portfolio` — the structured read incl. ledger-row ids — plus `record_transaction`,
 `edit_transaction` — confirm-gated per invariant #4 — `upsert_instrument` incl. watchlist lines and their `watch_note` memory — thesis / entry condition /
 `review_by` deadline, the audit agent's own durable notes on a piste, replaced wholesale per call,
@@ -218,7 +225,7 @@ Also in scope: the
 note tags), taxonomy with sub-topic
 hierarchy, routed search, per-topic (layered) personas, conventions, security, the **agenda tier**
 (`Agendable` capability on Obsidian + GitHub, tools `get_agenda`/`create_reminder`/`complete_task`,
-the `daily_briefing` prompt, and an in-process daily **ntfy digest** — [`src/scheduler.ts`](src/scheduler.ts),
+the `daily_briefing` prompt, and an in-process daily **ntfy digest** — [`src/brain/scheduler.ts`](src/brain/scheduler.ts),
 no-op unless `NTFY_URL` is set), the **http transport**
 ([`src/http.ts`](src/http.ts)) and a **read-only web dashboard** (`/ui`). Out of scope (use dedicated
 MCPs alongside, or a later milestone): broader GitHub / Paperless **write** (content edit, delete,
