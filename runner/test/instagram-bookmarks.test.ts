@@ -21,39 +21,52 @@ import type { VaultClient } from '../src/vault.js';
 const fetchMock = vi.mocked(fetchReels);
 const claudeMock = vi.mocked(runClaude);
 
-/** A vault whose media folder holds `media`, recording what the job writes. */
-function fakeVault(media: string[], opts: { failNote?: boolean; failList?: boolean } = {}) {
-  const calls = { list: [] as string[], binaries: [] as string[], notes: [] as string[] };
+/** A vault whose media folder holds `media`, recording what the job writes (the mp4 only: notes go through the brain). */
+function fakeVault(media: string[], opts: { failList?: boolean } = {}) {
+  const calls = { list: [] as string[], binaries: [] as string[] };
   const vault = {
     async list(folder: string) {
       calls.list.push(folder);
       if (opts.failList) throw new Error('vault LIST failed (502)');
       return media;
     },
-    async exists() {
-      return false;
-    },
     async putBinary(p: string) {
       calls.binaries.push(p);
-    },
-    async putNote(p: string) {
-      if (opts.failNote) throw new Error('vault PUT failed (502)');
-      calls.notes.push(p);
     },
   } as unknown as VaultClient;
   return { vault, calls };
 }
 
+/** A brain /mcp over an injected fetch: records every tool call; create_note can fail, or clash `clashes` times. */
+function fakeBrain(opts: { failNote?: boolean; clashes?: number; topicTags?: string[] | 'fail' } = {}) {
+  const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
+  let clashes = opts.clashes ?? 0;
+  const fetchImpl = (async (_url: string, init: RequestInit) => {
+    const { params } = JSON.parse(String(init.body)) as { params: { name: string; arguments: Record<string, unknown> } };
+    calls.push({ name: params.name, args: params.arguments });
+    const reply = (structuredContent: unknown, isError = false) =>
+      new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { isError, structuredContent } }));
+    if (params.name === 'describe_topic') {
+      return opts.topicTags === 'fail' ? reply({ code: 'unknown_topic', message: 'gone' }, true) : reply({ tags: opts.topicTags ?? [] });
+    }
+    if (opts.failNote) return new Response('bad gateway', { status: 502 });
+    if (clashes-- > 0) return reply({ code: 'target_exists', message: 'A note already exists' }, true);
+    return reply({ path: `Bookmarks/Instagram/${params.arguments.title}.md` });
+  }) as unknown as typeof fetch;
+  return { fetchImpl, calls, notes: () => calls.filter((c) => c.name === 'create_note') };
+}
+
 let stateDir: string;
 const stateFile = (name: string): string => path.join(stateDir, name);
 
-function jobWith(vault: VaultClient) {
+function jobWith(vault: VaultClient, brain = fakeBrain(), env: Record<string, string> = { BRAIN_MCP_TOKEN: 'tok' }) {
   const cfg = loadConfig({
     OBSIDIAN_API_URL: 'https://vault.example:27124',
     OBSIDIAN_API_KEY: 'k',
     STATE_DIR: stateDir,
+    ...env,
   } as NodeJS.ProcessEnv);
-  return instagramBookmarksJob(cfg, vault, {} as ClaudeAuth);
+  return instagramBookmarksJob(cfg, vault, {} as ClaudeAuth, brain.fetchImpl);
 }
 
 /** What the fetch helper was told to skip on the most recent run. */
@@ -96,22 +109,78 @@ describe('instagram-bookmarks idempotence', () => {
     };
 
     fetchMock.mockResolvedValueOnce(await reel());
-    const failed = await jobWith(fakeVault([], { failNote: true }).vault).run();
+    const failed = await jobWith(fakeVault([]).vault, fakeBrain({ failNote: true })).run();
     expect(failed.ok).toBe(false);
-    expect(failed.itemLog).toEqual([{ key: 'CCC', ok: false, error: 'vault PUT failed (502)', ms: expect.any(Number), tokens: 0 }]);
+    expect(failed.itemLog).toEqual([{ key: 'CCC', ok: false, error: expect.stringContaining('HTTP 502'), ms: expect.any(Number), tokens: 0 }]);
     expect(await loadJson(stateFile('pending.json'), [])).toEqual(['CCC']);
     expect(await loadJson(stateFile('processed.json'), [])).toEqual([]);
 
     // Next cycle: the mp4 from the failed attempt is in media/, but the code is still pending.
     fetchMock.mockResolvedValueOnce(await reel());
     const { vault, calls } = fakeVault(['CCC.mp4']);
-    const retried = await jobWith(vault).run();
+    const brain = fakeBrain();
+    const retried = await jobWith(vault, brain).run();
     expect(await skipSeen()).toEqual([]); // not treated as imported
     expect(retried).toMatchObject({ ok: true, items: 1, itemLog: [{ key: 'CCC', ok: true }] });
     expect(calls.binaries).toEqual(['Bookmarks/Instagram/media/CCC.mp4']);
-    expect(calls.notes).toHaveLength(1);
+    expect(brain.notes()).toHaveLength(1);
     expect(await loadJson(stateFile('pending.json'), ['x'])).toEqual([]);
     expect(await loadJson(stateFile('processed.json'), [])).toEqual(['333']);
+  });
+});
+
+describe('instagram-bookmarks through the brain', () => {
+  const reel = async () => {
+    const file = stateFile('EEE.mp4');
+    await fs.writeFile(file, 'video');
+    return [{ pk: '555', code: 'EEE', caption: 'c', author: 'someone', taken_at: '2026-12-01T00:00:00Z', file }];
+  };
+
+  it('fails before listing or fetching when no BRAIN_MCP is configured', async () => {
+    const { vault, calls } = fakeVault([]);
+    await expect(jobWith(vault, fakeBrain(), {}).run()).rejects.toThrow(/BRAIN_MCP_/);
+    expect(calls.list).toEqual([]);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('creates the note with create_note: topic, title, type, tags, extra_frontmatter, body', async () => {
+    fetchMock.mockResolvedValueOnce(await reel());
+    const brain = fakeBrain();
+    const result = await jobWith(fakeVault([]).vault, brain).run();
+    const args = brain.notes()[0]!.args as Record<string, any>;
+    expect(args).toMatchObject({
+      topic: 'projects/bookmarked-instagram-ideas',
+      type: 'reel',
+      tags: ['one', 'two', 'three'],
+      extra_frontmatter: { source: 'https://www.instagram.com/reel/EEE/', author: 'someone', category: 'dev-tools' },
+    });
+    expect(args.title).toMatch(/^\d{4}-\d{2}-\d{2}_/);
+    expect(args.extra_frontmatter.saved).toBe(args.title.slice(0, 10));
+    expect(args.body).toContain('![[EEE.mp4]]');
+    expect(args.body).toContain('## Transcript\n\nspoken words');
+    expect(args.body).not.toMatch(/^---/);
+    expect(result.notes).toEqual([`Bookmarks/Instagram/${args.title}.md`]); // the path the brain returned
+  });
+
+  it('target_exists: retries once with the reel code as suffix', async () => {
+    fetchMock.mockResolvedValueOnce(await reel());
+    const brain = fakeBrain({ clashes: 1 });
+    const result = await jobWith(fakeVault([]).vault, brain).run();
+    const [first, second] = brain.notes().map((c) => c.args.title as string);
+    expect(second).toBe(`${first}_EEE`);
+    expect(result).toMatchObject({ ok: true, items: 1 });
+  });
+
+  it('the vocabulary leaves out the topic tags the brain stamps itself', async () => {
+    fetchMock.mockResolvedValueOnce(await reel());
+    const brain = fakeBrain({ topicTags: ['ideas'] });
+    const vault = { ...fakeVault([]).vault, list: async () => ['n.md'], get: async () => '---\ntags: [ideas, bookmarks, real]\n---\n' };
+    await jobWith(vault as unknown as VaultClient, brain).run();
+    expect(brain.calls[0]).toEqual({ name: 'describe_topic', args: { slug: 'projects/bookmarked-instagram-ideas' } });
+    const prompt = claudeMock.mock.calls[0]![0] as string;
+    expect(prompt).toContain('#real');
+    expect(prompt).not.toContain('#ideas');
+    expect(prompt).not.toContain('#bookmarks'); // folder tag, as before
   });
 });
 
@@ -127,22 +196,24 @@ describe('instagram-bookmarks summary check', () => {
   it('asks again with the reasons, then writes the note from the second answer', async () => {
     fetchMock.mockResolvedValueOnce(await reel());
     claudeMock.mockResolvedValueOnce(bad).mockResolvedValueOnce(good);
-    const { vault, calls } = fakeVault([]);
-    const result = await jobWith(vault).run();
+    const { vault } = fakeVault([]);
+    const brain = fakeBrain();
+    const result = await jobWith(vault, brain).run();
     expect(result).toMatchObject({ ok: true, items: 1 });
     expect(claudeMock.mock.calls[1]![0]).toContain('A previous answer was rejected because the first line is not a bold');
-    expect(calls.notes).toHaveLength(1);
+    expect(brain.notes()).toHaveLength(1);
   });
 
   it('fails the reel before any write when the answer is rejected twice, so the next cycle retries it', async () => {
     fetchMock.mockResolvedValueOnce(await reel());
     claudeMock.mockResolvedValueOnce(bad).mockResolvedValueOnce(bad);
     const { vault, calls } = fakeVault([]);
-    const result = await jobWith(vault).run();
+    const brain = fakeBrain();
+    const result = await jobWith(vault, brain).run();
     expect(result.ok).toBe(false);
     expect(result.message).toContain('summary rejected twice');
     expect(calls.binaries).toEqual([]);
-    expect(calls.notes).toEqual([]);
+    expect(brain.notes()).toEqual([]);
     expect(await loadJson(stateFile('processed.json'), [])).toEqual([]);
   });
 });

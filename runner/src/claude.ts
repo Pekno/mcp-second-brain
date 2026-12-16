@@ -274,8 +274,12 @@ export async function brainMcpToken(cfg: BrainMcpConfig, fetchImpl: typeof fetch
 }
 
 /** Write the brain /mcp client config (holds the bearer, like the other credentials on the state volume); returns its path. */
-export async function writeBrainMcpConfig(cfg: BrainMcpConfig, fetchImpl: typeof fetch = fetch): Promise<string> {
-  const token = await brainMcpToken(cfg, fetchImpl);
+export async function writeBrainMcpConfig(
+  cfg: BrainMcpConfig,
+  fetchImpl: typeof fetch = fetch,
+  mintedToken?: string,
+): Promise<string> {
+  const token = mintedToken ?? (await brainMcpToken(cfg, fetchImpl));
   const mcpConfigPath = path.join(cfg.STATE_DIR, 'brain-mcp.json');
   await fs.writeFile(
     mcpConfigPath,

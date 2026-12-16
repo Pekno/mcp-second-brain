@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { composeNote, folderTags, frontmatterTags, noteBasename, parseSummary, slugify, splitTags, topTags } from '../src/note.js';
+import { folderTags, frontmatterTags, noteBasename, parseSummary, reelBody, slugify, splitTags, topTags } from '../src/note.js';
 import { normalizeTag } from '../src/shared/tags.js';
-import { parseNote } from '../src/shared/conventions.js';
 
 describe('normalizeTag (parity with src/tags.ts)', () => {
   it('lowercases, strips accents, dashes runs', () => {
@@ -47,66 +46,31 @@ describe('splitTags', () => {
   });
 });
 
-describe('composeNote', () => {
+describe('reelBody', () => {
   const reel = {
     code: 'DYh3sFeotZD',
-    sourceUrl: 'https://www.instagram.com/reel/DYh3sFeotZD/',
-    author: '0xloucash',
-    saved: '2026-07-15',
     title: 'Automate Reels to Notes',
     body: '**A reel about automation.**\n\n## Ideas & actions\n- build it',
     transcript: 'hello world',
-    tags: ['ai', 'python'],
   };
-  const conv = { topicSlug: 'bookmarks/instagram', topicTags: ['bookmarks', 'instagram'] };
 
   it('folderTags: one tag per folder level, canonical form', () => {
     expect(folderTags('Bookmarks/Instagram')).toEqual(['bookmarks', 'instagram']);
     expect(folderTags('Bookmarks/Web Articles/')).toEqual(['bookmarks', 'web-articles']);
   });
 
-  it('stamps the conventions frontmatter (domain, created, agent-generated, merged tags)', () => {
-    const md = composeNote(reel, conv);
-    expect(md).toMatch(/^---\n/);
-    expect(md).toContain('domain:\n  - bookmarks/instagram');
-    expect(md).toContain('type: reel');
-    expect(md).toContain('status: active');
-    expect(md).toContain('created: 2026-07-15');
-    expect(md).toContain('agent-generated: true');
-    // topic tags first, then extracted, deduped
-    expect(parseNote(md).frontmatter.tags).toEqual(expect.arrayContaining(['bookmarks', 'instagram', 'ai']));
-    expect(md).toContain('author: 0xloucash');
-  });
-
-  it('parses back to the expected frontmatter', () => {
-    const { frontmatter, body } = parseNote(composeNote(reel, conv));
-    expect(frontmatter).toMatchObject({
-      domain: ['bookmarks/instagram'],
-      type: 'reel',
-      status: 'active',
-      created: '2026-07-15',
-      'agent-generated': true,
-      author: '0xloucash',
-    });
-    expect(body.trimStart()).toMatch(/^# Automate Reels to Notes\n\n/);
-  });
-
-  it('embeds the mp4 and appends the transcript', () => {
-    const md = composeNote(reel, conv);
-    expect(md).toContain('![[DYh3sFeotZD.mp4]]');
+  it('H1, summary, mp4 embed, transcript, in that order', () => {
+    const md = reelBody(reel);
+    expect(md.startsWith('# Automate Reels to Notes\n\n**A reel about automation.**')).toBe(true);
+    expect(md.indexOf('![[DYh3sFeotZD.mp4]]')).toBeGreaterThan(md.indexOf('## Ideas'));
     expect(md).toContain('## Transcript\n\nhello world');
-    expect(md).toContain('# Automate Reels to Notes');
+    expect(md).not.toMatch(/^---/); // the brain adds the frontmatter
   });
 
   it('no title → no H1; empty transcript → placeholder', () => {
-    const md = composeNote({ ...reel, title: '', transcript: '' }, conv);
+    const md = reelBody({ ...reel, title: '', transcript: '' });
     expect(md).not.toContain('# Automate');
     expect(md).toContain('(no speech detected)');
-  });
-
-  it('deduplicates overlapping topic/extracted tags', () => {
-    const md = composeNote({ ...reel, tags: ['instagram', 'AI'] }, conv);
-    expect(md.match(/- instagram/g)).toHaveLength(1);
   });
 });
 
@@ -181,13 +145,5 @@ describe('parseSummary', () => {
     const out = parseSummary(good('#new1 #new2 #new3 #known'), ['known']);
     expect(out.tags).toEqual(['new1', 'known']);
     expect(out.problems).toContain('it has 2 usable tag(s), 3 to 6 are needed');
-  });
-
-  it('writes the category into the note frontmatter', () => {
-    const md = composeNote(
-      { code: 'C', sourceUrl: 'u', author: 'a', saved: '2026-12-16', title: 'T', body: 'b', transcript: 't', tags: ['x'], category: 'home' },
-      { topicSlug: 'projects/x', topicTags: ['bookmarks'] },
-    );
-    expect(md).toContain('\ncategory: home\n');
   });
 });

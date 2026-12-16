@@ -1,13 +1,7 @@
 import { parse as yamlParse } from 'yaml';
 import { normalizeTag } from './shared/tags.js';
-import { buildFrontmatter, serializeNote } from './shared/conventions.js';
 
-/**
- * Note composition for externally-written vault notes. The runner writes through the
- * Obsidian REST API, NOT through the server's `create_note` tool, so the frontmatter
- * conventions are mirrored here: `domain` ties the note to a registered topic, tags are
- * normalized to the canonical form, and `agent-generated: true` marks provenance.
- */
+/** Note helpers. The brain's `create_note` stamps the frontmatter; this file builds bodies and tags. */
 
 /**
  * Tags a runner note always carries, taken from the folder it lands in: `Bookmarks/Instagram` →
@@ -136,57 +130,23 @@ export function parseSummary(summary: string, vocabulary: string[] = []): Parsed
   return { body, tags, category, problems };
 }
 
-export interface ReelNote {
-  /** Reel shortcode, e.g. `DYh3sFeotZD` — names the mp4 and the source URL. */
+export interface ReelBody {
+  /** Reel shortcode, e.g. `DYh3sFeotZD`: names the mp4. */
   code: string;
-  sourceUrl: string;
-  author: string;
-  /** ISO date the reel was processed (YYYY-MM-DD). */
-  saved: string;
-  /** LLM title; empty string falls back to no H1 (reel code names the file instead). */
+  /** LLM title; empty string means no H1 (the reel code names the file instead). */
   title: string;
-  /** Summary body (Tags section already stripped via splitTags). */
+  /** Summary body (Tags/Category sections already stripped). */
   body: string;
   transcript: string;
-  /** Extracted tags (already normalized by splitTags). */
-  tags: string[];
-  /** One of CATEGORIES, for the veille view's filters. */
-  category?: string;
 }
 
-export interface NoteConventions {
-  /** Registered topic slug for `domain:` (e.g. `bookmarks/instagram`). */
-  topicSlug: string;
-  /** Canonical topic tags always stamped on (e.g. `bookmarks`, `instagram`). */
-  topicTags: string[];
-}
-
-/** Compose the full note markdown: conventions frontmatter + summary + embed + transcript. */
-export function composeNote(reel: ReelNote, conv: NoteConventions): string {
-  const seen = new Set<string>();
-  const tags = [...conv.topicTags, ...reel.tags]
-    .map(normalizeTag)
-    .filter((t) => t !== '' && !seen.has(t) && seen.add(t));
-
-  const frontmatter = buildFrontmatter({
-    domain: [conv.topicSlug],
-    type: 'reel',
-    created: reel.saved,
-    tags,
-    extra: {
-      ...(reel.category && { category: reel.category }),
-      source: reel.sourceUrl,
-      author: reel.author,
-      saved: reel.saved,
-    },
-  });
-
-  return serializeNote(
-    frontmatter,
+/** The note body `create_note` receives: H1, summary, mp4 embed, transcript. */
+export function reelBody(reel: ReelBody): string {
+  return (
     (reel.title ? `# ${reel.title}\n\n` : '') +
     `${reel.body}\n\n` +
     `## Source\n\n![[${reel.code}.mp4]]\n\n` +
-    `## Transcript\n\n${reel.transcript || '(no speech detected)'}\n`,
+    `## Transcript\n\n${reel.transcript || '(no speech detected)'}\n`
   );
 }
 

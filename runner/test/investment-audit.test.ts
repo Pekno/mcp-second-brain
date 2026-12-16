@@ -4,7 +4,6 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   auditPushBody,
-  composeReportNote,
   investmentAuditJob,
   snapshotsFromData,
   summaryFromReport,
@@ -14,7 +13,6 @@ import { ClaudeAuth } from '../src/claude.js';
 import { RunnerDb } from '../src/db.js';
 import { composePortfolioJson } from '../src/portfolio.js';
 import type { VaultClient } from '../src/vault.js';
-import { parseNote } from '../src/shared/conventions.js';
 
 const baseEnv = {
   OBSIDIAN_API_URL: 'https://vault.example:27124',
@@ -54,8 +52,9 @@ describe('investment-audit job', () => {
     expect(result.message).toContain('weekend');
   });
 
-  it('a refused /mcp token degrades the run instead of failing it', async () => {
-    vi.useFakeTimers({ now: new Date('2026-07-16T19:30:00'), toFake: ['Date'] }); // a Thursday
+  /** A Thursday with one held position, a config of our own, and optional brain settings. */
+  const heldRun = async (env: Record<string, string>, fetchImpl?: typeof fetch) => {
+    vi.useFakeTimers({ now: new Date('2026-07-16T19:30:00'), toFake: ['Date'] });
     const db = await tmpDb();
     db.upsertInstrument({ ticker: 'PSP5', name: 'held', isin: '', yahooSymbol: '', bucket: '', role: '', watch: 0 });
     db.addTransaction({ at: '2026-07-01', ticker: 'PSP5', side: 'buy', quantity: 1, unitPrice: 10, fees: 0, note: '' });
@@ -63,14 +62,25 @@ describe('investment-audit job', () => {
       ...baseEnv,
       // Own the state dir: the run reaches mkdir, and the default (/state) is not ours to create.
       STATE_DIR: await fs.mkdtemp(path.join(os.tmpdir(), 'runner-state-')),
-      BRAIN_MCP_ISSUER: 'https://auth.invalid',
-      BRAIN_MCP_CLIENT_ID: 'c',
-      BRAIN_MCP_CLIENT_SECRET: 's',
+      ...env,
     } as NodeJS.ProcessEnv);
-    const job = investmentAuditJob(cfg, explodingVault, new ClaudeAuth(cfg.STATE_DIR), db);
-    // The IdP is unreachable, so the token mint throws. The run must still get as far as Claude
-    // (which fails here only because no Claude session is signed in) — NOT die on the token.
-    await expect(job.run()).rejects.toThrow(/Not signed in to Claude/);
+    return investmentAuditJob(cfg, explodingVault, new ClaudeAuth(cfg.STATE_DIR), db, fetchImpl);
+  };
+
+  // Changed: was "a refused /mcp token degrades the run"; the brain now carries the report, so it fails first.
+  it('without BRAIN_MCP config the run fails before Claude is spent', async () => {
+    const job = await heldRun({ BRAIN_MCP_TOKEN: '', BRAIN_MCP_CLIENT_ID: '' });
+    // Claude would fail with "Not signed in" here: this error proves it was never reached.
+    await expect(job.run()).rejects.toThrow(/brain is required/);
+  });
+
+  it('a refused /mcp token fails the run before Claude is spent', async () => {
+    const refuse = (async () => new Response('no', { status: 503 })) as typeof fetch;
+    const job = await heldRun(
+      { BRAIN_MCP_ISSUER: 'https://auth.invalid', BRAIN_MCP_CLIENT_ID: 'c', BRAIN_MCP_CLIENT_SECRET: 's' },
+      refuse,
+    );
+    await expect(job.run()).rejects.toThrow(/OIDC discovery failed/);
   });
 
   it('runs dormant (ok, no alert) while no position is held', async () => {
@@ -165,36 +175,5 @@ describe('auditPushBody', () => {
     const fallback = auditPushBody(summaryFromReport('## 2. Mes positions\nPSP5 …'), note);
     expect(fallback).toContain(note);
     expect(fallback).not.toContain('PSP5');
-  });
-});
-
-describe('composeReportNote', () => {
-  it('stamps conventions frontmatter (domain from the topic, tags from the folder)', () => {
-    const note = composeReportNote(
-      '# Resume executif\n\nRien a faire.',
-      '2026-07-16',
-      'finance/investissement/audits',
-      'Finance/Investments',
-    );
-    const [, fm, body] = note.split('---\n');
-    expect(fm).toContain('domain:\n  - finance/investissement/audits');
-    expect(fm).not.toContain('- audits\n'); // the slug no longer leaks into the tags
-    expect(fm).toContain('agent-generated: true');
-    expect(fm).toContain('type: report');
-    expect(fm).toContain('- finance');
-    expect(fm).toContain('- investments');
-    expect(fm).toContain('created: 2026-07-16');
-    expect(body).toContain('# Resume executif');
-  });
-
-  it('parses back to the expected frontmatter', () => {
-    const { frontmatter, body } = parseNote(composeReportNote('# R\n', '2026-07-16', 'finance/investissement/audits', 'Finance/Investments'));
-    expect(frontmatter).toMatchObject({
-      domain: ['finance/investissement/audits'],
-      type: 'report',
-      created: '2026-07-16',
-      tags: ['finance', 'investments'],
-    });
-    expect(body.trimStart()).toBe('# R\n');
   });
 });

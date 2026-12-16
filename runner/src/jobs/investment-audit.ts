@@ -1,10 +1,9 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { Job, JobResult } from './types.js';
-import { hasBrainMcp, runClaude, writeBrainMcpConfig } from '../claude.js';
+import { brainMcpToken, hasBrainMcp, runClaude, writeBrainMcpConfig } from '../claude.js';
+import { BrainToolError, callBrainTool } from '../brain-client.js';
 import type { ClaudeAuth, RunClaudeOptions } from '../claude.js';
-import { folderTags } from '../note.js';
-import { buildFrontmatter, serializeNote } from '../shared/conventions.js';
 import { notify } from '../scheduler.js';
 import { composePortfolioJson } from '../portfolio.js';
 import type { RunnerDb, Snapshot } from '../db.js';
@@ -17,7 +16,7 @@ import { log } from '../log.js';
  * day's facts itself (WebSearch/WebFetch ride Anthropic's infra, so Yahoo/Reddit don't
  * 403 the container IP), analyzes them against the portfolio derived from the runner DB,
  * and writes data/ + reports/ into a work dir on the state volume (past reports feed the
- * prompt's continuity step). The report lands in the vault as a conventions note; each
+ * prompt's continuity step). The report lands in the vault through the brain's `create_note`; each
  * "ok" quote is snapshotted into the DB for the dashboard's value-over-time chart.
  */
 
@@ -72,17 +71,6 @@ export function auditPushBody(summary: string, notePath: string): string {
 /** Topic stamped into each report's `domain:` — a fixed taxonomy slug, not deploy config. */
 export const INVEST_TOPIC = 'finance/investissement/audits';
 
-/** Conventions frontmatter + the report body — mirror of note.ts composeNote for reports. */
-export function composeReportNote(report: string, date: string, topicSlug: string, folder: string): string {
-  const frontmatter = buildFrontmatter({
-    domain: [topicSlug],
-    type: 'report',
-    created: date,
-    tags: folderTags(folder),
-  });
-  return serializeNote(frontmatter, `${report.trim()}\n`);
-}
-
 const AUDIT_TOOLS = 'Read,Write,Glob,WebSearch,WebFetch';
 
 /**
@@ -106,6 +94,7 @@ export function investmentAuditJob(
   vault: VaultClient,
   auth: ClaudeAuth,
   db: RunnerDb,
+  fetchImpl: typeof fetch = fetch,
 ): Job {
   return {
     id: 'investment-audit',
@@ -135,29 +124,18 @@ export function investmentAuditJob(
       await fs.writeFile(path.join(workDir, 'portfolio.json'), JSON.stringify(portfolio, null, 2), 'utf8');
 
       const prompt = await fs.readFile(path.resolve('prompts/investment-audit.md'), 'utf8');
-      // With /mcp wired, the agent registers verified watchlist pistes itself and keeps their
-      // memory (thesis, entry condition, review deadline) on the line via upsert_instrument's
-      // watch_note — watchlist-only writes; ledger writes stay human-gated. Without it, the
-      // prompt falls back to emitting a copy-paste registration block.
-      // Registration is an ENHANCEMENT, never a precondition: the report is this job's output, so a
-      // /mcp that is unconfigured — or configured but refusing to mint a token — degrades the run
-      // instead of failing it. (Job #2 is the opposite: there, MCP *is* the job.)
-      let brainMcp: string | undefined;
+      // The brain is a precondition: the report is written through its `create_note`, so a run
+      // that could not deliver it must not spend the 30 min Claude run. The agent also gets
+      // lookup_instrument + upsert_instrument over the same /mcp: it registers verified watchlist
+      // pistes itself and keeps their memory (thesis, entry condition, review deadline) via
+      // watch_note — watchlist-only writes; ledger writes stay human-gated.
+      if (!hasBrainMcp(cfg)) {
+        throw new Error('the brain is required to write the audit report: set BRAIN_MCP_CLIENT_ID/SECRET/ISSUER/RESOURCE (or BRAIN_MCP_TOKEN)');
+      }
+      const token = await brainMcpToken(cfg, fetchImpl); // one token: the Claude run's config and the report write
+      const brainMcp = await writeBrainMcpConfig(cfg, fetchImpl, token);
       // Degraded-but-ok findings a human must fix — the scheduler pushes them (alerts.ts).
       const warnings: string[] = [];
-      if (hasBrainMcp(cfg)) {
-        try {
-          brainMcp = await writeBrainMcpConfig(cfg);
-        } catch (e) {
-          const error = (e as Error).message.slice(0, 300);
-          log.warn('brain /mcp token failed — audit continues, pistes not registered', { error });
-          warnings.push(`brain /mcp token refused — pistes not registered this run: ${error}`);
-        }
-      } else {
-        // Nothing is registered and no thesis survives to the next run, which looks like the agent
-        // ignoring its own watchlist. Say so.
-        log.warn('audit running without /mcp — set BRAIN_MCP_CLIENT_ID/SECRET/ISSUER to register pistes and keep watch notes');
-      }
       // 30 min: agent-side web collection + analysis is by far the runner's longest run.
       await runClaude(prompt, cfg, auth, 1_800_000, auditClaudeOptions(workDir, brainMcp));
 
@@ -179,16 +157,30 @@ export function investmentAuditJob(
       const summary = summaryFromReport(report);
       if (summary) db.setSetting('audit_summary', JSON.stringify({ date: today, text: summary }));
 
-      // Deliberate clobber: a same-day "Run now" replaces the day's report.
-      const notePath = `${cfg.INVEST_VAULT_FOLDER}/${today}_audit.md`;
+      // A same-day "Run now" replaces the day's report: create_note refuses an existing path
+      // (target_exists), so that case updates the note in place.
+      const title = `${today}_audit`;
+      let notePath = `${cfg.INVEST_VAULT_FOLDER}/${title}.md`;
       try {
-        await vault.putNote(notePath, composeReportNote(report, today, INVEST_TOPIC, cfg.INVEST_VAULT_FOLDER));
+        try {
+          const created = await callBrainTool<{ path?: string }>(cfg, token, 'create_note', {
+            topic: INVEST_TOPIC,
+            title,
+            type: 'report',
+            body: report.trim(),
+          }, fetchImpl);
+          notePath = created.path ?? notePath;
+        } catch (e) {
+          if (!(e instanceof BrainToolError && e.code === 'target_exists')) throw e;
+          notePath = /'([^']+\.md)'/.exec(e.detail)?.[1] ?? notePath; // the brain names the path it refused
+          await callBrainTool(cfg, token, 'update_note', { path: notePath, body: report.trim() }, fetchImpl);
+        }
       } catch (e) {
         // Bare "fetch failed" here reads as if the whole audit died, when in fact the expensive
         // part succeeded and only the delivery failed. Name the endpoint and where the report is.
         throw new Error(
           `vault write failed for ${notePath} (${(e as Error).message}) — the report IS written, ` +
-            `at ${path.join(workDir, 'reports', `${today}.md`)}; check the Obsidian Local REST API is reachable`,
+            `at ${path.join(workDir, 'reports', `${today}.md`)}; check the brain /mcp is reachable and the topic ${INVEST_TOPIC} exists`,
         );
       }
       log.info('audit note written', { note: notePath });
