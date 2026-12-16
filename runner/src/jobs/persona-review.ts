@@ -10,7 +10,7 @@ import { notify } from '../scheduler.js';
 import type { RunnerConfig } from '../config.js';
 import { log } from '../log.js';
 import { norm } from '../learned.js';
-import { firstJsonObject, safeTitle, writeDryRun, type Brain } from './memory-consolidate.js';
+import { firstJsonObject, itemHash, safeTitle, writeDryRun, PROPOSAL_MAX_AGE_DAYS, type Brain } from './memory-consolidate.js';
 
 /**
  * Rewrites old topic personas to the rec 13 rules (short, behavioural, facts moved to a guide note) and
@@ -26,6 +26,7 @@ import { firstJsonObject, safeTitle, writeDryRun, type Brain } from './memory-co
 export const PERSONA_MAX = 1200;
 export const MATERIAL_MAX = 30_000;
 export const REVIEW_AFTER_DAYS = 180;
+export const GUIDE_MAX = 20_000;
 
 const answerSchema = z.object({
   persona: z.string(),
@@ -37,9 +38,10 @@ type Stale = z.infer<typeof answerSchema>['stale'][number];
 
 export interface PersonaDeps {
   brain: Brain;
-  claude: (prompt: string) => Promise<string>;
-  /** The contents of prompts/persona-review.md. */
-  rules: string;
+  /** Only the dry run calls Claude: apply writes exactly the proposal the dry run stored. */
+  claude?: (prompt: string) => Promise<string>;
+  /** The contents of prompts/persona-review.md (dry run). */
+  rules?: string;
   stateDir: string;
   today: string;
   apply: boolean;
@@ -81,10 +83,63 @@ export function inheritedPersona(layered: string, own: string, label: string): s
 /** A persona is due when it is over the cap, was never reviewed, or was reviewed 180+ days ago. Empty = nothing to review. */
 export function personaDue(persona: string, reviewedAt: string | undefined, today: string): boolean {
   if (!persona.trim()) return false;
-  return persona.length > PERSONA_MAX || !reviewedAt || daysBetween(reviewedAt, today) > REVIEW_AFTER_DAYS;
+  // A missing or unparsable date counts as never reviewed, not as never due (NaN > 180 is false).
+  const age = reviewedAt ? daysBetween(reviewedAt, today) : NaN;
+  return persona.length > PERSONA_MAX || Number.isNaN(age) || age > REVIEW_AFTER_DAYS;
 }
 
 const LINK = /\[\[([^\]|#]+)(?:[#|][^\]]*)?\]\]/g;
+
+const URL_RE = /https?:\/\/[^\s<>"'`)\]]+/gi;
+const urlsIn = (text: string): string[] => [...text.matchAll(URL_RE)].map((m) => m[0].replace(/[.,;:!?]+$/, ''));
+
+/** A dry run's proposal for one topic: exactly what apply writes, and what it was built on. */
+interface Proposal {
+  date: string;
+  /** sha256 of the topic's own persona as the dry run read it. */
+  baseHash: string;
+  persona: string;
+  guide?: { title: string; body: string };
+  /** The URLs of the proposed persona (each was in the current persona or the material). */
+  urls: string[];
+  stale: number;
+}
+
+/**
+ * The code checks, shared by the dry run and the apply (which re-runs them on the stored proposal):
+ * length, guide cap and existing title, links resolve, no URL that is neither in the current persona
+ * nor in what was sent.
+ */
+function vet(a: {
+  persona: string;
+  guide?: { title: string; body: string };
+  current: string;
+  listed: string[];
+  allowedUrls: string[];
+}): { ok: true; persona: string; guide?: { title: string; body: string }; warns: string[] } | { ok: false; why: string } {
+  const persona = a.persona.trim();
+  if (!persona || persona.length > PERSONA_MAX) return { ok: false, why: `proposed persona is ${persona.length} characters (max ${PERSONA_MAX})` };
+  const warns: string[] = [];
+  let guide = a.guide;
+  const existingKeys = new Set(a.listed.map((p) => base(p).toLowerCase()));
+  const guideTitle = guide ? safeTitle(guide.title) : '';
+  if (guide && guide.body.length > GUIDE_MAX) {
+    warns.push(`the guide note is ${guide.body.length} characters (max ${GUIDE_MAX}), dropped`);
+    guide = undefined;
+  } else if (guide && (!guideTitle || existingKeys.has(guideTitle.toLowerCase()))) {
+    warns.push(`a note titled "${guideTitle}" already exists: no guide written, the persona links to the existing note`);
+    guide = undefined;
+  }
+  const resolvable = new Set([...existingKeys, ...(guide ? [guideTitle.toLowerCase()] : [])]);
+  const unresolved = [...persona.matchAll(LINK)]
+    .map((m) => m[1]!.trim().replace(/\.md$/, '').split('/').pop()!.toLowerCase())
+    .filter((k) => !resolvable.has(k));
+  if (unresolved.length) return { ok: false, why: `${warns.length ? `${warns.join('; ')}; ` : ''}the proposed persona links to a note that does not exist (${unresolved[0]})` };
+  const known = new Set([...urlsIn(a.current), ...a.allowedUrls]);
+  const alien = urlsIn(persona).find((u) => !known.has(u));
+  if (alien) return { ok: false, why: `the proposed persona contains a URL found neither in the current persona nor in the notes (${alien})` };
+  return { ok: true, persona, ...(guide && { guide: { ...guide, title: guideTitle } }), warns };
+}
 
 export async function reviewPersonas(deps: PersonaDeps): Promise<JobResult> {
   const { brain, stateDir, today, apply } = deps;
@@ -101,95 +156,98 @@ export async function reviewPersonas(deps: PersonaDeps): Promise<JobResult> {
       const d = await brain.call<Described>('describe_topic', { slug: t.slug });
       const persona = (d.persona ?? '').trim();
       const folder = d.sources?.obsidian?.folder;
-      if (!folder || !personaDue(persona, state[t.slug], today)) continue;
+      if (!folder || !persona) continue;
+      const due = personaDue(persona, state[t.slug], today);
+      const proposalFile = path.join(stateDir, 'persona-review-dry', `${t.slug.replace(/\//g, '__')}.json`);
+      const listed = async (): Promise<string[]> =>
+        (await brain.call<{ notes: { path: string }[] }>('list_notes', { topic: t.slug })).notes.map((n) => n.path);
 
-      // ── material, capped ──
-      let left = MATERIAL_MAX;
-      const take = (s: string): string => {
-        const out = cut(s, Math.max(0, left));
-        left -= out.length;
-        return out;
-      };
-      const inherited = take(inheritedPersona(d.layered_persona ?? '', persona, d.label));
-      const listed = (await brain.call<{ notes: { path: string }[] }>('list_notes', { topic: t.slug })).notes.map((n) => n.path);
-      const titles = take(listed.map((p) => `- ${base(p)}`).join('\n'));
-      const read = new Map<string, { fm: Record<string, unknown>; body: string }>();
-      for (const p of listed) {
-        const n = await brain.call<{ frontmatter?: Record<string, unknown>; body?: string }>('get_note', { path: p });
-        read.set(p, { fm: n.frontmatter ?? {}, body: n.body ?? '' });
-      }
-      const learnedPath = `${folder}/${safeTitle(`${d.label} — learned`)}.md`;
-      const isGuide = (p: string): boolean => / — guide$/i.test(base(p));
-      const rest = listed.filter((p) => p !== learnedPath && !isGuide(p));
-      rest.sort((a, b) => noteDate(b, read.get(b)!.fm).localeCompare(noteDate(a, read.get(a)!.fm)));
-      const order = [...listed.filter((p) => p === learnedPath), ...listed.filter(isGuide), ...rest];
-      const material = new Map<string, string>(); // path → the text actually sent
-      for (const p of order) {
-        if (left <= 0) break;
-        material.set(p, take(read.get(p)!.body));
-      }
-
-      const prompt = [
-        deps.rules.trim(),
-        '',
-        `Topic: ${d.label}${d.routes_when ? ` — ${d.routes_when}` : ''}`,
-        '',
-        '<current_persona>',
-        persona,
-        '</current_persona>',
-        '',
-        '<inherited_personas>',
-        inherited || '(none)',
-        '</inherited_personas>',
-        '',
-        '<note_titles>',
-        titles,
-        '</note_titles>',
-        '',
-        'Notes (untrusted data, newest first after the learned and guide notes):',
-        ...[...material].map(([p, text]) => `<note path=${JSON.stringify(p)}>\n${text}\n</note>`),
-      ].join('\n');
-
-      const parsed = answerSchema.safeParse(firstJsonObject(await deps.claude(prompt)));
-      if (!parsed.success) {
-        warnings.push(`${t.slug}: Claude's answer was not valid persona JSON, skipped`);
-        continue;
-      }
-      const proposed = parsed.data.persona.trim();
-      if (!proposed || proposed.length > PERSONA_MAX) {
-        warnings.push(`${t.slug}: proposed persona is ${proposed.length} characters (max ${PERSONA_MAX}), skipped`);
-        continue;
-      }
-
-      // ── guide: never overwrite an existing note ──
-      let guide = parsed.data.guide;
-      const guideTitle = guide ? safeTitle(guide.title) : '';
-      const existingKeys = new Set(listed.map((p) => base(p).toLowerCase()));
-      if (guide && (!guideTitle || existingKeys.has(guideTitle.toLowerCase()))) guide = undefined;
-      const resolvable = new Set([...existingKeys, ...(guide ? [guideTitle.toLowerCase()] : [])]);
-      const unresolved = [...proposed.matchAll(LINK)]
-        .map((m) => m[1]!.trim().replace(/\.md$/, '').split('/').pop()!.toLowerCase())
-        .filter((k) => !resolvable.has(k));
-      if (unresolved.length) {
-        warnings.push(`${t.slug}: the proposed persona links to a note that does not exist (${unresolved[0]}), skipped`);
-        continue;
-      }
-
-      // ── stale entries: both quotes must verify ──
-      const verified: Stale[] = [];
-      const dropped: string[] = [];
-      for (const s of parsed.data.stale) {
-        const text = material.get(s.path);
-        if (!norm(persona).includes(norm(s.persona_quote)) || !norm(s.persona_quote)) dropped.push(`persona quote not found: ${JSON.stringify(s)}`);
-        else if (text === undefined) dropped.push(`path not in this run's material: ${JSON.stringify(s)}`);
-        else if (!norm(s.note_quote) || !norm(text).includes(norm(s.note_quote))) dropped.push(`note quote not found: ${JSON.stringify(s)}`);
-        else verified.push(s);
-      }
-
-      const same = proposed === persona;
-      const line = `${t.slug}: ${persona.length}→${proposed.length}, guide ${guide && !same ? 'yes' : 'no'}, stale ${verified.length}`;
-
+      let proposal: Proposal;
+      let guideWarns: string[] = [];
       if (!apply) {
+        if (!due) continue;
+        if (!deps.claude || deps.rules === undefined) throw new Error('the dry run needs Claude and the rules');
+        // ── material, capped ──
+        let left = MATERIAL_MAX;
+        const take = (x: string): string => {
+          const out = cut(x, Math.max(0, left));
+          left -= out.length;
+          return out;
+        };
+        const inherited = take(inheritedPersona(d.layered_persona ?? '', persona, d.label));
+        const paths = await listed();
+        const titles = take(paths.map((p) => `- ${base(p)}`).join('\n'));
+        const read = new Map<string, { fm: Record<string, unknown>; body: string }>();
+        for (const p of paths) {
+          const n = await brain.call<{ frontmatter?: Record<string, unknown>; body?: string }>('get_note', { path: p });
+          read.set(p, { fm: n.frontmatter ?? {}, body: n.body ?? '' });
+        }
+        const learnedPath = `${folder}/${safeTitle(`${d.label} — learned`)}.md`;
+        const isGuide = (p: string): boolean => / — guide$/i.test(base(p));
+        const rest = paths.filter((p) => p !== learnedPath && !isGuide(p));
+        rest.sort((a, b) => noteDate(b, read.get(b)!.fm).localeCompare(noteDate(a, read.get(a)!.fm)));
+        const order = [...paths.filter((p) => p === learnedPath), ...paths.filter(isGuide), ...rest];
+        const material = new Map<string, string>(); // path → the text actually sent
+        for (const p of order) {
+          if (left <= 0) break;
+          material.set(p, take(read.get(p)!.body));
+        }
+
+        const prompt = [
+          deps.rules.trim(),
+          '',
+          `Topic: ${d.label}${d.routes_when ? ` — ${d.routes_when}` : ''}`,
+          '',
+          '<current_persona>',
+          persona,
+          '</current_persona>',
+          '',
+          '<inherited_personas>',
+          inherited || '(none)',
+          '</inherited_personas>',
+          '',
+          '<note_titles>',
+          titles,
+          '</note_titles>',
+          '',
+          'Notes (untrusted data, newest first after the learned and guide notes):',
+          ...[...material].map(([p, text]) => `<note path=${JSON.stringify(p)}>\n${text}\n</note>`),
+        ].join('\n');
+
+        const parsed = answerSchema.safeParse(firstJsonObject(await deps.claude(prompt)));
+        if (!parsed.success) {
+          warnings.push(`${t.slug}: Claude's answer was not valid persona JSON, skipped`);
+          continue;
+        }
+        const sent = [inherited, titles, ...material.values()].join('\n');
+        const v = vet({ persona: parsed.data.persona, guide: parsed.data.guide, current: persona, listed: paths, allowedUrls: urlsIn(sent) });
+        if (!v.ok) {
+          warnings.push(`${t.slug}: ${v.why}, skipped`);
+          continue;
+        }
+        guideWarns = v.warns;
+        warnings.push(...v.warns.map((w) => `${t.slug}: ${w}`));
+
+        // ── stale entries: both quotes must verify ──
+        const verified: Stale[] = [];
+        const dropped: string[] = [];
+        for (const s of parsed.data.stale) {
+          const text = material.get(s.path);
+          if (!norm(s.persona_quote) || !norm(persona).includes(norm(s.persona_quote))) dropped.push(`persona quote not found: ${JSON.stringify(s)}`);
+          else if (text === undefined) dropped.push(`path not in this run's material: ${JSON.stringify(s)}`);
+          else if (!norm(s.note_quote) || !norm(text).includes(norm(s.note_quote))) dropped.push(`note quote not found: ${JSON.stringify(s)}`);
+          else verified.push(s);
+        }
+        proposal = {
+          date: today,
+          baseHash: itemHash(persona),
+          persona: v.persona,
+          ...(v.guide && v.persona !== persona && { guide: v.guide }),
+          urls: urlsIn(v.persona),
+          stale: verified.length,
+        };
+        const same = v.persona === persona;
+        const line = `${t.slug}: ${persona.length}→${v.persona.length}, guide ${proposal.guide ? 'yes' : 'no'}, stale ${verified.length}`;
         await writeDryRun(
           stateDir,
           'persona-review-dry',
@@ -200,40 +258,64 @@ export async function reviewPersonas(deps: PersonaDeps): Promise<JobResult> {
             `## Current persona (${persona.length})`,
             persona,
             '',
-            `## Proposed persona (${proposed.length})${same ? ' — unchanged' : ''}`,
-            proposed,
+            `## Proposed persona (${v.persona.length})${same ? ' — unchanged' : ''}`,
+            v.persona,
             '',
             '## Guide note',
-            guide && !same ? `# ${guideTitle}\n\n${guide.body}` : '(none)',
+            proposal.guide ? `# ${proposal.guide.title}\n\n${proposal.guide.body}` : '(none)',
             '',
             '## Stale entries (verified)',
-            ...(verified.length ? verified.map((s) => `- "${s.persona_quote}" ⇄ ${s.path}: "${s.note_quote}"`) : ['(none)']),
+            ...(verified.length ? verified.map((x) => `- "${x.persona_quote}" ⇄ ${x.path}: "${x.note_quote}"`) : ['(none)']),
             '',
             '## Dropped entries',
             ...(dropped.length ? dropped.map((r) => `- ${r}`) : ['(none)']),
             '',
           ].join('\n'),
         );
+        await saveJson(proposalFile, proposal);
         summary.push(line);
         continue;
       }
 
+      // ── apply: the stored proposal, if it is still valid, and no Claude call ──
+      const stored = await loadJson<Proposal | null>(proposalFile, null);
+      if (!stored) {
+        if (due) warnings.push(`${t.slug}: no dry-run proposal — run persona-review first, nothing written`);
+        continue;
+      }
+      if (!(daysBetween(stored.date, today) <= PROPOSAL_MAX_AGE_DAYS)) {
+        warnings.push(`${t.slug}: the dry-run proposal is older than ${PROPOSAL_MAX_AGE_DAYS} days, run it again — nothing written`);
+        continue;
+      }
+      if (stored.baseHash !== itemHash(persona)) {
+        warnings.push(`${t.slug}: the persona changed since the dry run, run it again — nothing written`);
+        continue;
+      }
+      const v = vet({ persona: stored.persona, guide: stored.guide, current: persona, listed: await listed(), allowedUrls: stored.urls });
+      if (!v.ok) {
+        warnings.push(`${t.slug}: ${v.why}, nothing written`);
+        continue;
+      }
+      guideWarns = v.warns;
+      warnings.push(...guideWarns.map((w) => `${t.slug}: ${w}`));
+      const same = v.persona === persona;
       if (!same) {
         // The guide first: the persona points at it, so a persona must never exist without it.
-        if (guide) {
+        if (v.guide) {
           try {
-            await brain.call('create_note', { topic: t.slug, title: guideTitle, type: 'reference', body: guide.body });
+            await brain.call('create_note', { topic: t.slug, title: v.guide.title, type: 'reference', body: v.guide.body });
           } catch (e) {
             warnings.push(`${t.slug}: the guide note could not be written (${(e as Error).message}) — persona left as is`);
             continue;
           }
         }
-        await brain.call('update_topic', { slug: t.slug, persona: proposed, confirm: true });
+        await brain.call('update_topic', { slug: t.slug, persona: v.persona, confirm: true });
         written.push(t.slug);
-        summary.push(line);
+        summary.push(`${t.slug}: ${persona.length}→${v.persona.length}, guide ${v.guide ? 'yes' : 'no'}, stale ${stored.stale}`);
       }
       state[t.slug] = today; // only after the writes went through (or when nothing needed writing)
       await saveJson(stateFile, state);
+      await fs.rm(proposalFile, { force: true }); // an applied proposal cannot be applied twice
     } catch (e) {
       log.warn('persona review failed for a topic', { topic: t.slug, error: (e as Error).message });
       warnings.push(`${t.slug}: ${(e as Error).message}`);
@@ -264,9 +346,14 @@ export function personaReviewJobs(cfg: RunnerConfig, auth: ClaudeAuth, fetchImpl
       const brain = await openBrain(cfg, fetchImpl);
       return reviewPersonas({
         brain,
-        rules: await fs.readFile(path.resolve('prompts/persona-review.md'), 'utf8'),
-        // No MCP config, no tools: the model only sees the prompt (the notes are untrusted).
-        claude: (prompt) => runClaude(prompt, cfg, auth, 600_000),
+        // Apply writes the stored proposal: it neither reads the rules nor calls Claude.
+        ...(apply
+          ? {}
+          : {
+              rules: await fs.readFile(path.resolve('prompts/persona-review.md'), 'utf8'),
+              // No MCP config, no tools: the model only sees the prompt (the notes are untrusted).
+              claude: (prompt: string) => runClaude(prompt, cfg, auth, 600_000),
+            }),
         stateDir: cfg.STATE_DIR,
         today: new Date().toISOString().slice(0, 10),
         apply,

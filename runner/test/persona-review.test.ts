@@ -74,18 +74,29 @@ async function setup(
   const { brain, calls } = fakeBrain(topics, notes, opts);
   const prompts: string[] = [];
   const pushes: string[] = [];
-  const run = (apply: boolean) =>
+  const go = (apply: boolean, today = '2026-12-16') =>
     reviewPersonas({
       brain,
       rules: 'RULES',
       stateDir,
-      today: '2026-12-16',
+      today,
       apply,
       claude: async (p) => (prompts.push(p), typeof answer === 'string' ? answer : reply(answer)),
       push: async (b) => void pushes.push(b),
     });
+  // run(true) = the dry run, then the apply (warnings of both, dry first)
+  const run = async (apply: boolean) => {
+    if (!apply) return go(false);
+    const d = await go(false);
+    const a = await go(true);
+    const w = [...(d.warnings ?? []), ...(a.warnings ?? [])];
+    return { ...a, ...(w.length && { warnings: w }) };
+  };
+  // apply alone, with no Claude to call
+  const applyOnly = (today = '2026-12-16') =>
+    reviewPersonas({ brain, stateDir, today, apply: true, push: async (b) => void pushes.push(b) });
   const state = async () => JSON.parse(await fs.readFile(path.join(stateDir, 'persona-review.json'), 'utf8').catch(() => '{}')) as Record<string, string>;
-  return { run, calls, prompts, pushes, stateDir, state };
+  return { run, go, applyOnly, calls, prompts, pushes, stateDir, state };
 }
 
 const writes = (calls: { name: string }[]): string[] => calls.map((c) => c.name).filter((n) => n === 'create_note' || n === 'update_topic');
@@ -105,6 +116,7 @@ describe('persona-review selection', () => {
     expect(personaDue(ok, '2026-06-01', '2026-12-16')).toBe(true); // 198 days
     expect(personaDue(ok, '2026-10-01', '2026-12-16')).toBe(false);
     expect(personaDue('  ', undefined, '2026-12-16')).toBe(false);
+    expect(personaDue(ok, 'garbage', '2026-12-16')).toBe(true); // a corrupt date is due, not never due
   });
 
   it('never reads or sends a high topic, nor one without an obsidian source', async () => {
@@ -216,6 +228,72 @@ describe('persona-review checks and writes', () => {
     expect(writes(calls)).toEqual([]);
     expect(await state()).toEqual({ alpha: '2026-12-16' });
     expect(pushes).toEqual([]);
+  });
+});
+
+describe('persona-review proposal file', () => {
+  const guideAns = { persona: 'Lis d\'abord [[Guide neuf]].', guide: { title: 'Guide neuf', body: 'GB' }, stale: [] };
+  const live = (calls: { name: string }[]) => writes(calls);
+
+  it('apply never calls Claude and writes exactly the dry-run proposal; a second apply is a no-op', async () => {
+    const { go, applyOnly, calls, prompts, state } = await setup([A], notesA(), guideAns);
+    await go(false);
+    expect(prompts).toHaveLength(1);
+    const r = await applyOnly();
+    expect(prompts).toHaveLength(1);
+    const w = calls.filter((c) => c.name === 'create_note' || c.name === 'update_topic');
+    expect(w[0]!.args).toMatchObject({ title: 'Guide neuf', body: 'GB' });
+    expect(w[1]!.args).toEqual({ slug: 'alpha', persona: "Lis d'abord [[Guide neuf]].", confirm: true });
+    expect(r.message).toBe('alpha: 46→27, guide yes, stale 0');
+    expect(await state()).toEqual({ alpha: '2026-12-16' });
+    const n = calls.length;
+    await applyOnly();
+    expect(live(calls.slice(n))).toEqual([]);
+  });
+
+  it('skips with no write when the proposal is missing, too old, or the persona changed', async () => {
+    const missing = await setup([A], notesA(), guideAns);
+    const m = await missing.applyOnly();
+    expect(m.warnings?.[0]).toMatch(/no dry-run proposal/);
+    expect(writes(missing.calls)).toEqual([]);
+
+    const old = await setup([A], notesA(), guideAns);
+    await old.go(false, '2026-12-01');
+    const o = await old.applyOnly('2026-12-16');
+    expect(o.warnings?.[0]).toMatch(/older than 7 days/);
+    expect(writes(old.calls)).toEqual([]);
+
+    const topics = [{ ...A }];
+    const changed = await setup(topics, notesA(), guideAns);
+    await changed.go(false);
+    topics[0]!.persona = 'Persona éditée entre-temps.';
+    const c = await changed.applyOnly();
+    expect(c.warnings?.[0]).toMatch(/persona changed since the dry run/);
+    expect(writes(changed.calls)).toEqual([]);
+  });
+
+  it('drops a guide body over 20,000 characters; its link then fails and the topic is skipped', async () => {
+    const { run, calls } = await setup([A], notesA(), { persona: 'Lis [[Gros]].', guide: { title: 'Gros', body: 'x'.repeat(20_001) }, stale: [] });
+    const r = await run(true);
+    expect(r.warnings?.[0]).toMatch(/guide note is 20001 characters.*does not exist \(gros\)/);
+    expect(writes(calls)).toEqual([]);
+  });
+
+  it('warns when the guide is dropped because its title exists', async () => {
+    const { run } = await setup([A], notesA(), { persona: 'Lis [[inventaire — guide]].', guide: { title: 'inventaire — guide', body: 'N' }, stale: [] });
+    const r = await run(true);
+    expect(r.warnings?.[0]).toMatch(/already exists/);
+  });
+
+  it('rejects a URL found neither in the current persona nor in the material, accepts one that is', async () => {
+    const bad = await setup([A], notesA(), { persona: 'Voir https://evil.example/x', stale: [] });
+    expect((await bad.run(true)).warnings?.[0]).toMatch(/URL found neither/);
+    expect(writes(bad.calls)).toEqual([]);
+    const notes = notesA();
+    notes.set('ALPHA/lien.md', note('Doc: https://ok.example/doc.'));
+    const good = await setup([A], notes, { persona: 'Voir https://ok.example/doc.', stale: [] });
+    expect((await good.run(true)).warnings).toBeUndefined();
+    expect(writes(good.calls)).toEqual(['update_topic']);
   });
 });
 
