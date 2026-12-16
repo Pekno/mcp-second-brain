@@ -23,6 +23,14 @@ RUN npm run build
 # Strip dev dependencies; the prebuilt/compiled better-sqlite3 (a prod dep) is kept.
 RUN npm prune --omit=dev
 
+# The dashboard (web/): Vite build to static files, copied into the runtime image below.
+FROM node:22-bookworm-slim AS web
+WORKDIR /web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci
+COPY web ./
+RUN npm run build
+
 FROM node:22-bookworm-slim AS runtime
 ENV NODE_ENV=production
 WORKDIR /app
@@ -33,6 +41,8 @@ RUN apt-get update \
 COPY package.json ./
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
+# The brain finds the app next to its package.json: /app/web/dist (src/web/static.ts).
+COPY --from=web /web/dist ./web/dist
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 # DATA_DIR (topics.db) is provided at runtime and must be a writable mounted volume.

@@ -153,9 +153,7 @@ In short:
   `effectiveSensitivity`). `deleteTopic` removes only the leaf, so the `delete_topic` tool must
   refuse-or-cascade on a topic with descendants — orphaning a child of a deleted `high` ancestor
   would silently drop it to `normal` and open the external gate.
-- **The read-only web UI is inlined** in [`src/web/ui.ts`](src/web/ui.ts) (`UI_HTML` string + `buildGraph` /
-  `topicResources`), served by the http transport at `GET /ui` + `/ui/api/*` — inlined for the same
-  reason as `SCHEMA_SQL`. It is gather-only: the drill-down branches on capability (Readable →
+- **The read-only web UI is a separate `web/` package** (React + Tailwind, built by Vite — its own `package.json`, never a root dependency; `npm test` in `web/` builds first, then scans `dist` for outside addresses). The Dockerfile builds it in a `web` stage and copies `web/dist` to `/app/web/dist`; [`src/web/static.ts`](src/web/static.ts) serves it with plain Node (`index.html` behind the session gate at `/ui` and every client route, hashed `/ui/assets/*` public, flat names only). Missing build = a 503 page, never a crash. `GET /ui/api/me` tells the app whether to show Jobs/Portfolio. The old inlined page ([`src/web/ui.ts`](src/web/ui.ts), `UI_HTML` string) stays at `/ui/classic` until the new screens replace it; the data helpers (`buildGraph`, `topicResources`, `agendaView`) are shared. It is gather-only: the drill-down branches on capability (Readable →
   `listFolder`, else Searchable → `search`) and reuses `effectiveSensitivity` + `scanForSecrets`, so
   it can't slip past the gates the tools enforce. Don't add write paths to it (see scope below).
   Browsers reach it under one rule — MCP access = UI access: an OIDC sign-in against the same
