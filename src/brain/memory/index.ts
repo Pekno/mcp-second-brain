@@ -1,0 +1,174 @@
+import Database from 'better-sqlite3';
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import type { Chunk } from './chunk.js';
+import type { Embedder } from './embedder.js';
+
+/** Inlined (not a .sql file): tsc does not copy non-TS files into dist. */
+const SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS documents (
+  path TEXT PRIMARY KEY, hash TEXT NOT NULL, tags TEXT NOT NULL DEFAULT '[]', synced_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS chunks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL, heading TEXT NOT NULL,
+  hash TEXT NOT NULL, text TEXT NOT NULL, vector BLOB
+);
+CREATE INDEX IF NOT EXISTS chunks_path ON chunks(path);
+CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(text, tokenize = "unicode61 remove_diacritics 2");
+`;
+
+export interface IndexDoc {
+  path: string;
+  /** Hash of the whole note (change detection for the sync). */
+  hash: string;
+  tags: string[];
+  chunks: Chunk[];
+  syncedAt: string;
+}
+
+/** Route slice: a note matches when it sits under `folder` OR carries `tag` (the vault route's semantics). */
+export interface IndexFilter {
+  folder?: string;
+  tag?: string;
+}
+
+export interface ChunkHit {
+  id: number;
+  path: string;
+  heading: string;
+  score: number;
+}
+
+export class MemoryIndex {
+  private readonly db: Database.Database;
+
+  constructor(file: string) {
+    if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true });
+    this.db = new Database(file);
+    this.db.pragma('journal_mode = WAL');
+    this.db.exec(SCHEMA_SQL);
+  }
+
+  close(): void {
+    this.db.close();
+  }
+
+  count(): number {
+    return (this.db.prepare('SELECT count(*) AS n FROM documents').get() as { n: number }).n;
+  }
+
+  /** Every indexed note: path, whole-note hash, and how many chunks still lack a vector. */
+  list(): { path: string; hash: string; unembedded: number }[] {
+    return this.db
+      .prepare(
+        `SELECT d.path, d.hash, (SELECT count(*) FROM chunks c WHERE c.path = d.path AND c.vector IS NULL) AS unembedded
+         FROM documents d`,
+      )
+      .all() as { path: string; hash: string; unembedded: number }[];
+  }
+
+  /**
+   * Replace a note's chunks. Only chunks whose hash is new are embedded; the rest keep their stored
+   * vector. Without an embedder (or when it fails) new chunks are stored keyword-only.
+   */
+  async put(doc: IndexDoc, embedder?: Embedder): Promise<void> {
+    const old = new Map<string, Buffer | null>();
+    for (const r of this.db.prepare('SELECT hash, vector FROM chunks WHERE path = ?').all(doc.path) as {
+      hash: string;
+      vector: Buffer | null;
+    }[]) {
+      if (r.vector) old.set(r.hash, r.vector);
+    }
+    const fresh = doc.chunks.filter((c) => !old.has(c.hash));
+    const vectors = new Map<string, Buffer>();
+    if (fresh.length && embedder) {
+      try {
+        const unique = [...new Map(fresh.map((c) => [c.hash, c])).values()];
+        const vecs = await embedder.embed(
+          unique.map((c) => (c.headingPath ? `${c.headingPath}\n${c.text}` : c.text)),
+          'passage',
+        );
+        unique.forEach((c, i) => {
+          const v = vecs[i];
+          if (v) vectors.set(c.hash, Buffer.from(v.buffer, v.byteOffset, v.byteLength));
+        });
+      } catch {
+        /* keyword-only for this note; list() reports it as unembedded so a later sync retries */
+      }
+    }
+    const delFts = this.db.prepare('DELETE FROM chunks_fts WHERE rowid IN (SELECT id FROM chunks WHERE path = ?)');
+    const delChunks = this.db.prepare('DELETE FROM chunks WHERE path = ?');
+    const insChunk = this.db.prepare('INSERT INTO chunks (path, heading, hash, text, vector) VALUES (?, ?, ?, ?, ?)');
+    const insFts = this.db.prepare('INSERT INTO chunks_fts (rowid, text) VALUES (?, ?)');
+    const upsertDoc = this.db.prepare(
+      `INSERT INTO documents (path, hash, tags, synced_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT(path) DO UPDATE SET hash = excluded.hash, tags = excluded.tags, synced_at = excluded.synced_at`,
+    );
+    this.db.transaction(() => {
+      delFts.run(doc.path);
+      delChunks.run(doc.path);
+      for (const c of doc.chunks) {
+        const info = insChunk.run(doc.path, c.heading, c.hash, c.text, vectors.get(c.hash) ?? old.get(c.hash) ?? null);
+        insFts.run(info.lastInsertRowid, c.headingPath ? `${c.headingPath}\n${c.text}` : c.text);
+      }
+      upsertDoc.run(doc.path, doc.hash, JSON.stringify(doc.tags), doc.syncedAt);
+    })();
+  }
+
+  remove(path: string): void {
+    this.db.transaction(() => {
+      this.db.prepare('DELETE FROM chunks_fts WHERE rowid IN (SELECT id FROM chunks WHERE path = ?)').run(path);
+      this.db.prepare('DELETE FROM chunks WHERE path = ?').run(path);
+      this.db.prepare('DELETE FROM documents WHERE path = ?').run(path);
+    })();
+  }
+
+  private where(filter: IndexFilter): { sql: string; args: string[] } {
+    const parts: string[] = [];
+    const args: string[] = [];
+    if (filter.folder) {
+      // substr compare, not LIKE: folder names may contain % and _
+      const prefix = `${filter.folder.replace(/\/+$/, '')}/`;
+      parts.push('substr(c.path, 1, ?) = ?');
+      args.push(String(prefix.length), prefix);
+    }
+    if (filter.tag) {
+      parts.push('EXISTS (SELECT 1 FROM documents d, json_each(d.tags) j WHERE d.path = c.path AND j.value = ?)');
+      args.push(filter.tag);
+    }
+    return { sql: parts.length ? `(${parts.join(' OR ')})` : '1', args };
+  }
+
+  /** BM25-ranked chunks. The query is reduced to its words (OR-ed), so free text never breaks FTS syntax. */
+  searchKeyword(query: string, filter: IndexFilter, k: number): ChunkHit[] {
+    const words = query.match(/[\p{L}\p{N}]+/gu) ?? [];
+    if (!words.length) return [];
+    const match = words.map((w) => `"${w}"`).join(' OR ');
+    const w = this.where(filter);
+    return (
+      this.db
+        .prepare(
+          `SELECT c.id, c.path, c.heading, -f.rank AS score FROM chunks_fts f JOIN chunks c ON c.id = f.rowid
+           WHERE chunks_fts MATCH ? AND ${w.sql} ORDER BY f.rank LIMIT ?`,
+        )
+        .all(match, ...w.args, k) as ChunkHit[]
+    );
+  }
+
+  /** Brute-force cosine (vectors are unit-length, so a dot product) over the filtered chunks. */
+  searchVector(vec: Float32Array, filter: IndexFilter, k: number): ChunkHit[] {
+    const w = this.where(filter);
+    const rows = this.db
+      .prepare(`SELECT c.id, c.path, c.heading, c.vector FROM chunks c WHERE c.vector IS NOT NULL AND ${w.sql}`)
+      .iterate(...w.args) as IterableIterator<{ id: number; path: string; heading: string; vector: Buffer }>;
+    const hits: ChunkHit[] = [];
+    for (const r of rows) {
+      const v = new Float32Array(r.vector.buffer, r.vector.byteOffset, r.vector.byteLength / 4);
+      if (v.length !== vec.length) continue;
+      let dot = 0;
+      for (let i = 0; i < v.length; i++) dot += v[i]! * vec[i]!;
+      hits.push({ id: r.id, path: r.path, heading: r.heading, score: dot });
+    }
+    return hits.sort((a, b) => b.score - a.score).slice(0, k);
+  }
+}

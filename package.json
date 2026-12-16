@@ -19,6 +19,7 @@
     "sync:runner-shared": "node -e \"require('fs').copyFileSync('src/brain/tags.ts','runner/src/shared/tags.ts')\""
   },
   "dependencies": {
+    "@huggingface/transformers": "4.3.2",
     "@modelcontextprotocol/sdk": "^1.12.0",
     "better-sqlite3": "^12.11.1",
     "jose": "^6.2.3",

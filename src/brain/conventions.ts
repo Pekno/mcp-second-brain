@@ -189,9 +189,8 @@ interface Section extends OutlineEntry {
   text: string;
 }
 
-/** Split a body at ATX headings (fences ignored). A section runs to the next heading of the same or higher level. Level 0 = preamble. */
-function splitSections(body: string): Section[] {
-  const lines = body.split('\n');
+/** ATX heading lines of a body (fenced code ignored). */
+function findHeadings(lines: string[]): { at: number; level: number; heading: string }[] {
   const heads: { at: number; level: number; heading: string }[] = [];
   let fence: string | null = null;
   lines.forEach((line, at) => {
@@ -209,6 +208,26 @@ function splitSections(body: string): Section[] {
     const m = /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t\r]*$/.exec(line);
     if (m) heads.push({ at, level: m[1]!.length, heading: m[2]!.trim() });
   });
+  return heads;
+}
+
+/** Non-overlapping blocks: the text between consecutive headings (any level), each with its level. Level 0 = preamble. */
+export function headingBlocks(body: string): { level: number; heading: string; text: string }[] {
+  const lines = body.split('\n');
+  const heads = findHeadings(lines);
+  const cut = (from: number, to: number): string => lines.slice(from, to).join('\n').replace(/\r$/, '');
+  const out: { level: number; heading: string; text: string }[] = [];
+  const first = heads[0]?.at ?? lines.length;
+  if (lines.slice(0, first).join('\n').trim()) out.push({ level: 0, heading: '', text: cut(0, first) });
+  heads.forEach((h, i) => out.push({ level: h.level, heading: h.heading, text: cut(h.at, heads[i + 1]?.at ?? lines.length) }));
+  return out;
+}
+
+
+/** Split a body at ATX headings (fences ignored). A section runs to the next heading of the same or higher level. Level 0 = preamble. */
+function splitSections(body: string): Section[] {
+  const lines = body.split('\n');
+  const heads = findHeadings(lines);
   // chars overlap: a parent's size includes its children
   const mk = (level: number, heading: string, from: number, to: number): Section => {
     const text = lines.slice(from, to).join('\n').replace(/\r$/, ''); // a CRLF block must not end on a lone \r

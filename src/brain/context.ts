@@ -1,6 +1,8 @@
 import type { Config } from './config.js';
 import { AdapterRegistry } from './adapters/registry.js';
 import type { TopicStore } from './taxonomy/store.js';
+import type { MemoryIndex } from './memory/index.js';
+import type { Embedder } from './memory/embedder.js';
 
 /**
  * Everything a tool handler needs, assembled once at startup. Tools depend on
@@ -19,6 +21,8 @@ export interface ServerContext {
    * the route-containment checks that need to know a scope is active. Unset = unscoped.
    */
   scope?: readonly string[];
+  /** The vault's keyword + semantic index (MEMORY_SEARCH). Built once at startup; unset = off. */
+  memory?: { index: MemoryIndex; embedder?: Embedder };
   /** Who this connection is (OAuth `sub@client`), for the call log only. Unset on stdio. */
   caller?: string;
 }

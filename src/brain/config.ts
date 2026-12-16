@@ -67,6 +67,13 @@ const schema = z.object({
   // bearer token instead (an `mcp:access:<root>` OAuth scope, or a `topic_scope` claim).
   TOPIC_SCOPE: z.string().optional(),
 
+  // Keyword + semantic index of the vault (DATA_DIR/memory.db), a search backend of the vault adapter.
+  // Needs the embedding model in <package root>/models (the Docker image ships it); without it, keyword only.
+  MEMORY_SEARCH: z
+    .enum(['true', 'false', '1', '0'], { message: 'MEMORY_SEARCH must be true or false' })
+    .transform((v) => v === 'true' || v === '1')
+    .default('false'),
+
   // storage
   DATA_DIR: z.string().default('./data'),
   VAULT_PRIVATE_PREFIX: z.string().default('_Private/'),
