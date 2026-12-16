@@ -28,9 +28,13 @@ export interface AgendaView {
 
 /** Session expired: reload so the shell bounces through the IdP. At most once per 10 s, or a dead IdP would loop. */
 export function reloadForSignIn(): void {
-  const last = Number(sessionStorage.getItem('sb-reload') ?? 0);
-  if (Date.now() - last < 10_000) return;
-  sessionStorage.setItem('sb-reload', String(Date.now()));
+  try {
+    const last = Number(sessionStorage.getItem('sb-reload') ?? 0);
+    if (Date.now() - last < 10_000) return;
+    sessionStorage.setItem('sb-reload', String(Date.now()));
+  } catch {
+    return; // no sessionStorage = no loop guard, so no reload
+  }
   window.location.reload();
 }
 
