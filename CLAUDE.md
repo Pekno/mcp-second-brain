@@ -114,6 +114,8 @@ In short:
 
 ## Non-obvious things that will bite you
 
+- **The runner carries copies of `src/brain/tags.ts` and `src/brain/conventions.ts`** in `runner/src/shared/` (its Docker image builds from `runner/` alone). The brain files are the source: edit them, then run `npm run sync:runner-shared`; `test/runner-shared.test.ts` fails on a stale copy.
+
 - **The SQLite schema is inlined** as `SCHEMA_SQL` in [`src/brain/taxonomy/store.ts`](src/brain/taxonomy/store.ts)
   — a string, not a `.sql` file, because `tsc` does not copy non-TS files into `dist` (a separate
   schema file would not be readable at runtime). Change the inlined constant when you change the schema.

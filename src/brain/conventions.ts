@@ -5,7 +5,7 @@ import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
  * forgotten. The old hand-maintained `Conventions.md` becomes server code here.
  */
 
-export type NoteType = 'note' | 'reference' | 'idea' | 'log' | 'meta';
+export type NoteType = 'note' | 'reference' | 'idea' | 'log' | 'meta' | 'reel' | 'report';
 
 export interface Frontmatter {
   domain: string[];

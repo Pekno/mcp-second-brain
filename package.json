@@ -15,7 +15,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "lint": "eslint . --ext .ts",
-    "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\""
+    "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
+    "sync:runner-shared": "node -e \"for(const f of ['tags','conventions'])require('fs').copyFileSync('src/brain/'+f+'.ts','runner/src/shared/'+f+'.ts')\""
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.0",

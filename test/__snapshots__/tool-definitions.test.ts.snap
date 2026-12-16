@@ -117,6 +117,8 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
             "idea",
             "log",
             "meta",
+            "reel",
+            "report",
           ],
           "type": "string",
         },

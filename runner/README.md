@@ -9,6 +9,10 @@ portfolio audit moved in-house, reports delivered to the vault, ledger on `/port
 
 ## The boundary (read this before adding jobs)
 
+**Shared conventions.** `src/shared/tags.ts` and `src/shared/conventions.ts` are copies of the
+brain's `src/brain/` files, not source: edit the brain files, then run `npm run sync:runner-shared`
+at the repo root (the root test fails on a stale copy).
+
 `brain-mcp` makes **no LLM calls** — that is a hard design rule (TDD §14). The runner is
 the "external agentic runtime" that rule always assumed: LLM work happens *here*, results
 land in the vault (or go through MCP tools), and the server stays pure data plumbing.

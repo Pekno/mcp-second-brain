@@ -35,7 +35,7 @@ export const createNote: ToolFactory = (ctx: ServerContext): ToolDef => ({
       topic: z.string().describe('Topic slug — determines folder and domain'),
       title: z.string().describe('Note title; becomes the filename'),
       body: z.string().describe('Markdown body (no frontmatter — the server adds it)'),
-      type: z.enum(['note', 'reference', 'idea', 'log', 'meta']).optional(),
+      type: z.enum(['note', 'reference', 'idea', 'log', 'meta', 'reel', 'report']).optional(),
       tags: z.array(z.string()).optional(),
       extra_frontmatter: z.record(z.unknown()).optional(),
     },
