@@ -22,6 +22,20 @@ function runnerOf(ctx: ServerContext): RunnerAdapter | null {
   return adapter instanceof RunnerAdapter ? adapter : null;
 }
 
+/** Ledger background, returned by get_portfolio so the write-tool descriptions stay short. */
+const LEDGER_CONVENTIONS = [
+  'The ledger (buy/sell rows) is the source of truth: positions and PRU are derived from it. Double-check numbers with the user before writing.',
+  'Instruments are filed under accounts (envelopes: PEA, CTO, AV, PER…) so each one tracks its own value, net invested and P&L.',
+  'An account stores no apports figure: net invested = Σ buys − Σ sells over its ledger (an arbitrage nets to zero, a versement is buys only, fees/withdrawals sells only). It reads slightly below a provider\'s headline apports by the fees taken since inception.',
+  'Account P&L (value − net invested, fees included) and the sum of its lines\' latent P&L answer different questions; a gap is expected.',
+  'managed: true = gestion pilotée: the allocation is not the user\'s, so do not advise line-by-line arbitrages they cannot execute. It changes nothing in how positions/PRU are derived.',
+  'The same fund in two envelopes = two tickers (e.g. PEA:PSP5 / AV:PSP5).',
+  'Quotes degrade in three steps: Yahoo ISIN search, then Boursorama (Morningstar 0P…F symbol), then the unit price of the line\'s latest ledger row (source: ledger). A line registered with an empty yahoo_symbol is valued off its ledger rows.',
+  'lookup_instrument resolves an ISIN to listings (Euronext Paris first); pass the chosen symbol as yahoo_symbol to upsert_instrument. An empty result means no source carries it.',
+  'upsert_instrument is a partial update (omitted fields keep their value) except watch_note, which replaces the stored note wholesale: read it back here and resend it whole.',
+  'record_transaction with a `transactions` array is all-or-nothing. The runner rejects unknown instruments and sells exceeding the held quantity. Mistakes are fixed with edit_transaction (confirm: true), never deleted.',
+].join('\n');
+
 const txShape = {
   at: z
     .string()
@@ -47,15 +61,14 @@ const toTx = (args: Record<string, unknown>): RunnerTransaction => ({
 
 export const getPortfolioTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
   name: 'get_portfolio',
+  available: runnerOf(ctx) !== null,
   config: {
     title: 'Get portfolio (runner)',
     description:
-      'The structured read: the accounts (envelopes) with their value/apports/P&L, current positions ' +
-      '(quantity, PRU, latest quote, owning account, watchlist flag), the portfolio value history, and ' +
-      'the raw ledger rows WITH their ids — edit_transaction targets a row by id. Prefer this over ' +
-      'search_knowledge when you need exact numbers or a transaction id. An account P&L (value − ' +
-      'apports, fees included) and the sum of its lines\' latent P&L answer different questions — a ' +
-      'gap between the two is expected, not a bug.',
+      'The structured read: accounts (envelopes) with value/P&L, positions (quantity, PRU, latest quote, ' +
+      'account, watchlist flag), value history, and the raw ledger rows WITH their ids (edit_transaction ' +
+      'targets a row by id). Prefer it over search_knowledge for exact numbers. Its `conventions` field ' +
+      'explains the ledger rules.',
     inputSchema: {},
   },
   handler: () =>
@@ -64,6 +77,7 @@ export const getPortfolioTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
       if (!runner) return fail('adapter_unavailable', 'Runner adapter is not configured');
       const data = await runner.fetchPortfolio();
       return ok({
+        conventions: LEDGER_CONVENTIONS,
         accounts: data.accounts ?? [],
         // watch_note is agent-written free text (thesis, entry condition, log) — same redaction
         // as the ledger note below (invariant #2).
@@ -89,16 +103,13 @@ export const getPortfolioTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
 
 export const recordTransactionTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
   name: 'record_transaction',
+  available: runnerOf(ctx) !== null,
   config: {
     title: 'Record portfolio transaction(s) (runner)',
     description:
-      'Append one or many buy/sell rows to the brain-runner investment ledger — the source of truth ' +
-      'positions and P&L are derived from, so double-check the numbers with the user before ' +
-      'recording. Pass the top-level fields for a single row, or `transactions: [...]` to load a ' +
-      "whole statement at once (all-or-nothing: one bad row rejects the lot, so you never get a " +
-      'half-loaded ledger). Additive only: a mistake is corrected with edit_transaction, never ' +
-      'silently lost. The runner rejects unknown instruments (add them with upsert_instrument) and ' +
-      'sells exceeding the held quantity.',
+      'Append buy/sell rows to the brain-runner investment ledger. Pass top-level fields for one row, ' +
+      'or `transactions: [...]` for a whole statement (all-or-nothing). Additive only; fix mistakes with ' +
+      'edit_transaction. Call get_portfolio first; its `conventions` field explains the ledger.',
     inputSchema: {
       ...Object.fromEntries(Object.entries(txShape).map(([k, v]) => [k, v.optional()])),
       transactions: z
@@ -128,12 +139,12 @@ export const recordTransactionTool: ToolFactory = (ctx: ServerContext): ToolDef 
 
 export const editTransactionTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
   name: 'edit_transaction',
+  available: runnerOf(ctx) !== null,
   config: {
     title: 'Edit portfolio transaction (runner)',
     description:
-      'Rewrite an existing ledger row in place (all fields, not a patch — resend the unchanged ones). ' +
-      'Mutating the ledger is destructive-ish, so it requires `confirm: true`. Find the row id with ' +
-      'get_portfolio (its `transactions` carry ids).',
+      'Rewrite an existing ledger row in place (all fields, not a patch). Requires `confirm: true`. ' +
+      'Row ids come from get_portfolio `transactions`.',
     inputSchema: {
       id: z.number().int().positive().describe('Ledger row id to rewrite'),
       ...txShape,
@@ -170,17 +181,14 @@ const toWatchNote = (raw: unknown): NonNullable<RunnerInstrument['watchNote']> =
 
 export const upsertInstrumentTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
   name: 'upsert_instrument',
+  available: runnerOf(ctx) !== null,
   config: {
     title: 'Add/update portfolio instrument (runner)',
     description:
-      'Register an instrument in the brain-runner portfolio, or update an existing one (matched by ' +
-      'ticker, ledger rows untouched). This is a PARTIAL update: a field you omit keeps its stored ' +
-      'value, so filing an existing line under an account costs it nothing else. `name` is required ' +
-      'only when creating. `watch: true` makes it a watchlist-only line — tracked and quoted, not ' +
-      'held. Set `yahoo_symbol` (resolve it with lookup_instrument) so the quote poller prices it, ' +
-      'and `account` to file it under an envelope (create that first with upsert_account). ' +
-      '`watch_note` carries a watchlist line\'s durable memory — thesis, entry condition, review ' +
-      'deadline — read it back from get_portfolio and resend it whole (it replaces, it does not merge).',
+      'Register or update an instrument by ticker (partial update: omitted fields keep their value; ' +
+      '`name` required only when creating; ledger rows untouched). `watch: true` = watchlist-only. ' +
+      '`account` must already exist (upsert_account). `watch_note` replaces wholesale: resend it whole. ' +
+      'Call get_portfolio first; its `conventions` field explains the ledger.',
     inputSchema: {
       ticker: z.string().min(1).max(16).describe('Short handle, unique per instrument (e.g. PSP5). Same fund in two envelopes = two tickers, e.g. PEA:PSP5 / AV:PSP5'),
       name: z.string().min(1).optional().describe('Required for a new instrument; omit to keep the current one'),
@@ -230,16 +238,13 @@ export const upsertInstrumentTool: ToolFactory = (ctx: ServerContext): ToolDef =
 
 export const lookupInstrumentTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
   name: 'lookup_instrument',
+  available: runnerOf(ctx) !== null,
   config: {
     title: 'Resolve an ISIN to a quotable symbol (runner)',
     description:
-      'Turn an ISIN into candidate listings, so an instrument is registered from the authoritative ' +
-      'identifier instead of a guessed symbol. Read-only. Call it before upsert_instrument and pass ' +
-      'the chosen `symbol` as `yahoo_symbol` — without one the quote poller skips the line and it ' +
-      'never gets priced. Euronext Paris listings come first when an ISIN trades on several venues; ' +
-      'a non-listed fund (FCPR, institutional share class) resolves to its Morningstar `0P…F` symbol ' +
-      'via the Boursorama standby. An empty result means no source carries it: register the line ' +
-      'with an empty yahoo_symbol and it will be valued off its own ledger rows instead.',
+      'Resolve an ISIN to candidate listings (read-only). Call it before upsert_instrument and pass the ' +
+      'chosen `symbol` as `yahoo_symbol`. An empty result means no source carries it. See ' +
+      'get_portfolio `conventions`.',
     inputSchema: {
       isin: z
         .string()
@@ -264,16 +269,13 @@ export const lookupInstrumentTool: ToolFactory = (ctx: ServerContext): ToolDef =
 
 export const upsertAccountTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
   name: 'upsert_account',
+  available: runnerOf(ctx) !== null,
   config: {
     title: 'Add/update portfolio account (runner)',
     description:
-      'Create or update an investment envelope — PEA, CTO, assurance vie, PER, exchange… — that ' +
-      'instruments are filed under, so each one\'s value and P&L are tracked separately. Matched by ' +
-      '`id`; instruments and ledger rows are untouched. There is deliberately no "apports" field: net ' +
-      'money in is derived from the ledger (Σ buys − Σ sells, so an arbitrage nets to zero), which is ' +
-      'why it reads slightly below a provider\'s headline apports — by the fees taken since inception. ' +
-      "Set `managed: true` for gestion pilotée — the allocation is not the user's, so the audit must " +
-      'not advise line-by-line arbitrages they cannot execute.',
+      'Create or update an investment envelope (PEA, CTO, AV, PER…) by `id`; instruments and ledger ' +
+      'rows are untouched. No apports field: net invested is derived from the ledger. `managed: true` = ' +
+      'gestion pilotée. Call get_portfolio first; its `conventions` field explains the ledger.',
     inputSchema: {
       id: z
         .string()

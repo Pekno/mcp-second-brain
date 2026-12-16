@@ -14,10 +14,23 @@ export const listTopics: ToolFactory = (ctx: ServerContext): ToolDef => ({
   name: 'list_topics',
   config: {
     title: 'List topics',
-    description: 'List all topics in the taxonomy with their routing info and sources.',
+    description:
+      'List all topics: slug, label, full routing hint (routes_when), effective sensitivity and source ids. ' +
+      'Use describe_topic for persona and source routes.',
     inputSchema: {},
   },
-  handler: () => guard(async () => ok({ topics: ctx.store.listTopics() })),
+  handler: () =>
+    guard(async () =>
+      ok({
+        topics: ctx.store.listTopics().map((t) => ({
+          slug: t.slug,
+          label: t.label,
+          routes_when: t.routes_when,
+          sensitivity: ctx.store.effectiveSensitivity(t.slug),
+          sources: Object.keys(t.sources),
+        })),
+      }),
+    ),
 });
 
 export const describeTopic: ToolFactory = (ctx: ServerContext): ToolDef => ({

@@ -19,6 +19,8 @@ export interface ToolDef {
     description?: string;
     inputSchema?: ZodRawShape;
   };
+  /** Set false by a source-specific factory when its adapter is absent: the tool is then not registered. */
+  available?: boolean;
   handler: (args: Record<string, unknown>) => Promise<ToolResult>;
 }
 

@@ -68,6 +68,14 @@ export function buildContext(loaded: LoadedConfig): ServerContext {
   return { config, registry, store, now: isoNow };
 }
 
+const ROUTES_WHEN_MAX = 120;
+/** Clip a routing hint at a word boundary so the always-loaded instructions stay small. */
+function clip(text: string): string {
+  if (text.length <= ROUTES_WHEN_MAX) return text;
+  const cut = text.slice(0, ROUTES_WHEN_MAX);
+  return `${cut.slice(0, Math.max(cut.lastIndexOf(' '), 1)).trimEnd()}…`;
+}
+
 /** Render the routing map into the server `instructions` so agents route without reading a vault file. */
 export function renderInstructions(ctx: ServerContext): string {
   const topics = ctx.store.listTopics();
@@ -93,8 +101,9 @@ export function renderInstructions(ctx: ServerContext): string {
   } else {
     for (const t of topics) {
       const sources = Object.keys(t.sources).join(', ') || 'none';
-      lines.push(`- ${t.slug} — ${t.label}: ${t.routes_when ?? ''} [sources: ${sources}]`);
+      lines.push(`- ${t.slug} — ${t.label}: ${clip(t.routes_when ?? '')} [sources: ${sources}]`);
     }
+    lines.push('', 'Routing hints are shortened here: call `list_topics` for the full ones.');
   }
   return lines.join('\n');
 }
@@ -122,6 +131,7 @@ export function createServer(ctx: ServerContext): McpServer {
 
   for (const factory of TOOL_FACTORIES) {
     const def = factory(ctx);
+    if (def.available === false) continue;
     server.registerTool(def.name, def.config, async (args: Record<string, unknown>) => {
       const started = Date.now();
       const result = await def.handler(args ?? {});

@@ -94,6 +94,7 @@ export const searchKnowledgeTool: ToolFactory = (ctx: ServerContext): ToolDef =>
 
 export const searchDocumentsTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
   name: 'search_documents',
+  available: ctx.registry.get('paperless') instanceof PaperlessAdapter,
   config: {
     title: 'Search documents (Paperless)',
     description: 'Full-text search over Paperless documents with optional tag/type/correspondent filters.',
@@ -141,6 +142,7 @@ export const searchDocumentsTool: ToolFactory = (ctx: ServerContext): ToolDef =>
 
 export const getDocumentTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
   name: 'get_document',
+  available: ctx.registry.get('paperless') instanceof PaperlessAdapter,
   config: {
     title: 'Get document (Paperless)',
     description: 'Fetch a Paperless document: metadata, OCR text, and a download URL.',
@@ -165,6 +167,7 @@ export const getDocumentTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
 
 export const searchPhotosTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
   name: 'search_photos',
+  available: ctx.registry.get('immich') instanceof ImmichAdapter,
   config: {
     title: 'Search photos (Immich)',
     description:
@@ -226,6 +229,7 @@ export const searchPhotosTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
 
 export const getPhotoTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
   name: 'get_photo',
+  available: ctx.registry.get('immich') instanceof ImmichAdapter,
   config: {
     title: 'Get photo (Immich)',
     description:
