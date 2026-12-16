@@ -35,8 +35,8 @@ import {
 
 const itemHash = (s: string): string => crypto.createHash('sha256').update(s).digest('hex');
 const MAX_OPS = 20;
-/** Characters of material per topic per run (the prompt is one argv entry). */
-export const MAX_MATERIAL = 60_000;
+/** UTF-16 units of material per topic per run: the prompt is one argv entry (Linux caps it at 128 KB of bytes, up to 3 per unit). */
+export const MAX_MATERIAL = 30_000;
 
 const evidence = z.array(z.object({ path: z.string(), quote: z.string() })).max(10);
 const opsSchema = z.object({
