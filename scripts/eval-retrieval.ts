@@ -15,7 +15,7 @@ import { loadConfig } from '../src/brain/config.js';
 import { isoNow, type ServerContext } from '../src/brain/context.js';
 import { MemoryIndex } from '../src/brain/memory/index.js';
 import { TransformersEmbedder } from '../src/brain/memory/embedder.js';
-import { rebuildIndex } from '../src/brain/memory/sync.js';
+import { reconcileIndex } from '../src/brain/memory/sync.js';
 import { searchKnowledge } from '../src/brain/routing/engine.js';
 import { TopicStore } from '../src/brain/taxonomy/store.js';
 import type { Sensitivity } from '../src/brain/security.js';
@@ -94,7 +94,7 @@ const make = (withIndex: boolean): ServerContext => {
 const on = make(true);
 if (index.count() === 0) {
   console.log('building index (first run)…');
-  console.log(JSON.stringify(await rebuildIndex(on)));
+  console.log(JSON.stringify(await reconcileIndex(on)));
 } else console.log(`reusing index: ${index.count()} notes`);
 console.log(`embedder available: ${await embedder.available()}`);
 

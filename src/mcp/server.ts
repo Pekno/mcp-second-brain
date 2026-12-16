@@ -20,7 +20,7 @@ import type { ToolFactory } from './tools/types.js';
 import { log } from '../brain/logging.js';
 import { MemoryIndex } from '../brain/memory/index.js';
 import { TransformersEmbedder } from '../brain/memory/embedder.js';
-import { rebuildIndex } from '../brain/memory/sync.js';
+import { reconcileIndex, bindMemoryContext } from '../brain/memory/sync.js';
 
 /** All tool factories the server exposes. Milestones append here. */
 export const TOOL_FACTORIES: ToolFactory[] = [
@@ -81,10 +81,11 @@ export function buildContext(loaded: LoadedConfig): ServerContext {
 
   const store = new TopicStore(join(config.DATA_DIR, 'topics.db'), registry);
   const ctx: ServerContext = { config, registry, store, now: isoNow, ...(memory ? { memory } : {}) };
-  // Refresh after this first fill comes from the nightly reconcile (audit rec 15), not from here.
+  // Refresh after this first fill comes from the nightly reconcile (scheduler.ts) and write hints.
   // First run (empty index): fill it in the background; search degrades to the plugin until it is done.
+  bindMemoryContext(ctx);
   if (memory && memory.index.count() === 0) {
-    void rebuildIndex(ctx).catch((e: unknown) => log.error('vault index build failed', { error: (e as Error).message }));
+    void reconcileIndex(ctx).catch((e: unknown) => log.error('vault index build failed', { error: (e as Error).message }));
   }
   return ctx;
 }

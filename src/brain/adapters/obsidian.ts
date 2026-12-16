@@ -306,6 +306,7 @@ export class ObsidianAdapter
     if (indexed) {
       // verify on read: a note that vanished since indexing is dropped
       const alive = page.map((_, i) => notes[i] != null);
+      page.forEach((r, i) => { if (!alive[i] && r.filename.endsWith('.md')) indexed.noteStale(r.filename); });
       page = page.filter((_, i) => alive[i]);
       notes = notes.filter((_, i) => alive[i]);
     }
@@ -318,7 +319,10 @@ export class ObsidianAdapter
       const by = typeof first === 'string' || typeof first === 'number' ? redact(String(first).trim()) : '';
       const note = notes[i];
       // Indexed hits quote the vault's CURRENT text (the matched section), never the index's copy.
-      const section = note && indexed ? (noteSection(note.body, headings.get(r.filename) ?? '') ?? note.body) : '';
+      const want = headings.get(r.filename) ?? '';
+      const found = note && indexed && want ? noteSection(note.body, want) : null;
+      if (indexed && note && want && found === null) indexed.noteStale(r.filename); // the heading moved or went
+      const section = note && indexed ? (found ?? note.body) : '';
       const excerpt = indexed
         ? section.replace(/\s+/g, ' ').trim().slice(0, 200)
         : (r.matches ?? [])

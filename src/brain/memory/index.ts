@@ -48,6 +48,9 @@ export function toFloat32(b: Buffer): Float32Array {
 
 export class MemoryIndex {
   private readonly db: Database.Database;
+  // In-memory only (never persisted): paths to refresh at the next reconcile, and how many stale hits search saw.
+  private readonly dirty = new Set<string>();
+  private stale = 0;
 
   /** `model` names the embedding model whose vectors this file holds; a different one wipes the vectors. */
   constructor(file: string, model = `${MODEL_ID}@${MODEL_REVISION}`) {
@@ -61,6 +64,37 @@ export class MemoryIndex {
       if (row) this.db.prepare('UPDATE chunks SET vector = NULL').run();
       this.db.prepare("INSERT INTO meta (key, value) VALUES ('model', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(model);
     }
+  }
+
+  /** Queue a path for the next reconcile (a write hint, or search found its row stale). */
+  markDirty(path: string): void {
+    this.dirty.add(path);
+  }
+
+  takeDirty(): string[] {
+    const out = [...this.dirty];
+    this.dirty.clear();
+    return out;
+  }
+
+  /** Search dropped a vanished note or found a moved heading: queue the path and count it for the drift report. */
+  noteStale(path: string): void {
+    this.dirty.add(path);
+    this.stale++;
+  }
+
+  takeStale(): number {
+    const n = this.stale;
+    this.stale = 0;
+    return n;
+  }
+
+  /** A note moved in the vault: rewrite its path, keep its chunks and vectors (no re-embedding). */
+  movePath(from: string, to: string): void {
+    this.db.transaction(() => {
+      this.db.prepare('UPDATE chunks SET path = ? WHERE path = ?').run(to, from);
+      this.db.prepare('UPDATE documents SET path = ? WHERE path = ?').run(to, from);
+    })();
   }
 
   close(): void {
