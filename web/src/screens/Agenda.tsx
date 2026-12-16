@@ -70,7 +70,7 @@ export function AgendaScreen() {
           {days.length === 0 && <Card className="p-6">Rien de prévu sur {data.horizonDays} jours.</Card>}
           {days.map(([date, items]) => (
             <Card key={date} className="p-6">
-              <h2 className="text-lg capitalize">
+              <h2 className="text-lg first-letter:uppercase">
                 {fmtDay(date)}
                 {date === data.today && <span className="ml-3 font-serif text-xl italic text-forest-700">aujourd’hui</span>}
               </h2>
