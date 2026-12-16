@@ -1,6 +1,6 @@
 import type { ServerContext } from './context.js';
 import { collectAgenda, formatDigest, localYMD, DIGEST_HORIZON_DAYS } from './agenda.js';
-import { scanForSecrets } from './security.js';
+import { redact } from './gates.js';
 import { log } from './logging.js';
 
 /**
@@ -49,7 +49,7 @@ export async function sendDigest(
     ? { Authorization: `Bearer ${ctx.config.NTFY_TOKEN}` }
     : {};
   if (ctx.config.DIGEST_SUMMARY) {
-    const body = scanForSecrets(formatDigest(sendable)).clean;
+    const body = redact(formatDigest(sendable));
     const res = await fetchImpl(ctx.config.NTFY_URL!, {
       method: 'POST',
       // Header values are ASCII-safe here (title has no accents; emoji stay in the body).
@@ -77,7 +77,7 @@ export async function sendDigest(
           Tags: 'brain,alarm_clock',
           Delay: String(Math.floor(at.getTime() / 1000)),
         },
-        body: scanForSecrets(`⏰ ${item.text} à ${item.time} [${item.uri}]`).clean,
+        body: redact(`⏰ ${item.text} à ${item.time} [${item.uri}]`),
       });
       if (!push.ok) throw new Error(`HTTP ${push.status}`);
     } catch (e) {

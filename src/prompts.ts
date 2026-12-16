@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { ServerContext } from './context.js';
-import { collectAgenda, formatDigest, localYMD, DIGEST_HORIZON_DAYS } from './agenda.js';
-import { scanForSecrets } from './security.js';
+import { DIGEST_HORIZON_DAYS } from './agenda.js';
+import { agendaDigest } from './core.js';
 
 /**
  * Invocable prompts the server exposes (clients surface these as slash commands).
@@ -51,11 +51,9 @@ export function registerPrompts(server: McpServer, ctx: ServerContext): void {
         'with the content of their source notes.',
     },
     async () => {
-      const today = localYMD(ctx.now());
       // High-sensitivity items stay IN: this prompt is consumed by the local agent, not an
       // external sink — same trust level as get_agenda.
-      const { items, warnings } = await collectAgenda(ctx, today, DIGEST_HORIZON_DAYS);
-      const digest = scanForSecrets(formatDigest(items)).clean;
+      const { today, digest, warnings } = await agendaDigest(ctx);
       const text = [
         `Daily briefing for ${today}. Raw agenda extracted from the sources (each item cites its origin):`,
         '',

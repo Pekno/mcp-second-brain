@@ -1,8 +1,9 @@
 import type { ServerContext } from './context.js';
-import { isExternalAdapter, isSearchable, type KnowledgeHit } from './adapters/types.js';
+import { isExternalAdapter } from './adapters/types.js';
 import { parentSlug } from './taxonomy/store.js';
-import { normalizeVaultPath, scanForSecrets } from './security.js';
-import { collectAgenda, localYMD, DIGEST_HORIZON_DAYS, type AgendaItem } from './agenda.js';
+import { externalBlocked } from './gates.js';
+import { agendaItems } from './core.js';
+import { DIGEST_HORIZON_DAYS, type AgendaItem } from './agenda.js';
 
 /**
  * Read-only web dashboard for the taxonomy. Two pure-ish builders feed the JSON endpoints in
@@ -58,7 +59,7 @@ export function buildGraph(ctx: ServerContext): { nodes: GraphNode[]; edges: Gra
       const adapter = ctx.registry.get(adapterId);
       const present = ctx.registry.has(adapterId);
       // Same predicate the engine uses, so the visual gate can't drift from the enforced one.
-      const gated = adapter ? sensitivity === 'high' && isExternalAdapter(adapter) : false;
+      const gated = adapter ? externalBlocked(ctx, adapter, [t.slug]) : false;
       edges.push({ from: `topic:${t.slug}`, to: `adapter:${adapterId}`, kind: 'source', gated, present, route });
       adapterCount.set(adapterId, (adapterCount.get(adapterId) ?? 0) + 1);
     }
@@ -96,113 +97,7 @@ export function buildGraph(ctx: ServerContext): { nodes: GraphNode[]; edges: Gra
   return { nodes, edges };
 }
 
-export interface TopicSourceResult {
-  adapterId: string;
-  available: boolean;
-  gated?: boolean;
-  count?: number;
-  /** count is a top-N cap, not the true total */
-  capped?: boolean;
-  items?: { title: string; uri: string; excerpt: string }[];
-  /** the route filter this source was queried with — shown on no-results so a tag mismatch is obvious */
-  filter?: unknown;
-  warning?: string;
-}
-
-export interface TopicResources {
-  slug: string;
-  label: string;
-  sensitivity: string;
-  persona: string | null;
-  routes_when: string | null;
-  tags: string[];
-  sources: TopicSourceResult[];
-}
-
-const DRILLDOWN_LIMIT = 25;
-
-/**
- * Lazy per-topic drill-down: query each source adapter for real, cited hits. Applies the engine's
- * sensitivity gate (high topics never reach an external source) and scans excerpts for secrets
- * before they leave. A dead source degrades to a `warning` rather than failing the panel.
- */
-export async function topicResources(
-  ctx: ServerContext,
-  slug: string,
-): Promise<TopicResources | { error: string }> {
-  const t = ctx.store.getTopic(slug);
-  if (!t) return { error: `topic '${slug}' not found` };
-
-  const effectiveSensitivity = ctx.store.effectiveSensitivity(slug);
-  const sources: TopicSourceResult[] = [];
-  for (const [adapterId, route] of Object.entries(t.sources)) {
-    const adapter = ctx.registry.get(adapterId);
-    if (!adapter) {
-      sources.push({ adapterId, available: false });
-      continue;
-    }
-    if (effectiveSensitivity === 'high' && isExternalAdapter(adapter)) {
-      sources.push({ adapterId, available: true, gated: true });
-      continue;
-    }
-    try {
-      // Prefer exact folder enumeration for a readable source (real count, no relevance guessing);
-      // otherwise let a searchable source's own route filters (paperless tags, github repos) drive
-      // the list via an EMPTY query — a junk text query (tags joined) matches nothing full-text.
-      const readable = ctx.registry.readable(adapterId);
-      const folder =
-        typeof (route as { folder?: unknown } | null)?.folder === 'string'
-          ? (route as { folder: string }).folder
-          : undefined;
-      if (readable && folder) {
-        // Defense in depth: a stored route folder is normalized before it reaches the REST API, so a
-        // pre-existing `..` value can't traverse the vault (a bad folder throws → becomes a warning).
-        const notes = (
-          await readable.listFolder(normalizeVaultPath(folder, ctx.config.VAULT_PRIVATE_PREFIX))
-        ).filter((n) => n.title !== '_index'); // hide any legacy _index.md (no longer scaffolded)
-        sources.push({
-          adapterId,
-          available: true,
-          count: notes.length,
-          capped: notes.length > DRILLDOWN_LIMIT,
-          items: notes
-            .slice(0, DRILLDOWN_LIMIT)
-            .map((n) => ({ title: n.title, uri: n.path, excerpt: '' })),
-        });
-      } else if (isSearchable(adapter)) {
-        const hits: KnowledgeHit[] = await adapter.search('', route, DRILLDOWN_LIMIT);
-        const items = hits.map((h) => ({
-          title: h.title,
-          uri: h.uri,
-          excerpt: scanForSecrets(h.excerpt).clean,
-        }));
-        sources.push({
-          adapterId,
-          available: true,
-          count: items.length,
-          capped: items.length >= DRILLDOWN_LIMIT,
-          items,
-          filter: route,
-        });
-      } else {
-        // Registered but neither folder-readable nor searchable — nothing to enumerate.
-        sources.push({ adapterId, available: true });
-      }
-    } catch (err) {
-      sources.push({ adapterId, available: true, warning: (err as Error).message });
-    }
-  }
-
-  return {
-    slug: t.slug,
-    label: t.label,
-    sensitivity: effectiveSensitivity,
-    persona: ctx.store.layeredPersona(slug),
-    routes_when: t.routes_when,
-    tags: t.tags,
-    sources,
-  };
-}
+export { topicResources, type TopicResources, type TopicSourceResult } from './core.js';
 
 export interface AgendaView {
   today: string;
@@ -218,18 +113,8 @@ export interface AgendaView {
  * Text/title are redacted before leaving (invariant #2), mirroring get_agenda.
  */
 export async function agendaView(ctx: ServerContext): Promise<AgendaView> {
-  const today = localYMD(ctx.now());
-  const { items, warnings } = await collectAgenda(ctx, today, DIGEST_HORIZON_DAYS);
-  return {
-    today,
-    horizonDays: DIGEST_HORIZON_DAYS,
-    items: items.map((i) => ({
-      ...i,
-      text: scanForSecrets(i.text).clean,
-      title: scanForSecrets(i.title).clean,
-    })),
-    warnings,
-  };
+  const { today, items, warnings } = await agendaItems(ctx, DIGEST_HORIZON_DAYS);
+  return { today, horizonDays: DIGEST_HORIZON_DAYS, items, warnings };
 }
 
 // The page. Self-contained vanilla JS — a canvas force-directed graph (no CDN, no npm dep, no build
