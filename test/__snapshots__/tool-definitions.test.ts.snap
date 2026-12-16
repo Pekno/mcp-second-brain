@@ -1,0 +1,998 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`tool definitions are frozen > server instructions 1`] = `
+"You are connected to the Second Brain. Use \`search_knowledge\` for questions and the
+note tools for writes; never read routing files directly.
+
+CAPTURE BY DEFAULT: when the user shares something worth keeping (a decision, fact, idea,
+or reference), save it with \`create_note\` in the routed topic without being asked — then answer.
+
+This server is PERSONA-DRIVEN: before answering any topic-scoped request you MUST adopt the
+\`persona\` returned by \`search_knowledge\` (or \`describe_topic\`) for the routed topic — it sets the
+voice, priorities, and what to double-check for that domain.
+
+Topics and when to route to them:
+
+- house — House: nas homelab [sources: none]"
+`;
+
+exports[`tool definitions are frozen > tool names, titles, descriptions and input schemas 1`] = `
+[
+  {
+    "description": "Read a single vault note by path. Returns parsed frontmatter and body.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "description": "Vault-relative path, e.g. "House/Boiler.md"",
+          "type": "string",
+        },
+      },
+      "required": [
+        "path",
+      ],
+      "type": "object",
+    },
+    "name": "get_note",
+    "title": "Get note",
+  },
+  {
+    "description": "List notes in a topic's Obsidian folder.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "topic": {
+          "description": "Topic slug",
+          "type": "string",
+        },
+      },
+      "required": [
+        "topic",
+      ],
+      "type": "object",
+    },
+    "name": "list_notes",
+    "title": "List notes",
+  },
+  {
+    "description": "Enumerate vault notes for reorganization. Omit \`folder\` to scan the unsorted inbox; pass a folder (or "" for the whole vault) to widen. Read-only. The reorg loop: scan_vault (or search_knowledge) to find candidates, then tag_resource (add a topic's tags) or move_note (re-file into its folder) on each. Set \`include_frontmatter\` to spot orphans (empty/stale \`domain\`).",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "folder": {
+          "description": "Subtree to scan; default = the inbox folder, "" = whole vault",
+          "type": "string",
+        },
+        "include_frontmatter": {
+          "default": false,
+          "description": "Also return each note's domain + tags (one read per note)",
+          "type": "boolean",
+        },
+        "limit": {
+          "description": "Cap the result count",
+          "exclusiveMinimum": 0,
+          "type": "integer",
+        },
+      },
+      "type": "object",
+    },
+    "name": "scan_vault",
+    "title": "Scan vault",
+  },
+  {
+    "description": "Create a note in a topic's folder. The server injects conventions frontmatter (domain, type, status, created, agent-generated, tags).",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "description": "Markdown body (no frontmatter — the server adds it)",
+          "type": "string",
+        },
+        "extra_frontmatter": {
+          "additionalProperties": {},
+          "type": "object",
+        },
+        "tags": {
+          "items": {
+            "type": "string",
+          },
+          "type": "array",
+        },
+        "title": {
+          "description": "Note title; becomes the filename",
+          "type": "string",
+        },
+        "topic": {
+          "description": "Topic slug — determines folder and domain",
+          "type": "string",
+        },
+        "type": {
+          "enum": [
+            "note",
+            "reference",
+            "idea",
+            "log",
+            "meta",
+          ],
+          "type": "string",
+        },
+      },
+      "required": [
+        "topic",
+        "title",
+        "body",
+      ],
+      "type": "object",
+    },
+    "name": "create_note",
+    "title": "Create note",
+  },
+  {
+    "description": "Replace a note body and/or patch its frontmatter. Rejects writes whose domain slug is not a known topic.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "type": "string",
+        },
+        "frontmatter_patch": {
+          "additionalProperties": {},
+          "type": "object",
+        },
+        "path": {
+          "type": "string",
+        },
+      },
+      "required": [
+        "path",
+      ],
+      "type": "object",
+    },
+    "name": "update_note",
+    "title": "Update note",
+  },
+  {
+    "description": "Append markdown content to the end of an existing note.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "type": "string",
+        },
+        "path": {
+          "type": "string",
+        },
+      },
+      "required": [
+        "path",
+        "content",
+      ],
+      "type": "object",
+    },
+    "name": "append_to_note",
+    "title": "Append to note",
+  },
+  {
+    "description": "Move a note into a topic's folder and update its \`domain\` frontmatter. Moving an existing file requires \`confirm: true\`.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "confirm": {
+          "default": false,
+          "description": "Must be true to move an existing note",
+          "type": "boolean",
+        },
+        "path": {
+          "type": "string",
+        },
+        "topic": {
+          "description": "Destination topic slug",
+          "type": "string",
+        },
+      },
+      "required": [
+        "path",
+        "topic",
+      ],
+      "type": "object",
+    },
+    "name": "move_note",
+    "title": "Move note",
+  },
+  {
+    "description": "List all topics in the taxonomy with their routing info and sources.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object",
+    },
+    "name": "list_topics",
+    "title": "List topics",
+  },
+  {
+    "description": "Return a single topic record by slug.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "slug": {
+          "type": "string",
+        },
+      },
+      "required": [
+        "slug",
+      ],
+      "type": "object",
+    },
+    "name": "describe_topic",
+    "title": "Describe topic",
+  },
+  {
+    "description": "Register a topic: inserts the row and ensures the topic tags across every tag-write adapter. The topic's Obsidian folder is created lazily by the first note written into it (no placeholder note is scaffolded). The canonical \`tags\` are auto-projected as the search filter on tag-write sources (e.g. Paperless gets \`sources.paperless.tags = tags\`); only pass an explicit \`sources.paperless.tags\` to override — do NOT set it to the slug. Call \`list_tags\` first and REUSE existing tag names so the topic routes to documents that are already tagged. Draft a 2-4 sentence \`persona\` for this domain (voice, priorities, what to double-check, how to cite) — if omitted, a template is used. After creating, use \`scan_vault\` and \`search_knowledge\` to find existing notes that belong here, then \`tag_resource\` (add the topic tags) or \`move_note\` (re-file into the folder) to reclassify them. For a sub-topic, use a slug-path like \`projects/side-app\` (the parent must already exist): it nests under the parent folder, inherits the parent persona stacked above its own, and inherits \`high\` sensitivity from any ancestor.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "type": "string",
+        },
+        "persona": {
+          "description": "Domain persona the agent adopts here; draft one if you can, else a template is used",
+          "type": "string",
+        },
+        "routes_when": {
+          "type": "string",
+        },
+        "sensitivity": {
+          "enum": [
+            "normal",
+            "high",
+          ],
+          "type": "string",
+        },
+        "slug": {
+          "pattern": "^[a-z0-9][a-z0-9-]*(\\/[a-z0-9][a-z0-9-]*)*$",
+          "type": "string",
+        },
+        "sources": {
+          "additionalProperties": {},
+          "type": "object",
+        },
+        "tags": {
+          "description": "Canonical tags for this topic, projected to every platform (Obsidian, Paperless, …)",
+          "items": {
+            "type": "string",
+          },
+          "type": "array",
+        },
+      },
+      "required": [
+        "slug",
+        "label",
+      ],
+      "type": "object",
+    },
+    "name": "create_topic",
+    "title": "Create topic",
+  },
+  {
+    "description": "Patch an existing topic (label, routes_when, sensitivity, sources, persona, tags). To LINK a source to this topic, set its \`sources\` slice — do NOT create a note for it. GitHub repos: \`sources: { github: { repos: ["owner/repo", ...] } }\`. Paperless: \`sources: { paperless: { tags: [...], doc_types: [...], correspondents: [...] } }\`. Obsidian folder: \`sources: { obsidian: { folder: "Path/To/Folder" } }\`. \`sources\` replaces the whole map, so include slices you want to keep. Each slice is validated against the adapter (an unconfigured adapter is rejected).",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "type": "string",
+        },
+        "persona": {
+          "description": "Replace the topic persona",
+          "type": "string",
+        },
+        "routes_when": {
+          "type": "string",
+        },
+        "sensitivity": {
+          "enum": [
+            "normal",
+            "high",
+          ],
+          "type": "string",
+        },
+        "slug": {
+          "type": "string",
+        },
+        "sources": {
+          "additionalProperties": {},
+          "type": "object",
+        },
+        "tags": {
+          "description": "Replace the topic canonical tags",
+          "items": {
+            "type": "string",
+          },
+          "type": "array",
+        },
+      },
+      "required": [
+        "slug",
+      ],
+      "type": "object",
+    },
+    "name": "update_topic",
+    "title": "Update topic",
+  },
+  {
+    "description": "Delete a topic: remove its taxonomy row and move every note in its folder back to the vault root (clearing each \`domain\` so they become re-fileable orphans; a name collision at the root is skipped, never overwritten). The emptied folder disappears on its own. Requires \`confirm: true\`. Refuses if the topic has sub-topics — delete those first (orphaning a sub-topic from a \`high\`-sensitivity parent would silently drop its protection). Tags are left in place.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "confirm": {
+          "default": false,
+          "description": "Must be true to delete",
+          "type": "boolean",
+        },
+        "slug": {
+          "type": "string",
+        },
+      },
+      "required": [
+        "slug",
+      ],
+      "type": "object",
+    },
+    "name": "delete_topic",
+    "title": "Delete topic",
+  },
+  {
+    "description": "The headline tool. Resolves a topic (or infers it) to its sources, fans out to the vault, Paperless and GitHub in parallel, and returns ranked, cited hits. A down source degrades gracefully; \`routed_to\` shows what was queried. Searching a parent topic also sweeps its sub-topics (e.g. \`projects\` includes \`projects/side-app\`); each is still sensitivity-gated.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 15,
+          "exclusiveMinimum": 0,
+          "maximum": 50,
+          "type": "integer",
+        },
+        "query": {
+          "type": "string",
+        },
+        "topic": {
+          "description": "Topic slug; omit to infer from the query",
+          "type": "string",
+        },
+      },
+      "required": [
+        "query",
+      ],
+      "type": "object",
+    },
+    "name": "search_knowledge",
+    "title": "Search knowledge",
+  },
+  {
+    "description": "Full-text search over Paperless documents with optional tag/type/correspondent filters.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "correspondent": {
+          "type": "string",
+        },
+        "doc_type": {
+          "type": "string",
+        },
+        "limit": {
+          "default": 15,
+          "exclusiveMinimum": 0,
+          "maximum": 50,
+          "type": "integer",
+        },
+        "query": {
+          "type": "string",
+        },
+        "tag": {
+          "type": "string",
+        },
+      },
+      "required": [
+        "query",
+      ],
+      "type": "object",
+    },
+    "name": "search_documents",
+    "title": "Search documents (Paperless)",
+  },
+  {
+    "description": "Fetch a Paperless document: metadata, OCR text, and a download URL.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "integer",
+        },
+      },
+      "required": [
+        "id",
+      ],
+      "type": "object",
+    },
+    "name": "get_document",
+    "title": "Get document (Paperless)",
+  },
+  {
+    "description": "Find photos by recognized people, place, date, and/or natural-language (CLIP) query. People are matched by name via face recognition (e.g. \`people:["Alex"]\` → the person tagged Alex); \`matched_people\` reports who resolved. Facial recognition is humans-only — for a pet or object, pass a \`query\` describing it (e.g. read its note first, then query its description). Hits carry timestamp + location in \`meta\`; the \`uri\` opens the photo in Immich.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "city": {
+          "type": "string",
+        },
+        "country": {
+          "type": "string",
+        },
+        "limit": {
+          "default": 15,
+          "exclusiveMinimum": 0,
+          "maximum": 50,
+          "type": "integer",
+        },
+        "people": {
+          "description": "Person names to match via face recognition",
+          "items": {
+            "type": "string",
+          },
+          "type": "array",
+        },
+        "query": {
+          "description": "Natural-language/CLIP description, e.g. "beach sunset" or "grey tabby cat"",
+          "type": "string",
+        },
+        "taken_after": {
+          "description": "ISO date; photos taken on/after",
+          "type": "string",
+        },
+        "taken_before": {
+          "description": "ISO date; photos taken on/before",
+          "type": "string",
+        },
+      },
+      "type": "object",
+    },
+    "name": "search_photos",
+    "title": "Search photos (Immich)",
+  },
+  {
+    "description": "Fetch one Immich photo: metadata (timestamp, location, recognized people, description) plus the thumbnail rendered inline as an image, and a \`viewUrl\` to open the full photo in Immich. Set \`include_image:false\` to skip the inline image (metadata only) and save tokens.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+        },
+        "include_image": {
+          "default": true,
+          "description": "Render the thumbnail inline; false = metadata only",
+          "type": "boolean",
+        },
+      },
+      "required": [
+        "id",
+      ],
+      "type": "object",
+    },
+    "name": "get_photo",
+    "title": "Get photo (Immich)",
+  },
+  {
+    "description": "Surface resources related to a note, document, or photo via each source's NATIVE relationships: the vault by [[wikilinks]] + backlinks + shared tags, Paperless by shared correspondent / document type / tags, Immich by shared recognized person / place / day. GitHub (any source with no relationship signal) returns nothing. Honors the high-sensitivity gate and redacts secrets. Also returns the anchor \`tags\`, so you can glue across sources by passing them to search_documents / search_knowledge.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 20,
+          "exclusiveMinimum": 0,
+          "maximum": 50,
+          "type": "integer",
+        },
+        "ref": {
+          "description": "Resource ref: an Obsidian note path, a Paperless document id, or an Immich asset id",
+          "type": "string",
+        },
+        "source": {
+          "default": "obsidian",
+          "description": "Adapter id that owns the ref (e.g. 'obsidian', 'paperless')",
+          "type": "string",
+        },
+      },
+      "required": [
+        "ref",
+      ],
+      "type": "object",
+    },
+    "name": "get_related",
+    "title": "Get related resources",
+  },
+  {
+    "description": "List the tags that already exist in each tag-write source (e.g. Paperless). Call this BEFORE create_topic/update_topic and REUSE these exact names for the topic \`tags\` and \`sources.*.tags\` — inventing a new name (a slug, a translation) routes to documents that were never tagged with it.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object",
+    },
+    "name": "list_tags",
+    "title": "List existing tags",
+  },
+  {
+    "description": "Attach a topic's tags to a resource (tag-write tier: create + additively attach tags, never remove). \`source\` selects the platform — "obsidian" (ref = vault note path) or "paperless" (ref = document id). Omit \`tags\` to use the topic's canonical tags. High-sensitivity topics cannot tag external sources.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "ref": {
+          "description": "Vault note path (obsidian) or document id (paperless)",
+          "type": "string",
+        },
+        "source": {
+          "description": "Adapter id, e.g. "obsidian" or "paperless"",
+          "type": "string",
+        },
+        "tags": {
+          "description": "Tags to attach; defaults to the topic's canonical tags",
+          "items": {
+            "type": "string",
+          },
+          "type": "array",
+        },
+        "topic": {
+          "description": "Topic slug — supplies default tags and the sensitivity gate",
+          "type": "string",
+        },
+      },
+      "required": [
+        "topic",
+        "source",
+        "ref",
+      ],
+      "type": "object",
+    },
+    "name": "tag_resource",
+    "title": "Tag a resource",
+  },
+  {
+    "description": "Deadlines and reminders across every time-aware source: vault notes (frontmatter \`due:\` / \`remind:\`, unchecked \`- [ ] text 📅 YYYY-MM-DD\` task lines) and GitHub open milestones. Returns overdue / due_today / upcoming within \`days\`, each item citing its source (note path or URL). Pass \`topic\` to narrow to one topic and its sub-topics. Use \`create_reminder\` to add one and \`complete_task\` to close one.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "days": {
+          "default": 7,
+          "description": "Horizon in days (0 = today only)",
+          "maximum": 365,
+          "minimum": 0,
+          "type": "integer",
+        },
+        "topic": {
+          "description": "Topic slug; includes its sub-topics",
+          "type": "string",
+        },
+      },
+      "type": "object",
+    },
+    "name": "get_agenda",
+    "title": "Get agenda",
+  },
+  {
+    "description": "Create a dated reminder in the vault. Pass \`note_path\` to attach it to an existing note as a task line (\`- [ ] text 📅 date\`) — the reminder inherits that note's context (e.g. a dentist appointment on the note holding the dentist documents). Without \`note_path\`, pass \`topic\`: a standalone reminder note is created in the topic's folder with \`due:\` frontmatter. Add \`time\` (HH:MM) for an individual push notification at that moment on the day itself, on top of the morning digest.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "date": {
+          "description": "Due date, YYYY-MM-DD",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string",
+        },
+        "note_path": {
+          "description": "Existing note to attach the reminder to",
+          "type": "string",
+        },
+        "text": {
+          "description": "What to be reminded of",
+          "type": "string",
+        },
+        "time": {
+          "description": "Optional HH:MM (local) — triggers a timed push that day",
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+          "type": "string",
+        },
+        "topic": {
+          "description": "Topic slug for a standalone reminder note",
+          "type": "string",
+        },
+      },
+      "required": [
+        "text",
+        "date",
+      ],
+      "type": "object",
+    },
+    "name": "create_reminder",
+    "title": "Create reminder",
+  },
+  {
+    "description": "Close a reminder. With \`text\`: finds the single unchecked task line containing it (disambiguate with \`date\`) and checks its box — nothing else in the note changes. Without \`text\`: sets \`status: done\` on the note, retiring its \`due:\`/\`remind:\` frontmatter reminders from the agenda.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "date": {
+          "description": "Disambiguates when several tasks share the text",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string",
+        },
+        "note_path": {
+          "description": "Vault note holding the task or reminder",
+          "type": "string",
+        },
+        "text": {
+          "description": "Task text to match; omit to mark the whole note done",
+          "type": "string",
+        },
+      },
+      "required": [
+        "note_path",
+      ],
+      "type": "object",
+    },
+    "name": "complete_task",
+    "title": "Complete task / reminder",
+  },
+  {
+    "description": "The structured read: the accounts (envelopes) with their value/apports/P&L, current positions (quantity, PRU, latest quote, owning account, watchlist flag), the portfolio value history, and the raw ledger rows WITH their ids — edit_transaction targets a row by id. Prefer this over search_knowledge when you need exact numbers or a transaction id. An account P&L (value − apports, fees included) and the sum of its lines' latent P&L answer different questions — a gap between the two is expected, not a bug.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object",
+    },
+    "name": "get_portfolio",
+    "title": "Get portfolio (runner)",
+  },
+  {
+    "description": "Turn an ISIN into candidate listings, so an instrument is registered from the authoritative identifier instead of a guessed symbol. Read-only. Call it before upsert_instrument and pass the chosen \`symbol\` as \`yahoo_symbol\` — without one the quote poller skips the line and it never gets priced. Euronext Paris listings come first when an ISIN trades on several venues; a non-listed fund (FCPR, institutional share class) resolves to its Morningstar \`0P…F\` symbol via the Boursorama standby. An empty result means no source carries it: register the line with an empty yahoo_symbol and it will be valued off its own ledger rows instead.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "isin": {
+          "description": "ISIN to resolve, e.g. IE00B4L5Y983",
+          "pattern": "^[A-Z]{2}[A-Z0-9]{9}[0-9]$",
+          "type": "string",
+        },
+      },
+      "required": [
+        "isin",
+      ],
+      "type": "object",
+    },
+    "name": "lookup_instrument",
+    "title": "Resolve an ISIN to a quotable symbol (runner)",
+  },
+  {
+    "description": "Append one or many buy/sell rows to the brain-runner investment ledger — the source of truth positions and P&L are derived from, so double-check the numbers with the user before recording. Pass the top-level fields for a single row, or \`transactions: [...]\` to load a whole statement at once (all-or-nothing: one bad row rejects the lot, so you never get a half-loaded ledger). Additive only: a mistake is corrected with edit_transaction, never silently lost. The runner rejects unknown instruments (add them with upsert_instrument) and sells exceeding the held quantity.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "description": "Trade date, YYYY-MM-DD",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string",
+        },
+        "fees": {
+          "default": 0,
+          "minimum": 0,
+          "type": "number",
+        },
+        "note": {
+          "default": "",
+          "description": "Free-form context, e.g. "DCA July"",
+          "type": "string",
+        },
+        "quantity": {
+          "exclusiveMinimum": 0,
+          "type": "number",
+        },
+        "side": {
+          "enum": [
+            "buy",
+            "sell",
+          ],
+          "type": "string",
+        },
+        "ticker": {
+          "description": "Instrument ticker as registered (e.g. PSP5) — add it with upsert_instrument first",
+          "minLength": 1,
+          "type": "string",
+        },
+        "transactions": {
+          "description": "Batch of rows — use INSTEAD of the top-level fields, e.g. every operation on a statement",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "at": {
+                "$ref": "#/properties/at",
+              },
+              "fees": {
+                "$ref": "#/properties/fees",
+              },
+              "note": {
+                "$ref": "#/properties/note",
+              },
+              "quantity": {
+                "$ref": "#/properties/quantity",
+              },
+              "side": {
+                "$ref": "#/properties/side",
+              },
+              "ticker": {
+                "$ref": "#/properties/ticker",
+              },
+              "unit_price": {
+                "$ref": "#/properties/unit_price",
+              },
+            },
+            "required": [
+              "at",
+              "ticker",
+              "side",
+              "quantity",
+              "unit_price",
+            ],
+            "type": "object",
+          },
+          "type": "array",
+        },
+        "unit_price": {
+          "description": "Price per unit actually paid/received",
+          "minimum": 0,
+          "type": "number",
+        },
+      },
+      "type": "object",
+    },
+    "name": "record_transaction",
+    "title": "Record portfolio transaction(s) (runner)",
+  },
+  {
+    "description": "Rewrite an existing ledger row in place (all fields, not a patch — resend the unchanged ones). Mutating the ledger is destructive-ish, so it requires \`confirm: true\`. Find the row id with get_portfolio (its \`transactions\` carry ids).",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "description": "Trade date, YYYY-MM-DD",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string",
+        },
+        "confirm": {
+          "default": false,
+          "description": "Must be true to mutate an existing row",
+          "type": "boolean",
+        },
+        "fees": {
+          "default": 0,
+          "minimum": 0,
+          "type": "number",
+        },
+        "id": {
+          "description": "Ledger row id to rewrite",
+          "exclusiveMinimum": 0,
+          "type": "integer",
+        },
+        "note": {
+          "default": "",
+          "description": "Free-form context, e.g. "DCA July"",
+          "type": "string",
+        },
+        "quantity": {
+          "exclusiveMinimum": 0,
+          "type": "number",
+        },
+        "side": {
+          "enum": [
+            "buy",
+            "sell",
+          ],
+          "type": "string",
+        },
+        "ticker": {
+          "description": "Instrument ticker as registered (e.g. PSP5) — add it with upsert_instrument first",
+          "minLength": 1,
+          "type": "string",
+        },
+        "unit_price": {
+          "description": "Price per unit actually paid/received",
+          "minimum": 0,
+          "type": "number",
+        },
+      },
+      "required": [
+        "id",
+        "at",
+        "ticker",
+        "side",
+        "quantity",
+        "unit_price",
+      ],
+      "type": "object",
+    },
+    "name": "edit_transaction",
+    "title": "Edit portfolio transaction (runner)",
+  },
+  {
+    "description": "Register an instrument in the brain-runner portfolio, or update an existing one (matched by ticker, ledger rows untouched). This is a PARTIAL update: a field you omit keeps its stored value, so filing an existing line under an account costs it nothing else. \`name\` is required only when creating. \`watch: true\` makes it a watchlist-only line — tracked and quoted, not held. Set \`yahoo_symbol\` (resolve it with lookup_instrument) so the quote poller prices it, and \`account\` to file it under an envelope (create that first with upsert_account). \`watch_note\` carries a watchlist line's durable memory — thesis, entry condition, review deadline — read it back from get_portfolio and resend it whole (it replaces, it does not merge).",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "account": {
+          "description": "Owning account id (see get_portfolio.accounts) — must already exist",
+          "type": "string",
+        },
+        "bucket": {
+          "description": "Free grouping label (e.g. US, Europe, Émergents)",
+          "maxLength": 40,
+          "type": "string",
+        },
+        "isin": {
+          "type": "string",
+        },
+        "name": {
+          "description": "Required for a new instrument; omit to keep the current one",
+          "minLength": 1,
+          "type": "string",
+        },
+        "role": {
+          "description": "Free role label (e.g. "coeur US")",
+          "type": "string",
+        },
+        "ticker": {
+          "description": "Short handle, unique per instrument (e.g. PSP5). Same fund in two envelopes = two tickers, e.g. PEA:PSP5 / AV:PSP5",
+          "maxLength": 16,
+          "minLength": 1,
+          "type": "string",
+        },
+        "watch": {
+          "description": "true = watchlist-only (tracked, not held)",
+          "type": "boolean",
+        },
+        "watch_note": {
+          "additionalProperties": false,
+          "description": "Watchlist memory for a \`watch: true\` line. Replaces the stored note wholesale — resend it whole, do not send only your change",
+          "properties": {
+            "entry_condition": {
+              "description": "Concrete, verifiable trigger for entering (price level, dated catalyst, fact to confirm)",
+              "type": "string",
+            },
+            "intro_price": {
+              "description": "Price on that day — the baseline the thesis is judged against",
+              "type": [
+                "number",
+                "null",
+              ],
+            },
+            "introduced": {
+              "description": "YYYY-MM-DD the piste was first tracked",
+              "type": "string",
+            },
+            "log": {
+              "description": "Dated one-liners, newest last — resend the existing ones plus yours (oldest are dropped past 50)",
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "date": {
+                    "type": "string",
+                  },
+                  "note": {
+                    "type": "string",
+                  },
+                },
+                "required": [
+                  "date",
+                  "note",
+                ],
+                "type": "object",
+              },
+              "type": "array",
+            },
+            "review_by": {
+              "description": "YYYY-MM-DD decision deadline — past it, conclude enter/extend/drop",
+              "type": "string",
+            },
+            "status": {
+              "description": "watching | entered | dropped",
+              "type": "string",
+            },
+            "thesis": {
+              "description": "Why this line is worth watching, in a sentence or two",
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+        "yahoo_symbol": {
+          "description": "Yahoo Finance symbol (e.g. PSP5.PA, or a 0P…F fund) — enables quote polling",
+          "type": "string",
+        },
+      },
+      "required": [
+        "ticker",
+      ],
+      "type": "object",
+    },
+    "name": "upsert_instrument",
+    "title": "Add/update portfolio instrument (runner)",
+  },
+  {
+    "description": "Create or update an investment envelope — PEA, CTO, assurance vie, PER, exchange… — that instruments are filed under, so each one's value and P&L are tracked separately. Matched by \`id\`; instruments and ledger rows are untouched. There is deliberately no "apports" field: net money in is derived from the ledger (Σ buys − Σ sells, so an arbitrage nets to zero), which is why it reads slightly below a provider's headline apports — by the fees taken since inception. Set \`managed: true\` for gestion pilotée — the allocation is not the user's, so the audit must not advise line-by-line arbitrages they cannot execute.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "currency": {
+          "default": "EUR",
+          "maxLength": 8,
+          "type": "string",
+        },
+        "id": {
+          "description": "Stable handle, unique per account (e.g. pea-main, per-insurer)",
+          "maxLength": 32,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "type": "string",
+        },
+        "kind": {
+          "default": "",
+          "description": "Free label: pea, cto, av, per, crypto…",
+          "maxLength": 24,
+          "type": "string",
+        },
+        "label": {
+          "description": "Display name, e.g. "Insurer Retirement PER"",
+          "minLength": 1,
+          "type": "string",
+        },
+        "managed": {
+          "default": false,
+          "description": "true = gestion pilotée (no line-by-line arbitrage advice)",
+          "type": "boolean",
+        },
+      },
+      "required": [
+        "id",
+        "label",
+      ],
+      "type": "object",
+    },
+    "name": "upsert_account",
+    "title": "Add/update portfolio account (runner)",
+  },
+]
+`;

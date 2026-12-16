@@ -20,7 +20,7 @@ import type { ToolFactory } from './tools/types.js';
 import { log } from './logging.js';
 
 /** All tool factories the server exposes. Milestones append here. */
-const TOOL_FACTORIES: ToolFactory[] = [
+export const TOOL_FACTORIES: ToolFactory[] = [
   ...noteTools,
   ...topicTools,
   ...searchTools,
