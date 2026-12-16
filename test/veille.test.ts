@@ -166,6 +166,14 @@ describe('media cache', () => {
     expect(readdirSync(dir)).toHaveLength(1);
     rmSync(dir, { recursive: true, force: true });
   });
+
+  it('refuses an empty 200 as not found and caches nothing', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mcache-'));
+    const cache = createMediaCache({ dir });
+    await expect(cache.ensure('e.mp4', async () => new Uint8Array(0))).rejects.toMatchObject({ code: 'not_found' });
+    expect(readdirSync(dir)).toEqual([]);
+    rmSync(dir, { recursive: true, force: true });
+  });
 });
 
 describe('/ui/media and /ui/api/veille over http', () => {

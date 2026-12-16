@@ -6,6 +6,7 @@ import { pipeline } from 'node:stream';
 import { pipeline as pipelineP } from 'node:stream/promises';
 import { Readable } from 'node:stream';
 import type { ServerResponse } from 'node:http';
+import { BrainError } from '../brain/gates.js';
 
 /**
  * On-disk cache + byte-range server for vault media. The vault's REST plugin ignores `Range`, so a
@@ -66,6 +67,8 @@ export function createMediaCache(opts: MediaCacheOptions): MediaCache {
       // A stream goes to disk as it arrives (a 40 MB video is never held whole in memory).
       if (body instanceof Uint8Array) await writeFile(part, body);
       else await pipelineP(Readable.fromWeb(body as import('node:stream/web').ReadableStream), createWriteStream(part));
+      // An empty 200 is a broken file, not media: never cache it.
+      if ((await stat(part)).size === 0) throw new BrainError('not_found', 'media is empty');
       await rename(part, file);
     } catch (e) {
       await rm(part, { force: true });

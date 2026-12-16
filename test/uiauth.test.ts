@@ -338,8 +338,15 @@ describe('/ui OIDC sign-in (uiauth)', () => {
       expect(res.status).toBe(200);
       expect(res.headers.get('cache-control')).toBe('no-store');
       expect(await res.text()).toContain('NEW-APP');
+      expect(res.headers.get('content-security-policy-report-only')).toBe(
+        "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self'; " +
+          "font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
+      );
+      expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(res.headers.get('referrer-policy')).toBe('same-origin');
     }
     const classic = await fetch(`${base}/ui/classic`, { headers: { cookie: session } });
+    expect(classic.headers.get('content-security-policy-report-only')).toBeNull(); // inline scripts: no CSP
     expect(await classic.text()).toContain('taxonomy graph');
     expect((await fetch(`${base}/ui/classic`, { redirect: 'manual' })).status).toBe(302);
     // Not client routes: the callback without IdP flow, and unknown api paths.

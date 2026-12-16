@@ -67,6 +67,19 @@ export async function serveAsset(webDist: string, rawName: string, res: ServerRe
   res.end(body);
 }
 
+/**
+ * Headers for the app shell (index.html). The CSP is report-only for now (browser console, no
+ * report endpoint). /ui/classic deliberately gets none: its page is inline scripts and styles.
+ */
+export const APP_CSP =
+  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self'; " +
+  "font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'";
+export const APP_HEADERS = {
+  'Content-Security-Policy-Report-Only': APP_CSP,
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'same-origin',
+};
+
 export const WEB_NOT_BUILT_HTML =
   '<!doctype html><meta charset="utf-8"><title>Second Brain</title>' +
   '<p style="font-family:system-ui;padding:2rem">The web app is not built (web/dist/index.html is missing). ' +

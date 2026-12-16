@@ -6,7 +6,7 @@ import { createServer } from './mcp/server.js';
 import { buildGraph, topicResources, agendaView, healthView, UI_HTML, UI_DENIED_HTML } from './web/ui.js';
 import { createVerifier, MCP_ACCESS_SCOPE as ACCESS_SCOPE, type TokenVerifier } from './oauth.js';
 import { createUiAuth, type UiAuth } from './web/uiauth.js';
-import { WEB_NOT_BUILT_HTML, defaultWebDist, readIndex, serveAsset } from './web/static.js';
+import { APP_HEADERS, WEB_NOT_BUILT_HTML, defaultWebDist, readIndex, serveAsset } from './web/static.js';
 import { log } from './brain/logging.js';
 import { BrainError } from './brain/gates.js';
 import { veillePage, veilleCounts, mediaTarget, readVaultMedia } from './brain/veille.js';
@@ -304,7 +304,7 @@ async function handle(
       }
       if (spa) {
         const index = await readIndex(webDist);
-        res.writeHead(index ? 200 : 503, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.writeHead(index ? 200 : 503, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', ...APP_HEADERS });
         res.end(index ?? WEB_NOT_BUILT_HTML);
         return;
       }

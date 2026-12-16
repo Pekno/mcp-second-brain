@@ -188,9 +188,10 @@ function Detail({ card, layoutId, onClose }: { card: VeilleCard; layoutId?: stri
 }
 
 /** A filtered page can come back empty with more to read (the server's read budget ran out): keep paging until cards appear or the end. */
-async function pageWithCards(cursor: string | null, category: string | null): Promise<VeillePage> {
+async function pageWithCards(cursor: string | null, category: string | null, live: () => boolean = () => true): Promise<VeillePage> {
   let page = await fetchVeille(cursor, category);
-  while (page.cards.length === 0 && page.nextCursor) page = await fetchVeille(page.nextCursor, category);
+  // Capped, and abandoned once the caller is superseded (category switch / unmount).
+  for (let i = 0; i < 10 && live() && page.cards.length === 0 && page.nextCursor; i++) page = await fetchVeille(page.nextCursor, category);
   return page;
 }
 
@@ -211,7 +212,7 @@ export function VeilleScreen() {
     let live = true;
     setLoading(true);
     setError(null);
-    pageWithCards(null, category).then(
+    pageWithCards(null, category, () => live).then(
       (p) => {
         if (!live) return;
         setCards(p.cards);

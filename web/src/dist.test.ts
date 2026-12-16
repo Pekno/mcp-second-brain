@@ -24,6 +24,12 @@ describe('web/dist', () => {
     expect(files(join(DIST, 'assets')).length).toBeGreaterThan(0);
   });
 
+  it('index.html has no inline script or style (the CSP forbids both)', () => {
+    const html = readFileSync(join(DIST, 'index.html'), 'utf8');
+    expect(html).not.toMatch(/<script(?![^>]*\bsrc=)/);
+    expect(html).not.toMatch(/<style|\sstyle=/);
+  });
+
   it('contains no outside address (fonts and all assets are bundled)', () => {
     const offenders: string[] = [];
     for (const f of files(DIST).filter((p) => /\.(html|js|css|svg)$/.test(p))) {

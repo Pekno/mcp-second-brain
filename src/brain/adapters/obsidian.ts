@@ -132,6 +132,7 @@ export class ObsidianAdapter
 
   async readMedia(path: string): Promise<ReadableStream<Uint8Array> | Uint8Array> {
     const res = await this.request(`/vault/${this.vaultPath(path)}`);
+    if (!res.ok) await res.body?.cancel(); // free the socket before throwing
     if (res.status === 404) throw new Error(`Media not found: ${path}`);
     if (!res.ok) throw new Error(`Obsidian media read failed (${res.status}) for ${path}`);
     return res.body ?? new Uint8Array(await res.arrayBuffer());
