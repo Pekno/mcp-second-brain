@@ -2,15 +2,15 @@
 
 Scheduled LLM-enrichment jobs for the second brain, plus the auth/status dashboard.
 Job #1: **Instagram bookmark summarizer** — saved reels → transcribed → summarized →
-conventions-compliant notes in the vault (`Bookmarks/Instagram/{date}_{slug}.md` + the
+notes in the vault, written through the brain's `create_note` (in the topic's folder, + the
 mp4 in `media/`, embedded and playable in Obsidian). Job #2: **daily briefing** (below).
 Job #3: **investment audit** — the [claude-pea](https://github.com/Pekno/claude-pea) daily
 portfolio audit moved in-house, reports delivered to the vault, ledger on `/portfolio`.
 
 ## The boundary (read this before adding jobs)
 
-**Shared conventions.** `src/shared/tags.ts` and `src/shared/conventions.ts` are copies of the
-brain's `src/brain/` files, not source: edit the brain files, then run `npm run sync:runner-shared`
+**Shared tags.** `src/shared/tags.ts` is a copy of the
+brain's `src/brain/tags.ts`, not source: edit the brain files, then run `npm run sync:runner-shared`
 at the repo root (the root test fails on a stale copy).
 
 `brain-mcp` makes **no LLM calls** — that is a hard design rule (TDD §14). The runner is
@@ -22,9 +22,11 @@ folders and never grows server-ish responsibilities (routing, taxonomy, gates).
 Pipeline: `helpers/ig_fetch.py` (instagrapi — the **only** Python; Node's
 instagram-private-api is unmaintained and a real account-ban risk) → ffmpeg +
 whisper.cpp (`@fugood/whisper.node`, prebuilt binaries, model cached in `/models`) →
-headless `claude -p` on **subscription billing** → two REST `PUT`s to the Obsidian Local
-REST API. A reel's pk enters `processed.json` only after both PUTs succeed — failures
-retry next cycle, nothing is lost.
+headless `claude -p` on **subscription billing** → the mp4 is `PUT` to the Obsidian Local
+REST API and the note is written through the brain's `create_note` (the brain stamps the
+frontmatter). **The brain is required** (`BRAIN_MCP_*`): a run without it fails before fetching
+anything, and while the brain is down imports simply wait. A reel's pk enters `processed.json`
+only after the mp4 PUT and `create_note` both succeed — failures retry next cycle, nothing is lost.
 
 ## One-time setup
 
@@ -91,13 +93,14 @@ it; weekends skip automatically. Each run, Claude starts from the quotes the pol
 WebSearch/WebFetch (news from the `news_rss` feeds, Reddit hot topics — those tools ride
 Anthropic's infra, which is why the container IP doesn't get 403'd; it re-fetches a quote
 only when the pre-collected one is missing or stale), analyzes it all against the
-portfolio, and writes the dated report into the vault (`INVEST_VAULT_FOLDER`, default
-`Finance/Investments`, topic `finance/investissement/audits` — register it via `create_topic`
-first, like the bookmarks topic).
+portfolio, and writes the dated report into the vault through the brain's `create_note` (topic
+`finance/investissement/audits` — register it via `create_topic` first, like the bookmarks topic;
+a same-day re-run replaces the day's report via `update_note`). The brain is required: without
+`BRAIN_MCP_*` (or a refused token) the run fails up front, before the Claude run is spent.
 
 With the brain's MCP credentials set (`BRAIN_MCP_CLIENT_ID`/`_SECRET`/`_ISSUER`/`_RESOURCE` — the
 runner mints a fresh client_credentials token per run, since a pasted access token expires within
-the hour), the run also gets `lookup_instrument` and
+the hour), the run gets `lookup_instrument` and
 `upsert_instrument` over MCP (watchlist-only writes — ledger writes stay human-gated), so a
 verified new piste is **registered** rather than left as a copy-paste block in the report.
 Each watchlist line carries its own memory in `watch_notes` — thesis, entry condition,
@@ -105,7 +108,7 @@ introduction price, and a `review_by` deadline — written via `upsert_instrumen
 `watch_note` and read back on the line in `portfolio.json`. That's what turns a piste into a
 tracked one: every audit restates its price move and what the day's news said about it, and
 once `review_by` passes the agent must conclude enter / extend / drop instead of re-arguing
-the thesis forever. Without the MCP vars the job still runs; the memory just isn't persisted.
+the thesis forever. The same minted token writes the report.
 
 The portfolio itself lives in the runner's SQLite DB (`/state/runner.db`) and is managed on
 the dashboard **/portfolio** page: instruments, buy/sell transactions (quantity + PRU are

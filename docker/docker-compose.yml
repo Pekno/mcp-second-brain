@@ -101,7 +101,7 @@ services:
       # for /mcp — use a dedicated IdP client for the runner and give it an `mcp:access:<root>`
       # scope (required, and it bounds what the recap agent sees). The URL needs no
       # setting in-stack (the runner defaults to this same value); the bearer is the only key.
-      # Job #3 also uses it — without it the audit cannot register pistes or keep watch notes.
+      # Jobs #1 (reels) and #3 (audit) write their notes through the brain, so they require it too.
       BRIEFING_TIME: ${BRIEFING_TIME:-}
       BRAIN_MCP_URL: ${BRAIN_MCP_URL:-http://brain-mcp:8765/mcp}
       # Preferred: client_credentials — a fresh token per run, so nothing expires between runs.
