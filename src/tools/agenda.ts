@@ -1,18 +1,11 @@
 import { z } from 'zod';
 import type { ServerContext } from '../context.js';
 import type { ToolDef, ToolFactory } from './types.js';
-import { ok, fail, guard } from './types.js';
-import { collectAgenda, localYMD } from '../agenda.js';
-import { scanForSecrets } from '../security.js';
-import { buildFrontmatter, serializeNote } from '../conventions.js';
-import { normalizeTag } from '../tags.js';
-import { obsidian, guardPath } from './notes.js';
+import { ok, guard } from './types.js';
+import * as core from '../core.js';
 
 const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'date must be YYYY-MM-DD');
 const TIME = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'time must be HH:MM');
-
-/** Unchecked task line, split so the box can be flipped in place. */
-const UNCHECKED = /^(\s*[-*]\s+\[) (\]\s+.*)$/;
 
 export const getAgenda: ToolFactory = (ctx: ServerContext): ToolDef => ({
   name: 'get_agenda',
@@ -30,28 +23,9 @@ export const getAgenda: ToolFactory = (ctx: ServerContext): ToolDef => ({
     },
   },
   handler: (args) =>
-    guard(async () => {
-      const days = (args.days as number | undefined) ?? 7;
-      const topic = args.topic as string | undefined;
-      if (topic && !ctx.store.hasTopic(topic)) {
-        return fail('unknown_topic', `Unknown topic '${topic}'`);
-      }
-      const today = localYMD(ctx.now());
-      const { items, warnings } = await collectAgenda(ctx, today, days, topic);
-      // Redact secrets from anything note-derived before it leaves the tool (invariant #2).
-      const clean = items.map((i) => ({
-        ...i,
-        text: scanForSecrets(i.text).clean,
-        title: scanForSecrets(i.title).clean,
-      }));
-      return ok({
-        today,
-        overdue: clean.filter((i) => i.daysUntil < 0),
-        due_today: clean.filter((i) => i.daysUntil === 0),
-        upcoming: clean.filter((i) => i.daysUntil > 0),
-        warnings,
-      });
-    }),
+    guard(async () =>
+      ok(await core.getAgenda(ctx, (args.days as number | undefined) ?? 7, args.topic as string | undefined)),
+    ),
 });
 
 export const createReminder: ToolFactory = (ctx: ServerContext): ToolDef => ({
@@ -74,47 +48,17 @@ export const createReminder: ToolFactory = (ctx: ServerContext): ToolDef => ({
     },
   },
   handler: (args) =>
-    guard(async () => {
-      const { write } = obsidian(ctx);
-      const text = String(args.text);
-      const date = String(args.date);
-      const when = args.time ? `${date} ${String(args.time)}` : date;
-      const taskLine = `\n- [ ] ${text} 📅 ${when}\n`;
-
-      if (args.note_path) {
-        const path = guardPath(ctx, String(args.note_path));
-        if (!(await write.exists(path))) {
-          return fail('not_found', `Note not found: ${path} — omit note_path to create a standalone reminder`);
-        }
-        await write.appendNote(path, taskLine);
-        return ok({ path, date, attached: true });
-      }
-
-      const slug = String(args.topic ?? '');
-      const topic = ctx.store.getTopic(slug);
-      if (!topic) {
-        return fail('unknown_topic', slug ? `Unknown topic '${slug}'` : 'Provide note_path or topic');
-      }
-      const folder = ctx.store.folderForTopic(slug) ?? slug;
-      const safeTitle = text.replace(/[\\/:*?"<>|]/g, '-').trim();
-      const path = guardPath(ctx, `${folder}/${safeTitle}.md`);
-
-      // A note with that title already exists: append the reminder as a task line instead of
-      // clobbering it (PUT is wholesale) — additive, never destructive.
-      if (await write.exists(path)) {
-        await write.appendNote(path, taskLine);
-        return ok({ path, date, attached: true });
-      }
-
-      const fm = buildFrontmatter({
-        domain: [slug],
-        created: ctx.now(),
-        tags: [...new Set(topic.tags.map(normalizeTag).filter(Boolean))],
-        extra: { due: when },
-      });
-      const note = await write.createNote(path, serializeNote(fm, ''));
-      return ok({ path: note.path, date, attached: false });
-    }),
+    guard(async () =>
+      ok(
+        await core.createReminder(ctx, {
+          text: String(args.text),
+          date: String(args.date),
+          time: args.time ? String(args.time) : undefined,
+          note_path: args.note_path ? String(args.note_path) : undefined,
+          topic: args.topic !== undefined ? String(args.topic) : undefined,
+        }),
+      ),
+    ),
 });
 
 export const completeTask: ToolFactory = (ctx: ServerContext): ToolDef => ({
@@ -133,51 +77,15 @@ export const completeTask: ToolFactory = (ctx: ServerContext): ToolDef => ({
     },
   },
   handler: (args) =>
-    guard(async () => {
-      const { read, write } = obsidian(ctx);
-      const path = guardPath(ctx, String(args.note_path));
-      const note = await read.readNote(path);
-
-      if (args.text === undefined) {
-        const fm = { ...note.frontmatter, status: 'done' };
-        await write.updateNote(path, serializeNote(fm, note.body));
-        return ok({ path, status: 'done' });
-      }
-
-      const text = String(args.text);
-      const date = args.date as string | undefined;
-      const lines = note.body.split('\n');
-      const matches = lines
-        .map((line, idx) => ({ line, idx }))
-        .filter(
-          ({ line }) => UNCHECKED.test(line) && line.includes(text) && (!date || line.includes(date)),
-        );
-
-      if (matches.length === 0) {
-        const open = lines.filter((l) => UNCHECKED.test(l)).map((l) => l.trim());
-        return fail(
-          'not_found',
-          `No open task matching '${text}' in ${path}.` +
-            (open.length > 0 ? ` Open tasks: ${open.join(' | ')}` : ' No open tasks in this note.'),
-        );
-      }
-      if (matches.length > 1) {
-        return fail(
-          'ambiguous',
-          `${matches.length} open tasks match '${text}' in ${path}: ` +
-            `${matches.map((m) => m.line.trim()).join(' | ')} — narrow with date or fuller text.`,
-        );
-      }
-
-      const { line, idx } = matches[0]!;
-      lines[idx] = line.replace(UNCHECKED, '$1x$2');
-      const body = lines.join('\n');
-      // Notes without frontmatter stay frontmatter-less — don't graft an empty block on.
-      const markdown =
-        Object.keys(note.frontmatter).length > 0 ? serializeNote(note.frontmatter, body) : body;
-      await write.updateNote(path, markdown);
-      return ok({ path, completed: lines[idx]!.trim() });
-    }),
+    guard(async () =>
+      ok(
+        await core.completeTask(ctx, {
+          note_path: String(args.note_path),
+          text: args.text !== undefined ? String(args.text) : undefined,
+          date: args.date as string | undefined,
+        }),
+      ),
+    ),
 });
 
 export const agendaTools: ToolFactory[] = [getAgenda, createReminder, completeTask];

@@ -1,10 +1,8 @@
 import { z } from 'zod';
 import type { ServerContext } from '../context.js';
 import type { ToolDef, ToolFactory } from './types.js';
-import { ok, fail, guard } from './types.js';
-import { guardPath } from './notes.js';
-import { isExternalAdapter } from '../adapters/types.js';
-import { normalizeTag } from '../tags.js';
+import { ok, guard } from './types.js';
+import * as core from '../core.js';
 
 /**
  * Associate a resource with a topic's tags — the **tag-write** tier. Routes to the named adapter's
@@ -31,46 +29,16 @@ export const tagResourceTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
     },
   },
   handler: (args) =>
-    guard(async () => {
-      const slug = String(args.topic);
-      const topic = ctx.store.getTopic(slug);
-      if (!topic) return fail('unknown_topic', `Topic '${slug}' not found`);
-
-      const source = String(args.source);
-      const tagger = ctx.registry.taggable(source);
-      if (!tagger) {
-        return fail('adapter_unavailable', `Adapter '${source}' has no tag-write capability`);
-      }
-
-      const tags = [...new Set(((args.tags as string[] | undefined) ?? topic.tags).map(normalizeTag).filter(Boolean))];
-      if (tags.length === 0) {
-        return fail('no_tags', `No tags to apply (topic '${slug}' has no canonical tags; pass tags=)`);
-      }
-
-      // Sensitivity gate: a high topic (or any descendant of one) must never push to an external source.
-      if (ctx.store.effectiveSensitivity(slug) === 'high' && isExternalAdapter(tagger)) {
-        return fail(
-          'sensitivity_blocked',
-          `Blocked: high-sensitivity topic '${slug}' cannot tag external source '${source}'`,
-        );
-      }
-
-      // Managed connection: an external ref can't be route-verified, and attaching an in-scope tag
-      // to it would pull that document INTO the scope (get_document trusts the tag) — refuse, as
-      // get_related does.
-      if (ctx.scope && isExternalAdapter(tagger)) {
-        return fail(
-          'scope_blocked',
-          `Tagging external source '${source}' is unavailable on a scoped connection`,
-        );
-      }
-
-      // Vault refs cross the path guard + scope check; external refs (e.g. a document id) are opaque.
-      const ref = isExternalAdapter(tagger) ? String(args.ref) : guardPath(ctx, String(args.ref));
-
-      await tagger.tagResource(ref, tags);
-      return ok({ source, ref, tags });
-    }),
+    guard(async () =>
+      ok(
+        await core.tagResource(ctx, {
+          topic: String(args.topic),
+          source: String(args.source),
+          ref: String(args.ref),
+          tags: args.tags as string[] | undefined,
+        }),
+      ),
+    ),
 });
 
 export const resourceTools: ToolFactory[] = [tagResourceTool];

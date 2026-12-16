@@ -2,10 +2,11 @@ import { z } from 'zod';
 import type { ServerContext } from '../context.js';
 import type { ToolDef, ToolFactory } from './types.js';
 import { ok, fail, guard, type ContentBlock } from './types.js';
+import * as core from '../core.js';
 import { searchKnowledge } from '../routing/engine.js';
-import { scopedRoutes, scopedRouteTags, tagInScope, vaultPathInScope } from '../routing/scope.js';
-import { normalizeVaultPath, isSafeVaultPath, scanForSecrets } from '../security.js';
-import { isTagListable, isReadable, isExternalAdapter, type KnowledgeHit } from '../adapters/types.js';
+import { scopedRoutes, scopedRouteTags, tagInScope } from '../routing/scope.js';
+import { redact } from '../gates.js';
+import { isTagListable, isExternalAdapter, type KnowledgeHit } from '../adapters/types.js';
 import { PaperlessAdapter } from '../adapters/paperless.js';
 import { ImmichAdapter, type ImmichRoute } from '../adapters/immich.js';
 import { tagMatches } from '../tags.js';
@@ -133,7 +134,7 @@ export const searchDocumentsTool: ToolFactory = (ctx: ServerContext): ToolDef =>
         },
         (args.limit as number | undefined) ?? 15,
       );
-      const redacted = hits.map((h) => ({ ...h, excerpt: scanForSecrets(h.excerpt).clean }));
+      const redacted = hits.map((h) => ({ ...h, excerpt: redact(h.excerpt) }));
       return ok({ hits: redacted });
     }),
 });
@@ -158,7 +159,7 @@ export const getDocumentTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
       if (Array.isArray(scopeTags) && !doc.tags.some((t) => tagInScope(scopeTags, t))) {
         return fail('not_found', `Document ${Number(args.id)} not found`);
       }
-      return ok({ ...doc, content: scanForSecrets(doc.content).clean });
+      return ok({ ...doc, content: redact(doc.content) });
     }),
 });
 
@@ -213,12 +214,12 @@ export const searchPhotosTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
         }
         const hits = [...byUri.values()]
           .slice(0, limit)
-          .map((h) => ({ ...h, excerpt: scanForSecrets(h.excerpt).clean }));
+          .map((h) => ({ ...h, excerpt: redact(h.excerpt) }));
         return ok({ hits, matched_people: [] });
       }
 
       const { hits, matchedPeople } = await adapter.searchPhotos({ ...user, query }, limit);
-      const redacted = hits.map((h) => ({ ...h, excerpt: scanForSecrets(h.excerpt).clean }));
+      const redacted = hits.map((h) => ({ ...h, excerpt: redact(h.excerpt) }));
       return ok({ hits: redacted, matched_people: matchedPeople });
     }),
 });
@@ -262,7 +263,7 @@ export const getPhotoTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
       // would render the JSON (with thumbnailUrl) and skip the image block. Metadata still rides in
       // the text block, so the model loses nothing.
       return ok(
-        { ...photo, description: scanForSecrets(photo.description).clean },
+        { ...photo, description: redact(photo.description) },
         image,
         image.length === 0,
       );
@@ -292,73 +293,15 @@ export const getRelatedTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
     },
   },
   handler: (args) =>
-    guard(async () => {
-      const source = String(args.source ?? 'obsidian');
-      const limit = (args.limit as number | undefined) ?? 20;
-      const adapter = ctx.registry.get(source);
-      if (!adapter) return fail('adapter_unavailable', `Source '${source}' is not configured`);
-
-      // Managed connection: external relations can't be route-verified (a related document may sit
-      // outside the scope's tags) — refuse rather than leak. Vault relations are path-checked below.
-      if (ctx.scope && isExternalAdapter(adapter)) {
-        return fail(
-          'scope_blocked',
-          `Relations on external source '${source}' are unavailable on a scoped connection — use its search tool instead`,
-        );
-      }
-
-      const relatable = ctx.registry.relatable(source);
-      if (!relatable) {
-        // A source with no relationship signal (e.g. GitHub, whose real graph is code) yields nothing
-        // rather than erroring — the same graceful-degrade shape the search fan-out uses.
-        return ok({ source, related: [], tags: [], warnings: [`Source '${source}' exposes no relationships`] });
-      }
-
-      // Resolve the anchor's sensitivity. For a LOCAL readable source (the vault), the note's `domain`
-      // frontmatter names its topic(s); effective sensitivity is ancestor-max over them, and the ref
-      // is a vault path (normalize it — invariant #1). External sources carry no local-topic
-      // sensitivity, so the anchor stays `normal`.
-      let ref = String(args.ref);
-      let anchorTags: string[] = [];
-      let high = false;
-      if (isReadable(adapter) && !isExternalAdapter(adapter)) {
-        ref = normalizeVaultPath(ref, ctx.config.VAULT_PRIVATE_PREFIX);
-        if (!vaultPathInScope(ctx, ref)) return fail('not_found', `Note not found: ${ref}`);
-        try {
-          const note = await adapter.readNote(ref);
-          anchorTags = Array.isArray(note.frontmatter.tags)
-            ? (note.frontmatter.tags as unknown[]).map(String)
-            : [];
-          const domains = Array.isArray(note.frontmatter.domain)
-            ? (note.frontmatter.domain as unknown[]).map(String)
-            : [];
-          high = domains.some((slug) => ctx.store.effectiveSensitivity(slug) === 'high');
-        } catch {
-          /* unreadable anchor — let relations() surface the real error below */
-        }
-      }
-
-      // Gate (invariant #3, fail-safe): never resolve relations for high-sensitivity content via an
-      // EXTERNAL source — that would be an off-box query about a `high` topic. Local-to-local stays
-      // allowed (the vault never leaves the box).
-      if (high && isExternalAdapter(adapter)) {
-        return fail('sensitivity_blocked', `Refusing external source '${source}' for high-sensitivity '${ref}'`);
-      }
-
-      const hits = await relatable.relations(ref, limit);
-      const related = hits
-        // Defense in depth: never surface a private/unsafe vault path as a node (invariant #1).
-        .filter((h) => h.source !== 'obsidian' || isSafeVaultPath(h.uri, ctx.config.VAULT_PRIVATE_PREFIX))
-        // Managed connection: related notes outside the scoped folders don't exist here.
-        .filter((h) => h.source !== 'obsidian' || vaultPathInScope(ctx, h.uri))
-        // Redact secrets from any excerpt before it leaves the tool (invariant #2).
-        .map((h) => {
-          const scanned = scanForSecrets(h.excerpt);
-          return scanned.redacted ? { ...h, excerpt: scanned.clean } : h;
-        });
-
-      return ok({ source, ref, related, tags: anchorTags });
-    }),
+    guard(async () =>
+      ok(
+        await core.relatedResources(ctx, {
+          ref: String(args.ref),
+          source: String(args.source ?? 'obsidian'),
+          limit: (args.limit as number | undefined) ?? 20,
+        }),
+      ),
+    ),
 });
 
 export const listTagsTool: ToolFactory = (ctx: ServerContext): ToolDef => ({

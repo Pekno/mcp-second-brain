@@ -1,7 +1,8 @@
 import type { ServerContext } from '../context.js';
 import { isExternalAdapter, type KnowledgeHit } from '../adapters/types.js';
 import type { Topic } from '../taxonomy/store.js';
-import { scanForSecrets, assertExternalSendAllowed, type Sensitivity } from '../security.js';
+import { assertExternalSendAllowed, type Sensitivity } from '../security.js';
+import { externalBlocked, redact } from '../gates.js';
 import { log } from '../logging.js';
 
 export interface SearchKnowledgeResult {
@@ -98,7 +99,7 @@ export async function searchKnowledge(
       if (!adapter || !searchableById.has(adapterId)) continue;
 
       // Sensitivity gate: a `high` topic must not reach an external source.
-      if (sensitivity === 'high' && isExternalAdapter(adapter)) {
+      if (externalBlocked(ctx, adapter, [t.slug])) {
         warnings.push(
           `Skipped external source '${adapterId}' for high-sensitivity topic '${t.slug}'`,
         );
@@ -155,8 +156,8 @@ export async function searchKnowledge(
   // Sort by score desc (undefined scores last), truncate, then redact secrets.
   merged.sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
   const hits = merged.slice(0, limit).map((h) => {
-    const scanned = scanForSecrets(h.excerpt);
-    return scanned.redacted ? { ...h, excerpt: scanned.clean } : h;
+    const clean = redact(h.excerpt);
+    return clean !== h.excerpt ? { ...h, excerpt: clean } : h;
   });
 
   return { hits, routed_to, warnings, persona };

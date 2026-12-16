@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { ServerContext } from '../context.js';
 import type { ToolDef, ToolFactory } from './types.js';
 import { ok, fail, guard } from './types.js';
-import { scanForSecrets } from '../security.js';
+import { redact } from '../gates.js';
 import { RunnerAdapter, type RunnerInstrument, type RunnerTransaction } from '../adapters/runner.js';
 
 /**
@@ -73,16 +73,16 @@ export const getPortfolioTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
                 ...p,
                 watch_note: {
                   ...p.watch_note,
-                  thesis: scanForSecrets(p.watch_note.thesis).clean,
-                  entry_condition: scanForSecrets(p.watch_note.entry_condition).clean,
-                  log: p.watch_note.log.map((l) => ({ ...l, note: scanForSecrets(l.note).clean })),
+                  thesis: redact(p.watch_note.thesis),
+                  entry_condition: redact(p.watch_note.entry_condition),
+                  log: p.watch_note.log.map((l) => ({ ...l, note: redact(l.note) })),
                 },
               }
             : p,
         ),
         series: data.series ?? [],
         // The note field is the only free text on a ledger row — redact before it leaves (invariant #2).
-        transactions: (data.transactions ?? []).map((t) => ({ ...t, note: scanForSecrets(t.note ?? '').clean })),
+        transactions: (data.transactions ?? []).map((t) => ({ ...t, note: redact(t.note ?? '') })),
       });
     }),
 });

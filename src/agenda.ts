@@ -5,6 +5,7 @@ import {
   type AgendaScope,
 } from './adapters/types.js';
 import { isSafeVaultPath } from './security.js';
+import { externalBlocked, isHigh } from './gates.js';
 import { log } from './logging.js';
 
 /**
@@ -69,7 +70,7 @@ export async function collectAgenda(
         .filter((t) => t.sources[adapter.id] !== undefined)
         // Sensitivity gate (invariant #3), applied BEFORE any off-box call: an external adapter
         // never even learns that a high topic routes it.
-        .filter((t) => !(isExternalAdapter(adapter) && ctx.store.effectiveSensitivity(t.slug) === 'high'))
+        .filter((t) => !externalBlocked(ctx, adapter, [t.slug]))
         .map((t) => ({ topic: t.slug, route: t.sources[adapter.id] }));
       return adapter.agenda(scopes);
     }),
@@ -95,7 +96,7 @@ export async function collectAgenda(
       if (allowed && !entry.domain.some((slug) => allowed.has(slug))) continue;
       const daysUntil = daysBetween(today, entry.date);
       if (daysUntil > horizonDays) continue;
-      const high = entry.domain.some((slug) => ctx.store.effectiveSensitivity(slug) === 'high');
+      const high = isHigh(ctx, entry.domain);
       items.push({ ...entry, source: adapter.id, daysUntil, high });
     }
   });
