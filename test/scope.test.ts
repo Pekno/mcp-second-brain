@@ -5,6 +5,10 @@ import { TopicStore } from '../src/brain/taxonomy/store.js';
 import { parseScopeRoots, scopeContext, type ServerContext } from '../src/brain/context.js';
 import { scopedRouteTags, tagInScope, vaultPathInScope } from '../src/brain/routing/scope.js';
 import { searchKnowledge } from '../src/brain/routing/engine.js';
+import { relatedResources } from '../src/brain/core.js';
+import { MemoryIndex } from '../src/brain/memory/index.js';
+import { chunkNote } from '../src/brain/memory/chunk.js';
+import { ObsidianAdapter } from '../src/brain/adapters/obsidian.js';
 import { collectAgenda } from '../src/brain/agenda.js';
 import { loadConfig } from '../src/brain/config.js';
 import { PaperlessAdapter } from '../src/brain/adapters/paperless.js';
@@ -324,5 +328,34 @@ describe('tool containment on a scoped connection', () => {
     expect(scoped.items.map((i) => i.uri)).toEqual(['Work/a.md']);
     const unscoped = await collectAgenda(ctx, '2026-06-13', 7);
     expect(unscoped.items).toHaveLength(3);
+  });
+
+  it('a similar neighbour outside the scope is dropped from relations', async () => {
+    const files = new Map([
+      ['Work/a.md', 'alpha text'],
+      ['Work/b.md', 'beta text'],
+      ['Personal/c.md', 'gamma text'],
+    ]);
+    const fetchImpl: FetchLike = async (url) => {
+      const p = decodeURIComponent(new URL(url).pathname).replace(/^\/vault\//, '');
+      const f = files.get(p);
+      return f === undefined ? new Response('', { status: 404 }) : new Response(f);
+    };
+    const index = new MemoryIndex(':memory:');
+    const same = { available: async () => true, embed: async (t: string[]) => t.map(() => Float32Array.from([1, 0])) };
+    for (const [path, body] of files) {
+      await index.put({ path, hash: path, tags: [], chunks: chunkNote(body), syncedAt: 'now' }, same);
+    }
+    const registry = new AdapterRegistry();
+    registry.register(new ObsidianAdapter({ baseUrl: 'http://x', apiKey: 'k', fetchImpl, index, embedder: same }));
+    const store = new TopicStore(':memory:', registry);
+    store.createTopic({ slug: 'work', label: 'Work', sources: { obsidian: { folder: 'Work' } } }, NOW);
+    store.createTopic({ slug: 'personal', label: 'Personal', sources: { obsidian: { folder: 'Personal' } } }, NOW);
+    const config = loadConfig({ OBSIDIAN_API_KEY: 'k' }).config;
+    const ctx: ServerContext = { config, registry, store, now: () => NOW };
+    const all = await relatedResources(ctx, { ref: 'Work/a.md', source: 'obsidian', limit: 20 });
+    expect(all.related.map((h) => h.uri).sort()).toEqual(['Personal/c.md', 'Work/b.md']);
+    const scoped = await relatedResources(scopeContext(ctx, ['work']), { ref: 'Work/a.md', source: 'obsidian', limit: 20 });
+    expect(scoped.related.map((h) => h.uri)).toEqual(['Work/b.md']);
   });
 });

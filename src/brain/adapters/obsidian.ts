@@ -405,7 +405,7 @@ export class ObsidianAdapter
 
     // Suggestions from the vault index (if any): the nearest notes by meaning, never ones already linked.
     // Read-only, and each is verified against the vault (a note that has vanished is dropped).
-    if (this.index && this.index.count() > 0) {
+    if (this.index && this.index.count() > 0 && found.size < limit) {
       let added = 0;
       for (const s of this.index.similarNotes(ref, 25)) {
         if (added >= SIMILAR_MAX) break;

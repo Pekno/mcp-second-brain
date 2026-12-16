@@ -215,7 +215,7 @@ export class MemoryIndex {
    */
   similarNotes(path: string, k: number): { path: string; score: number }[] {
     const sums = new Map<string, Float32Array>();
-    const rows = this.db.prepare('SELECT path, vector FROM chunks WHERE vector IS NOT NULL').iterate() as IterableIterator<{
+    const rows = this.db.prepare('SELECT path, vector FROM chunks WHERE vector IS NOT NULL ORDER BY path, id').iterate() as IterableIterator<{
       path: string;
       vector: Buffer;
     }>;
@@ -227,7 +227,11 @@ export class MemoryIndex {
     }
     const anchor = sums.get(path);
     if (!anchor) return [];
-    const norm = (v: Float32Array): number => Math.hypot(...v) || 1;
+    const norm = (v: Float32Array): number => {
+      let s = 0;
+      for (let i = 0; i < v.length; i++) s += v[i]! * v[i]!;
+      return Math.sqrt(s) || 1;
+    };
     const na = norm(anchor);
     const out: { path: string; score: number }[] = [];
     for (const [p, v] of sums) {
@@ -236,7 +240,7 @@ export class MemoryIndex {
       for (let i = 0; i < v.length; i++) dot += v[i]! * anchor[i]!;
       out.push({ path: p, score: dot / (na * norm(v)) });
     }
-    return out.sort((a, b) => b.score - a.score).slice(0, k);
+    return out.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path)).slice(0, k);
   }
 
   /** Brute-force cosine (vectors are unit-length, so a dot product) over the filtered chunks. */
