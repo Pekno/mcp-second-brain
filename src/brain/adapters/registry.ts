@@ -7,12 +7,14 @@ import {
   type Taggable,
   type Relatable,
   type Agendable,
+  type MediaReadable,
   isSearchable,
   isReadable,
   isWritable,
   isTaggable,
   isRelatable,
   isAgendable,
+  isMediaReadable,
   isRoutable,
 } from './types.js';
 
@@ -71,6 +73,11 @@ export class AdapterRegistry {
   relatable(id: string): Relatable | undefined {
     const a = this.map.get(id);
     return a && isRelatable(a) ? a : undefined;
+  }
+
+  mediaReadable(id: string): MediaReadable | undefined {
+    const a = this.map.get(id);
+    return a && isMediaReadable(a) ? a : undefined;
   }
 
   /** The zod schema validating a topic's `sources[id]` slice, if the adapter is routable. */

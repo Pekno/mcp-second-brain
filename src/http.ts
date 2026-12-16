@@ -8,6 +8,10 @@ import { createVerifier, MCP_ACCESS_SCOPE as ACCESS_SCOPE, type TokenVerifier } 
 import { createUiAuth, type UiAuth } from './web/uiauth.js';
 import { WEB_NOT_BUILT_HTML, defaultWebDist, readIndex, serveAsset } from './web/static.js';
 import { log } from './brain/logging.js';
+import { BrainError } from './brain/gates.js';
+import { veillePage, veilleCounts, mediaTarget, readVaultMedia } from './brain/veille.js';
+import { createMediaCache, sendMedia, type MediaCache } from './web/media.js';
+import { join } from 'node:path';
 
 /**
  * Streamable HTTP transport (M5 deploy path). Stateless + JSON: every POST /mcp gets a
@@ -152,6 +156,7 @@ async function handle(
   ctx: ServerContext,
   auth: HttpAuth,
   webDist: string,
+  mediaCache: MediaCache,
   req: IncomingMessage,
   res: TaggedResponse,
 ): Promise<void> {
@@ -239,6 +244,31 @@ async function handle(
       await serveAsset(webDist, path.slice('/ui/assets/'.length), res);
       return;
     }
+    // Vault media (reel stills + videos): signed-in session ONLY (a browser <img>/<video> surface,
+    // no bearer), scope from the session. Parsed from the RAW url so `..` reaches guardPath instead
+    // of being collapsed by URL parsing. Only .jpg/.mp4 ever leave (mediaTarget), cached on disk so
+    // byte ranges work although the vault plugin ignores Range.
+    const rawPath = (req.url ?? '').split('?')[0]!;
+    if (rawPath.startsWith('/ui/media/')) {
+      const session = auth.ui?.session(req.headers.cookie);
+      if (!session) {
+        unauthorized(res, auth);
+        return;
+      }
+      res.caller = 'ui-session';
+      res.scope = scopeLabel(session.roots);
+      try {
+        const mctx = scopeContext(ctx, session.roots);
+        const target = mediaTarget(mctx, decodeURIComponent(rawPath.slice('/ui/media/'.length)));
+        const cached = await mediaCache.ensure(target.path, () => readVaultMedia(mctx, target.path));
+        sendMedia(res, cached.file, cached.size, target.type, req.headers.range);
+      } catch (e) {
+        const code = e instanceof BrainError ? e.code : 'bad_request';
+        if (res.headersSent) res.end();
+        else sendJson(res, code === 'not_found' ? 404 : code === 'adapter_unavailable' ? 503 : 400, { error: code });
+      }
+      return;
+    }
     // Page routes: the new app (every client-side route under /ui/) and the old inlined page.
     const classic = path === '/ui/classic' || path === '/ui/classic/';
     const spa =
@@ -311,9 +341,25 @@ async function handle(
         // unscoped-only, so the link shows exactly when it would open.
         sendJson(res, 200, {
           unscoped: effective === undefined,
-          runner: Boolean(ctx.config.RUNNER_URL) && Boolean(session) && granted === undefined,
+          runner: Boolean(ctx.config.RUNNER_URL) && Boolean(session) && effective === undefined,
           scope: effective ?? null,
         });
+        return;
+      }
+      if (path === '/ui/api/veille') {
+        sendJson(
+          res,
+          200,
+          await veillePage(uiCtx, {
+            cursor: url.searchParams.get('cursor') ?? undefined,
+            category: url.searchParams.get('category') ?? undefined,
+            limit: Number(url.searchParams.get('limit')) || undefined,
+          }),
+        );
+        return;
+      }
+      if (path === '/ui/api/veille/counts') {
+        sendJson(res, 200, await veilleCounts(uiCtx));
         return;
       }
       if (path === '/ui/api/graph') {
@@ -452,9 +498,13 @@ function buildAuth(ctx: ServerContext): HttpAuth {
 }
 
 /** Start the HTTP transport listener. Resolves once bound (the underlying server keeps the process alive). */
-export function startHttpServer(ctx: ServerContext, opts: { webDist?: string } = {}): Promise<http.Server> {
+export function startHttpServer(ctx: ServerContext, opts: { webDist?: string; media?: Partial<Parameters<typeof createMediaCache>[0]> } = {}): Promise<http.Server> {
   const auth = buildAuth(ctx);
   const webDist = opts.webDist ?? defaultWebDist();
+  const mediaCache = createMediaCache({
+    dir: join(ctx.config.DATA_DIR, 'media-cache'),
+    ...opts.media,
+  });
   void readIndex(webDist).then((index) => {
     if (!index) log.error('web app not built: /ui will answer 503 (run npm run build in web/)', { webDist });
   });
@@ -476,7 +526,7 @@ export function startHttpServer(ctx: ServerContext, opts: { webDist?: string } =
         ua: req.headers['user-agent'],
       });
     });
-    handle(ctx, auth, webDist, req, res).catch((err) => {
+    handle(ctx, auth, webDist, mediaCache, req, res).catch((err) => {
       log.error('http handler error', { error: (err as Error).message });
       if (res.headersSent) res.end();
       else sendJson(res, 500, { error: 'internal error' });

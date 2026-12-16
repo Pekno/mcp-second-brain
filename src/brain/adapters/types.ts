@@ -166,6 +166,16 @@ export interface Agendable extends Adapter {
   agenda(scopes: AgendaScope[]): Promise<AgendaEntry[]>;
 }
 
+/**
+ * Capability: read a non-note FILE (image, video) of the source as bytes. Gather-shaped and
+ * read-only. Distinct from `Readable` (parsed notes) so a source can serve media without
+ * pretending a video is a note.
+ */
+export interface MediaReadable extends Adapter {
+  /** The raw bytes of the file at `path`; throws an Error whose message contains 'not found' when absent. */
+  readMedia(path: string): Promise<Uint8Array>;
+}
+
 // ── Structural capability guards — branch on capability, never on id ──────────
 /** Fail-safe external check: an adapter is external unless it explicitly declares `external: false`. */
 export const isExternalAdapter = (a: Adapter): boolean => a.external ?? true;
@@ -185,3 +195,5 @@ export const isRelatable = (a: Adapter): a is Relatable =>
   typeof (a as Relatable).relations === 'function';
 export const isAgendable = (a: Adapter): a is Agendable =>
   typeof (a as Agendable).agenda === 'function';
+export const isMediaReadable = (a: Adapter): a is MediaReadable =>
+  typeof (a as MediaReadable).readMedia === 'function';

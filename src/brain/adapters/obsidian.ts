@@ -11,6 +11,7 @@ import {
   type Taggable,
   type Relatable,
   type Agendable,
+  type MediaReadable,
   type AgendaEntry,
   type AgendaScope,
 } from './types.js';
@@ -67,7 +68,7 @@ interface SimpleSearchMatch {
  * plugin's OpenAPI spec (coddingtonbear/obsidian-local-rest-api).
  */
 export class ObsidianAdapter
-  implements Readable, Writable, Searchable, Taggable, Relatable, Agendable
+  implements Readable, Writable, Searchable, Taggable, Relatable, Agendable, MediaReadable
 {
   readonly id = 'obsidian';
   readonly external = false; // local vault — never gated for high-sensitivity topics
@@ -127,6 +128,13 @@ export class ObsidianAdapter
     const markdown = await res.text();
     const { frontmatter, body } = parseNote(markdown);
     return { path, frontmatter, body };
+  }
+
+  async readMedia(path: string): Promise<Uint8Array> {
+    const res = await this.request(`/vault/${this.vaultPath(path)}`);
+    if (res.status === 404) throw new Error(`Media not found: ${path}`);
+    if (!res.ok) throw new Error(`Obsidian media read failed (${res.status}) for ${path}`);
+    return new Uint8Array(await res.arrayBuffer());
   }
 
   async listFolder(folder: string): Promise<NoteRef[]> {

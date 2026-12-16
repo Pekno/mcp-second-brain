@@ -387,6 +387,9 @@ describe('/ui OIDC sign-in (uiauth)', () => {
     expect(full).toEqual({ unscoped: true, runner: true, scope: null });
     const scoped = await (await fetch(`${base}/ui/api/me`, { headers: { cookie: await login('?client=work-ui') } })).json();
     expect(scoped).toEqual({ unscoped: false, runner: false, scope: ['work'] });
+    // a narrowed (?scope=) view of an unscoped grant is not the unscoped view: no runner tabs
+    const narrowed = await (await fetch(`${base}/ui/api/me?scope=work`, { headers: { cookie: await login() } })).json();
+    expect(narrowed).toEqual({ unscoped: false, runner: false, scope: ['work'] });
     expect((await fetch(`${base}/ui/api/me`)).status).toBe(401);
   });
 
