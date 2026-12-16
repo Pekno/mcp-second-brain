@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { composeNote, folderTags, frontmatterTags, noteBasename, normalizeTag, parseSummary, slugify, splitTags, topTags } from '../src/note.js';
+import { composeNote, folderTags, frontmatterTags, noteBasename, parseSummary, slugify, splitTags, topTags } from '../src/note.js';
+import { normalizeTag } from '../src/shared/tags.js';
+import { parseNote } from '../src/shared/conventions.js';
 
 describe('normalizeTag (parity with src/tags.ts)', () => {
   it('lowercases, strips accents, dashes runs', () => {
@@ -72,11 +74,21 @@ describe('composeNote', () => {
     expect(md).toContain('created: 2026-07-15');
     expect(md).toContain('agent-generated: true');
     // topic tags first, then extracted, deduped
-    const tagsBlock = md.slice(0, md.indexOf('source:'));
-    expect(tagsBlock).toContain('- bookmarks');
-    expect(tagsBlock).toContain('- instagram');
-    expect(tagsBlock).toContain('- ai');
+    expect(parseNote(md).frontmatter.tags).toEqual(expect.arrayContaining(['bookmarks', 'instagram', 'ai']));
     expect(md).toContain('author: 0xloucash');
+  });
+
+  it('parses back to the expected frontmatter', () => {
+    const { frontmatter, body } = parseNote(composeNote(reel, conv));
+    expect(frontmatter).toMatchObject({
+      domain: ['bookmarks/instagram'],
+      type: 'reel',
+      status: 'active',
+      created: '2026-07-15',
+      'agent-generated': true,
+      author: '0xloucash',
+    });
+    expect(body.trimStart()).toMatch(/^# Automate Reels to Notes\n\n/);
   });
 
   it('embeds the mp4 and appends the transcript', () => {

@@ -14,6 +14,7 @@ import { ClaudeAuth } from '../src/claude.js';
 import { RunnerDb } from '../src/db.js';
 import { composePortfolioJson } from '../src/portfolio.js';
 import type { VaultClient } from '../src/vault.js';
+import { parseNote } from '../src/shared/conventions.js';
 
 const baseEnv = {
   OBSIDIAN_API_URL: 'https://vault.example:27124',
@@ -184,5 +185,16 @@ describe('composeReportNote', () => {
     expect(fm).toContain('- investments');
     expect(fm).toContain('created: 2026-07-16');
     expect(body).toContain('# Resume executif');
+  });
+
+  it('parses back to the expected frontmatter', () => {
+    const { frontmatter, body } = parseNote(composeReportNote('# R\n', '2026-07-16', 'finance/investissement/audits', 'Finance/Investments'));
+    expect(frontmatter).toMatchObject({
+      domain: ['finance/investissement/audits'],
+      type: 'report',
+      created: '2026-07-16',
+      tags: ['finance', 'investments'],
+    });
+    expect(body.trimStart()).toBe('# R\n');
   });
 });

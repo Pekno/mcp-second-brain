@@ -1,6 +1,6 @@
 import { parse as yamlParse, stringify as yamlStringify } from 'yaml';
 import { VaultClient } from '../src/vault.js';
-import { normalizeTag } from '../src/note.js';
+import { normalizeTag } from '../src/shared/tags.js';
 
 /**
  * One-off migration (house convention: scripts/, dry-run by default, never a tool):

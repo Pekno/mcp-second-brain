@@ -1,4 +1,6 @@
-import { parse as yamlParse, stringify as yamlStringify } from 'yaml';
+import { parse as yamlParse } from 'yaml';
+import { normalizeTag } from './shared/tags.js';
+import { buildFrontmatter, serializeNote } from './shared/conventions.js';
 
 /**
  * Note composition for externally-written vault notes. The runner writes through the
@@ -6,23 +8,6 @@ import { parse as yamlParse, stringify as yamlStringify } from 'yaml';
  * conventions are mirrored here: `domain` ties the note to a registered topic, tags are
  * normalized to the canonical form, and `agent-generated: true` marks provenance.
  */
-
-/**
- * Canonical tag form — keep in sync with ../../src/brain/tags.ts (`normalizeTag`). Copied, not
- * imported: the runner is an independent package and this is the only shared code; promote
- * to an npm workspace only if the shared surface ever grows.
- */
-export function normalizeTag(raw: string): string {
-  return raw
-    .normalize('NFKD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9/]+/g, '-')
-    .replace(/-*\/-*/g, '/')
-    .replace(/\/{2,}/g, '/')
-    .replace(/-{2,}/g, '-')
-    .replace(/^[-/]+|[-/]+$/g, '');
-}
 
 /**
  * Tags a runner note always carries, taken from the folder it lands in: `Bookmarks/Instagram` →
@@ -183,25 +168,25 @@ export function composeNote(reel: ReelNote, conv: NoteConventions): string {
     .map(normalizeTag)
     .filter((t) => t !== '' && !seen.has(t) && seen.add(t));
 
-  const frontmatter = yamlStringify({
+  const frontmatter = buildFrontmatter({
     domain: [conv.topicSlug],
     type: 'reel',
-    status: 'active',
     created: reel.saved,
-    'agent-generated': true,
     tags,
-    ...(reel.category && { category: reel.category }),
-    source: reel.sourceUrl,
-    author: reel.author,
-    saved: reel.saved,
-  }).trimEnd();
+    extra: {
+      ...(reel.category && { category: reel.category }),
+      source: reel.sourceUrl,
+      author: reel.author,
+      saved: reel.saved,
+    },
+  });
 
-  return (
-    `---\n${frontmatter}\n---\n\n` +
+  return serializeNote(
+    frontmatter,
     (reel.title ? `# ${reel.title}\n\n` : '') +
     `${reel.body}\n\n` +
     `## Source\n\n![[${reel.code}.mp4]]\n\n` +
-    `## Transcript\n\n${reel.transcript || '(no speech detected)'}\n`
+    `## Transcript\n\n${reel.transcript || '(no speech detected)'}\n`,
   );
 }
 

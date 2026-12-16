@@ -1,10 +1,10 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { stringify as yamlStringify } from 'yaml';
 import type { Job, JobResult } from './types.js';
 import { hasBrainMcp, runClaude, writeBrainMcpConfig } from '../claude.js';
 import type { ClaudeAuth, RunClaudeOptions } from '../claude.js';
 import { folderTags } from '../note.js';
+import { buildFrontmatter, serializeNote } from '../shared/conventions.js';
 import { notify } from '../scheduler.js';
 import { composePortfolioJson } from '../portfolio.js';
 import type { RunnerDb, Snapshot } from '../db.js';
@@ -74,15 +74,13 @@ export const INVEST_TOPIC = 'finance/investissement/audits';
 
 /** Conventions frontmatter + the report body — mirror of note.ts composeNote for reports. */
 export function composeReportNote(report: string, date: string, topicSlug: string, folder: string): string {
-  const frontmatter = yamlStringify({
+  const frontmatter = buildFrontmatter({
     domain: [topicSlug],
     type: 'report',
-    status: 'active',
     created: date,
-    'agent-generated': true,
     tags: folderTags(folder),
-  }).trimEnd();
-  return `---\n${frontmatter}\n---\n\n${report.trim()}\n`;
+  });
+  return serializeNote(frontmatter, `${report.trim()}\n`);
 }
 
 const AUDIT_TOOLS = 'Read,Write,Glob,WebSearch,WebFetch';
