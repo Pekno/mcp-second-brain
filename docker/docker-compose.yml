@@ -84,7 +84,6 @@ services:
       OBSIDIAN_API_KEY: ${OBSIDIAN_API_KEY}
       OBSIDIAN_VAULT_NAME: ${OBSIDIAN_VAULT_NAME:-} # vault name → dashboard notes open via obsidian://
       VAULT_FOLDER: ${BOOKMARKS_FOLDER:-Bookmarks/Instagram}
-      TOPIC_SLUG: ${BOOKMARKS_TOPIC:-bookmarks/instagram} # register via create_topic BEFORE first run
       WHISPER_MODEL: ${WHISPER_MODEL:-small} # `base` if the NAS CPU struggles
       INTERVAL_MINUTES: "240"
       JITTER_MINUTES: "60"
@@ -119,10 +118,9 @@ services:
       # Daily investment audit (job #3): Claude web-collects quotes/news/Reddit, analyzes
       # the portfolio from the runner DB, writes the report to the vault. Empty
       # INVEST_TIME = job disabled; weekends skip automatically. Manage the ledger on the
-      # dashboard /portfolio page. Register INVEST_TOPIC_SLUG via create_topic first.
+      # dashboard /portfolio page.
       INVEST_TIME: ${INVEST_TIME:-}
       INVEST_VAULT_FOLDER: ${INVEST_VAULT_FOLDER:-Finance/Investments}
-      INVEST_TOPIC_SLUG: ${INVEST_TOPIC_SLUG:-finance/investments}
       # Quote poller (job #4, deterministic — no Claude): keeps the /portfolio positions
       # priced between audit runs. Minutes between Yahoo fetches; 0 disables. Default 60.
       QUOTES_INTERVAL_MINUTES: ${QUOTES_INTERVAL_MINUTES:-60}

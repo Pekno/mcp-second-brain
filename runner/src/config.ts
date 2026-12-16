@@ -12,8 +12,6 @@ const schema = z.object({
   VAULT_FOLDER: z.string().default('Bookmarks/Instagram'),
   /** Obsidian vault NAME (not path) — set it to make dashboard note links open via obsidian://. */
   OBSIDIAN_VAULT_NAME: z.string().default(''),
-  /** Topic slug stamped into `domain:` frontmatter — must be registered via create_topic first. */
-  TOPIC_SLUG: z.string().default('bookmarks/instagram'),
   STATE_DIR: z.string().default('/state'),
   MODELS_DIR: z.string().default('/models'),
   WHISPER_MODEL: z.string().default('small'),
@@ -86,8 +84,6 @@ const schema = z.object({
     .default(''),
   /** Vault folder the daily audit reports land in. */
   INVEST_VAULT_FOLDER: z.string().default('Finance/Investments'),
-  /** Topic slug stamped into the reports' `domain:` frontmatter — register via create_topic. */
-  INVEST_TOPIC_SLUG: z.string().default('finance/investments'),
   /**
    * Deterministic Yahoo quote poller (job #4): minutes between fetches, 0 = disabled.
    * On by default — it is free (no Claude) and dormant while no instrument has a

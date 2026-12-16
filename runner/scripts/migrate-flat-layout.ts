@@ -17,7 +17,7 @@ import { normalizeTag } from '../src/note.js';
  */
 
 const FOLDER = process.env.VAULT_FOLDER ?? 'Bookmarks/Instagram';
-const TOPIC = process.env.TOPIC_SLUG ?? 'bookmarks/instagram';
+const TOPIC = process.env.TOPIC_SLUG ?? 'projects/bookmarked-instagram-ideas';
 const APPLY = process.argv.includes('--apply');
 
 const url = process.env.OBSIDIAN_API_URL;

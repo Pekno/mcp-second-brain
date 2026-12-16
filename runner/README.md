@@ -24,19 +24,10 @@ retry next cycle, nothing is lost.
 
 ## One-time setup
 
-1. **Register the topics** (any MCP client — data only, no deploy), parent first:
-
-   ```json
-   create_topic { "slug": "bookmarks", "label": "Bookmarks",
-     "routes_when": "Saved external content captured for later: social bookmarks, reels, videos, links — summarized ideas rather than my own writing.",
-     "sources": { "obsidian": { "folder": "Bookmarks" } }, "tags": ["bookmarks"] }
-
-   create_topic { "slug": "bookmarks/instagram", "label": "Instagram",
-     "routes_when": "Ideas, transcripts and summaries extracted from saved Instagram reels.",
-     "sources": { "obsidian": { "folder": "Bookmarks/Instagram" } },
-     "tags": ["bookmarks", "instagram"],
-     "persona": "Notes here are auto-generated from reel transcripts; wording may reflect transcription errors. The embedded mp4 is the ground truth." }
-   ```
+1. **Register the topics** (any MCP client — data only, no deploy). The runner stamps reel
+   notes with `projects/bookmarked-instagram-ideas` and audit reports with
+   `finance/investissement/audits` (constants in the jobs, not env). Each topic routes its
+   obsidian folder: `Bookmarks/Instagram` and `Finance/Investments`.
 
 2. **Sign in on the dashboard** — at `https://<brain-host>/ui/runner/`, where brain-mcp
    proxies it behind the `/ui` OIDC sign-in (needs `RUNNER_URL` on brain-mcp — the compose
@@ -97,8 +88,8 @@ WebSearch/WebFetch (news from the `news_rss` feeds, Reddit hot topics — those 
 Anthropic's infra, which is why the container IP doesn't get 403'd; it re-fetches a quote
 only when the pre-collected one is missing or stale), analyzes it all against the
 portfolio, and writes the dated report into the vault (`INVEST_VAULT_FOLDER`, default
-`Finance/Investments`, topic `INVEST_TOPIC_SLUG` — register it via `create_topic` first,
-like the bookmarks topics).
+`Finance/Investments`, topic `finance/investissement/audits` — register it via `create_topic`
+first, like the bookmarks topic).
 
 With the brain's MCP credentials set (`BRAIN_MCP_CLIENT_ID`/`_SECRET`/`_ISSUER`/`_RESOURCE` — the
 runner mints a fresh client_credentials token per run, since a pasted access token expires within

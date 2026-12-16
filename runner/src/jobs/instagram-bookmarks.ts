@@ -24,6 +24,9 @@ import type { RunnerConfig } from '../config.js';
  * because the server's listFolder is non-recursive.
  */
 
+/** Topic stamped into each note's `domain:` — a fixed taxonomy slug, not deploy config. */
+export const BOOKMARKS_TOPIC = 'projects/bookmarked-instagram-ideas';
+
 /**
  * Fill the summarize template. Caption and transcript are untrusted reel text, wrapped in
  * <caption>/<transcript> by the template: strip those tags from the data so it cannot close its
@@ -99,7 +102,7 @@ export function instagramBookmarksJob(cfg: RunnerConfig, vault: VaultClient, aut
           tags,
         },
         {
-          topicSlug: cfg.TOPIC_SLUG,
+          topicSlug: BOOKMARKS_TOPIC,
           topicTags: folderTags(cfg.VAULT_FOLDER),
         },
       ),

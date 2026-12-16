@@ -69,6 +69,9 @@ export function auditPushBody(summary: string, notePath: string): string {
   return summary || `Résumé exécutif introuvable — rapport complet dans le vault : ${notePath}`;
 }
 
+/** Topic stamped into each report's `domain:` — a fixed taxonomy slug, not deploy config. */
+export const INVEST_TOPIC = 'finance/investissement/audits';
+
 /** Conventions frontmatter + the report body — mirror of note.ts composeNote for reports. */
 export function composeReportNote(report: string, date: string, topicSlug: string, folder: string): string {
   const frontmatter = yamlStringify({
@@ -181,7 +184,7 @@ export function investmentAuditJob(
       // Deliberate clobber: a same-day "Run now" replaces the day's report.
       const notePath = `${cfg.INVEST_VAULT_FOLDER}/${today}_audit.md`;
       try {
-        await vault.putNote(notePath, composeReportNote(report, today, cfg.INVEST_TOPIC_SLUG, cfg.INVEST_VAULT_FOLDER));
+        await vault.putNote(notePath, composeReportNote(report, today, INVEST_TOPIC, cfg.INVEST_VAULT_FOLDER));
       } catch (e) {
         // Bare "fetch failed" here reads as if the whole audit died, when in fact the expensive
         // part succeeded and only the delivery failed. Name the endpoint and where the report is.
