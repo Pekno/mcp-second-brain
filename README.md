@@ -243,9 +243,10 @@ An adapter is constructed only when its required keys are present
 you already run that has the **Local REST API** plugin enabled, and set `OBSIDIAN_API_KEY` to the
 key shown in that plugin's settings.
 
-When `MCP_TRANSPORT=http`, the server also serves a **read-only web dashboard** at `GET /ui` — an
-interactive graph of the taxonomy (topics, personas, tags, sources) with lazy per-topic drill-down to
-the backing files. MCP access = UI access: browsers sign in through the same OIDC provider as the
+When `MCP_TRANSPORT=http`, the server also serves a **read-only web dashboard** at `GET /ui` — a
+React app with a reel-card Veille screen, the Agenda, and an interactive graph of the taxonomy
+(topics, personas, tags, sources) with lazy per-topic drill-down to the backing files (the previous
+single-page graph stays at `/ui/classic` for now). MCP access = UI access: browsers sign in through the same OIDC provider as the
 same client `/mcp` trusts (the first client id in `OAUTH_AUDIENCE`), and the session's token scopes
 what the dashboard shows; see [`DEPLOY.md`](DEPLOY.md).
 
