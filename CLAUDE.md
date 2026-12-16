@@ -172,6 +172,8 @@ In short:
 
 - **Index and an emptied vault:** the vault index (`MEMORY_SEARCH`, [`src/brain/memory/`](src/brain/memory/)) is rebuilt from the vault by the nightly reconcile and only ever written by it; a deliberately emptied vault needs a manual wipe of `memory.db`, because `force` does not lift the `walk-short` guard.
 
+- **Learned notes** (`<topic folder>/<Label> — learned.md`, frontmatter `source: memory`) are written only by the runner's manual jobs `memory-consolidate` (dry run, writes to `STATE_DIR/consolidate-dry/`) and `memory-consolidate-apply` ([`runner/src/jobs/memory-consolidate.ts`](runner/src/jobs/memory-consolidate.ts), format in [`runner/src/learned.ts`](runner/src/learned.ts)). They are never evidence, `high` topics are never read, and every evidence quote is checked by code against the cited note. A hand edit is kept; a note the parser refuses blocks only its topic.
+
 ## Security invariants (do not weaken)
 
 These are tested in [`test/security.test.ts`](test/security.test.ts) and
