@@ -15,7 +15,7 @@ export const VEILLE_CATEGORIES = ['ai-agents', 'dev-tools', 'self-hosting', 'web
 export type VeilleCategory = (typeof VEILLE_CATEGORIES)[number];
 
 /** Tag families → category, for notes that predate the `category` frontmatter. First match wins. */
-const TAG_CATEGORY: Record<string, VeilleCategory> = {
+export const TAG_CATEGORY: Record<string, VeilleCategory> = {
   'claude-code': 'ai-agents', claudecode: 'ai-agents', 'ai-agents': 'ai-agents', aiagents: 'ai-agents',
   llm: 'ai-agents', claude: 'ai-agents', ai: 'ai-agents', agents: 'ai-agents', mcp: 'ai-agents',
   docker: 'self-hosting', selfhosted: 'self-hosting', 'self-hosting': 'self-hosting', 'self-hosted': 'self-hosting',
