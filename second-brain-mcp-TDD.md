@@ -12,7 +12,7 @@ Build a single MCP server ("the brain") that is the only interface an AI agent u
 
 **In scope:** Obsidian read/write via a headless sync node; Paperless + GitHub read (gather) via adapters; a SQLite topic registry with scaffolding; unified routed search; conventions + security enforcement; Docker deployment.
 
-**Out of scope (v1):** GitHub/Paperless write operations (use their dedicated MCPs alongside for that); semantic/embedding search; multi-user.
+**Out of scope (v1):** GitHub/Paperless write operations (use their dedicated MCPs alongside for that); multi-user. (Semantic search is no longer a non-goal, see §14.)
 
 ---
 
@@ -327,7 +327,9 @@ services:
 
 ## 14. Non-goals / future
 
-Embedding/semantic search; GitHub/Paperless write via the brain (use dedicated MCPs); multi-user; auto-tagging of the bookmark inbox (could be a later `process_inbox` tool).
+GitHub/Paperless write via the brain (use dedicated MCPs); multi-user; auto-tagging of the bookmark inbox (could be a later `process_inbox` tool).
+
+Semantic search is **in scope behind a flag** (`MEMORY_SEARCH`, default off): the server still makes NO LLM call, but it may run a small local embedding model (CPU, in-process, loaded from a local directory, no network at runtime) to index the vault. The index is an optional search backend of the vault adapter; results are verified against the vault on read.
 
 ---
 

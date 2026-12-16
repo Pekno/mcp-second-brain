@@ -241,7 +241,7 @@ the `daily_briefing` prompt, and an in-process daily **ntfy digest** — [`src/b
 no-op unless `NTFY_URL` is set), the **http transport**
 ([`src/http.ts`](src/http.ts)) and a **read-only web dashboard** (`/ui`). Out of scope (use dedicated
 MCPs alongside, or a later milestone): broader GitHub / Paperless **write** (content edit, delete,
-metadata beyond tags), semantic/embedding search, multi-user, recurring reminders / CalDAV sync,
+metadata beyond tags), multi-user, recurring reminders / CalDAV sync,
 LLM calls from the server (the digest is factual formatting; agentic enrichment lives in external
 runtimes firing `daily_briefing`), and **any write path from the web UI**
-(it stays read-only). Don't add these without confirming — they're deliberate non-goals (TDD §14).
+(it stays read-only). Semantic search of the vault is in scope behind `MEMORY_SEARCH` (default off): still no LLM call from the server, only a small local embedding model (CPU, in-process, no network at runtime) feeding an index inside the vault adapter ([`src/brain/memory/`](src/brain/memory/)). Don't add these without confirming — they're deliberate non-goals (TDD §14).
