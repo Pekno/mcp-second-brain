@@ -2,11 +2,11 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { log } from '../log.js';
 import { loadJson, saveJson } from './types.js';
-import type { Job, JobResult } from './types.js';
+import type { Job, JobItem, JobResult } from './types.js';
 import { fetchReels } from '../ig.js';
 import type { Reel } from '../ig.js';
 import { transcribeVideo } from '../transcribe.js';
-import { runClaude } from '../claude.js';
+import { emptyUsage, runClaude, withUsage } from '../claude.js';
 import type { ClaudeAuth } from '../claude.js';
 import { composeNote, folderTags, noteBasename, splitTags } from '../note.js';
 import type { VaultClient } from '../vault.js';
@@ -139,16 +139,22 @@ export function instagramBookmarksJob(cfg: RunnerConfig, vault: VaultClient, aut
 
       const done = new Set(processed);
       const notes: string[] = [];
+      const itemLog: JobItem[] = [];
       let failures = 0;
       let lastError = '';
       for (const reel of reels) {
+        const usage = emptyUsage();
+        const started = Date.now();
+        const item = (): Omit<JobItem, 'ok'> => ({ key: reel.code, ms: Date.now() - started, tokens: usage.tokensIn + usage.tokensOut });
         try {
-          notes.push(await processReel(reel, template, pending));
+          notes.push(await withUsage(usage, () => processReel(reel, template, pending)));
           done.add(reel.pk);
           await saveJson(processedFile, [...done].sort()); // after each success — crash-safe
+          itemLog.push({ ...item(), ok: true });
         } catch (e) {
           failures++;
           lastError = (e as Error).message;
+          itemLog.push({ ...item(), ok: false, error: lastError });
           log.error('reel failed (will retry next cycle)', { code: reel.code, error: lastError });
         } finally {
           await fs.unlink(reel.file).catch(() => {});
@@ -158,6 +164,7 @@ export function instagramBookmarksJob(cfg: RunnerConfig, vault: VaultClient, aut
         ok: failures === 0,
         items: notes.length,
         notes,
+        itemLog,
         // The cause rides along: "3 reel(s) failed" alone can't tell a signed-out Claude from a down vault.
         ...(failures > 0 && { message: `${failures} reel(s) failed — last error: ${lastError}` }),
       };

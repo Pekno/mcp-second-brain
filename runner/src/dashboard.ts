@@ -8,7 +8,7 @@ import type { RunnerConfig } from './config.js';
 import type { ClaudeAuth } from './claude.js';
 import { FAILURE_ALERT_THRESHOLD, type JobScheduler } from './scheduler.js';
 import { IgLoginSession, checkSession } from './ig.js';
-import type { Instrument, RunnerDb, RunRow, Transaction } from './db.js';
+import type { Instrument, RunnerDb, RunRow, RunSpend, Transaction } from './db.js';
 import { accountViews, composePortfolioJson, derivePositions, investedSeries, positionViews, valueSeries } from './portfolio.js';
 import type { AccountView, PositionView, ValuePoint } from './portfolio.js';
 import { fetchYahooClose } from './yahoo.js';
@@ -64,6 +64,7 @@ export function buildDashboard(
       credsAllowed: isSecure(req) || cfg.ALLOW_INSECURE_AUTH,
       jobs: scheduler.snapshot(),
       runs: db.latestRuns(200),
+      spend30: db.spendSince(new Date(Date.now() - 30 * 86_400_000).toISOString()),
       claude: token
         ? {
             signedIn: true,
@@ -553,6 +554,8 @@ interface PageState {
   jobs: ReturnType<JobScheduler['snapshot']>;
   /** Recent run history from the DB — the produced-notes list is derived from it. */
   runs: RunRow[];
+  /** Per-job totals over the last 30 days (time, claude tokens, notional cost). */
+  spend30: Record<string, RunSpend & { runs: number }>;
   claude: { signedIn: boolean; obtainedAt: string; hasRefresh: boolean; expired: boolean; daysLeft: number | null };
   ig: { ok: boolean; username?: string; checkedAt?: string };
 }
@@ -604,7 +607,18 @@ function health(s: PageState): { level: 'ok' | 'warn' | 'bad'; title: string; de
   return { level: 'ok', title: 'All systems nominal', detail: `${next}${total} items produced to date · both accounts connected.`, pushSent: false };
 }
 
-function jobRow(j: PageState['jobs'][number]): string {
+/** "30d · 12 runs · 41 min · 1.2M tok · ≈$3.40", or '' before any run. */
+export function spendLine(sp: (RunSpend & { runs: number }) | undefined): string {
+  if (!sp || sp.runs === 0) return '';
+  const min = sp.ms / 60_000;
+  const time = min >= 1 ? `${Math.round(min)} min` : `${Math.round(sp.ms / 1000)} s`;
+  const t = sp.tokensIn + sp.tokensOut;
+  const tokens = t >= 1e6 ? `${(t / 1e6).toFixed(1)}M` : t >= 1e3 ? `${Math.round(t / 1e3)}k` : String(t);
+  const claude = sp.calls > 0 ? ` · ${tokens} tok · ≈$${sp.costUsd.toFixed(2)}` : '';
+  return `30d · ${sp.runs} run${sp.runs > 1 ? 's' : ''} · ${time}${claude}`;
+}
+
+function jobRow(j: PageState['jobs'][number], spend: string): string {
   const isFail = !j.running && j.lastResult !== undefined && !j.lastResult.ok;
   const isOk = !j.running && j.lastResult !== undefined && j.lastResult.ok;
   const isNever = !j.running && j.lastResult === undefined;
@@ -639,6 +653,7 @@ function jobRow(j: PageState['jobs'][number]): string {
         <div style="min-width:0">
           <div style="font:600 13.5px/1.2 var(--sans);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(j.id)}</div>
           <div style="font:500 11px/1.3 var(--sans);color:var(--tx3);margin-top:2px">${esc(j.description)}</div>
+          ${spend ? `<div title="Last 30 days: runs, run time, Claude tokens, and what they would cost at API list prices (billed on the subscription)" style="font:500 11px/1.3 var(--mono);color:var(--tx3);margin-top:2px">${esc(spend)}</div>` : ''}
         </div>
       </div>
     </div>
@@ -984,7 +999,7 @@ function renderPage(s: PageState): string {
         <button style="margin-top:9px;background:none;border:0;padding:0;cursor:pointer;font:600 11.5px var(--sans);color:var(--tx3)" onclick="igStartOver()">← Start over</button>
       </div>`;
 
-  const jobsHtml = s.jobs.map(jobRow).join('');
+  const jobsHtml = s.jobs.map((j) => jobRow(j, spendLine(s.spend30[j.id]))).join('');
 
   const header = pageHeader(s.host, s.credsAllowed, s.graphUrl, 'jobs');
 

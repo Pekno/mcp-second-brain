@@ -95,6 +95,7 @@ describe('instagram-bookmarks idempotence', () => {
     fetchMock.mockResolvedValueOnce(await reel());
     const failed = await jobWith(fakeVault([], { failNote: true }).vault).run();
     expect(failed.ok).toBe(false);
+    expect(failed.itemLog).toEqual([{ key: 'CCC', ok: false, error: 'vault PUT failed (502)', ms: expect.any(Number), tokens: 0 }]);
     expect(await loadJson(stateFile('pending.json'), [])).toEqual(['CCC']);
     expect(await loadJson(stateFile('processed.json'), [])).toEqual([]);
 
@@ -103,7 +104,7 @@ describe('instagram-bookmarks idempotence', () => {
     const { vault, calls } = fakeVault(['CCC.mp4']);
     const retried = await jobWith(vault).run();
     expect(await skipSeen()).toEqual([]); // not treated as imported
-    expect(retried).toMatchObject({ ok: true, items: 1 });
+    expect(retried).toMatchObject({ ok: true, items: 1, itemLog: [{ key: 'CCC', ok: true }] });
     expect(calls.binaries).toEqual(['Bookmarks/Instagram/media/CCC.mp4']);
     expect(calls.notes).toHaveLength(1);
     expect(await loadJson(stateFile('pending.json'), ['x'])).toEqual([]);

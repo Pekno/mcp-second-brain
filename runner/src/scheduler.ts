@@ -2,6 +2,7 @@ import { log } from './log.js';
 import { runAlert, runSummary } from './alerts.js';
 import type { Job, JobResult, JobStatus } from './jobs/types.js';
 import type { RunnerDb } from './db.js';
+import { emptyUsage, withUsage } from './claude.js';
 
 const emptyStatus = (): JobStatus => ({ consecutiveFailures: 0, totalItems: 0 });
 
@@ -179,11 +180,14 @@ export class JobScheduler {
     const s = this.status.get(job.id) ?? emptyStatus();
     log.info('job started', { job: job.id });
     let result: JobResult;
+    const usage = emptyUsage();
+    const started = Date.now();
     try {
-      result = await job.run();
+      result = await withUsage(usage, () => job.run());
     } catch (e) {
       result = { ok: false, items: 0, message: (e as Error).message };
     }
+    const spent = { ...usage, ms: Date.now() - started };
     this.running.delete(job.id);
     // Captured before the update: the alert policy compares this run against the streak so far.
     const prev = { failures: s.consecutiveFailures, message: s.lastResult?.message };
@@ -196,11 +200,14 @@ export class JobScheduler {
     s.consecutiveFailures = result.ok ? 0 : s.consecutiveFailures + 1;
     this.status.set(job.id, s);
     try {
-      this.db.recordRun(job.id, s.lastRunAt, recorded);
+      this.db.recordRun(job.id, s.lastRunAt, recorded, spent);
     } catch (e) {
       log.warn('job run persist failed', { error: (e as Error).message });
     }
-    log.info('job finished', { job: job.id, ok: result.ok, items: result.items, message: summary });
+    log.info('job finished', {
+      job: job.id, ok: result.ok, items: result.items, message: summary,
+      ms: spent.ms, tokensIn: spent.tokensIn, tokensOut: spent.tokensOut, costUsd: spent.costUsd,
+    });
     const alert = runAlert(job.id, prev, result, FAILURE_ALERT_THRESHOLD);
     if (alert) {
       const url = this.ntfy.dashboardUrl;

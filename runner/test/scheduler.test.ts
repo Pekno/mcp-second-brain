@@ -13,6 +13,7 @@ import {
   NTFY_MAX_BODY_BYTES,
 } from '../src/scheduler.js';
 import { RunnerDb } from '../src/db.js';
+import { addUsage } from '../src/claude.js';
 import type { Job } from '../src/jobs/types.js';
 
 const tmpDir = (): Promise<string> => fs.mkdtemp(path.join(os.tmpdir(), 'runner-test-'));
@@ -153,6 +154,35 @@ describe('JobScheduler', () => {
     sched2.register(fakeJob([{ ok: true, items: 0 }]));
     await sched2.start();
     expect(sched2.snapshot()[0]!.totalItems).toBe(3);
+  });
+
+  it('records the claude usage metered inside the run, and its per-item rows', async () => {
+    const db = await tmpDb();
+    const sched = new JobScheduler(db, {});
+    const call = { calls: 1, turns: 2, tokensIn: 1000, tokensOut: 50, costUsd: 0.25 };
+    sched.register({
+      id: 'metered',
+      intervalMinutes: 60,
+      jitterMinutes: 0,
+      async run() {
+        addUsage(call);
+        addUsage(call);
+        return { ok: false, items: 1, message: 'one failed', itemLog: [
+          { key: 'A1', ok: true, ms: 1200, tokens: 1050 },
+          { key: 'B2', ok: false, error: 'vault down', ms: 300, tokens: 0 },
+        ] };
+      },
+    });
+    await sched.trigger('metered');
+    await vi.waitFor(() => expect(db.latestRuns(1)).toHaveLength(1));
+    const spend = db.spendSince('2000-01-01')['metered']!;
+    expect(spend).toMatchObject({ runs: 1, calls: 2, turns: 4, tokensIn: 2000, tokensOut: 100 });
+    expect(spend.costUsd).toBeCloseTo(0.5);
+    expect(spend.ms).toBeGreaterThanOrEqual(0);
+    expect(db.runItems(db.latestRuns(1)[0]!.id)).toEqual([
+      { key: 'A1', ok: true, ms: 1200, tokens: 1050 },
+      { key: 'B2', ok: false, error: 'vault down', ms: 300, tokens: 0 },
+    ]);
   });
 
   it('counts consecutive failures and resets on success; unknown job → false', async () => {

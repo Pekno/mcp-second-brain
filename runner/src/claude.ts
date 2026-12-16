@@ -4,6 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { log } from './log.js';
 import type { RunnerConfig } from './config.js';
 
@@ -187,7 +188,7 @@ export interface RunClaudeOptions {
 export function claudeArgs(prompt: string, model: string, opts: RunClaudeOptions = {}): string[] {
   const args = [
     '-p', prompt,
-    '--output-format', 'text',
+    '--output-format', 'json',
     '--setting-sources', '',
     '--strict-mcp-config',
     '--disable-slash-commands',
@@ -292,6 +293,68 @@ export async function writeBrainMcpConfig(cfg: BrainMcpConfig, fetchImpl: typeof
   return mcpConfigPath;
 }
 
+/** What a run spent. `costUsd` is the CLI's API-list-price estimate: notional on a subscription. */
+export interface ClaudeUsage {
+  calls: number;
+  turns: number;
+  tokensIn: number;
+  tokensOut: number;
+  costUsd: number;
+}
+
+export const emptyUsage = (): ClaudeUsage => ({ calls: 0, turns: 0, tokensIn: 0, tokensOut: 0, costUsd: 0 });
+
+/**
+ * Usage meters, nested: a job run holds one, a reel inside it another, and every claude call adds
+ * to all of them. Async-scoped so no job signature has to carry a meter through.
+ */
+const meters = new AsyncLocalStorage<ClaudeUsage[]>();
+
+/** Run `fn` with `usage` collecting every claude call inside it — filled in even when `fn` throws. */
+export function withUsage<T>(usage: ClaudeUsage, fn: () => Promise<T>): Promise<T> {
+  return meters.run([...(meters.getStore() ?? []), usage], fn);
+}
+
+/** Add one call's usage to every meter open around the caller. Exported for tests. */
+export function addUsage(u: ClaudeUsage): void {
+  for (const m of meters.getStore() ?? []) {
+    m.calls += u.calls;
+    m.turns += u.turns;
+    m.tokensIn += u.tokensIn;
+    m.tokensOut += u.tokensOut;
+    m.costUsd += u.costUsd;
+  }
+}
+
+const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+
+/**
+ * The CLI's `--output-format json` result (fields checked on 2.1.326): `result` is the final text,
+ * `is_error` flags a failed run, `modelUsage` has per-model tokens (helper models included, which
+ * `usage` leaves out). Not JSON, or another shape: the whole stdout is the text, with no usage —
+ * so a CLI that changes its output degrades to the old text mode instead of failing every run.
+ */
+export function parseClaudeOutput(stdout: string): { text: string; isError: boolean; usage?: ClaudeUsage } {
+  let j: Record<string, unknown>;
+  try {
+    j = JSON.parse(stdout) as Record<string, unknown>;
+  } catch {
+    return { text: stdout.trim(), isError: false };
+  }
+  if (!j || typeof j !== 'object' || j.type !== 'result') return { text: stdout.trim(), isError: false };
+  const models = Object.values((j.modelUsage ?? {}) as Record<string, Record<string, unknown>>);
+  const u = (j.usage ?? {}) as Record<string, unknown>;
+  const tokensIn = models.length
+    ? models.reduce((n, m) => n + num(m.inputTokens) + num(m.cacheReadInputTokens) + num(m.cacheCreationInputTokens), 0)
+    : num(u.input_tokens) + num(u.cache_read_input_tokens) + num(u.cache_creation_input_tokens);
+  const tokensOut = models.length ? models.reduce((n, m) => n + num(m.outputTokens), 0) : num(u.output_tokens);
+  return {
+    text: typeof j.result === 'string' ? j.result.trim() : '',
+    isError: j.is_error === true,
+    usage: { calls: 1, turns: num(j.num_turns), tokensIn, tokensOut, costUsd: num(j.total_cost_usd) },
+  };
+}
+
 /**
  * What actually went wrong, from a failed execFile. Both streams are included on purpose: the CLI
  * puts usage limits and auth failures on STDOUT, while STDERR carries benign warnings — so
@@ -306,7 +369,9 @@ export function describeClaudeFailure(
     : err.code !== undefined
       ? `exit ${err.code}`
       : '';
-  const detail = [status, err.stdout?.trim(), err.stderr?.trim()].filter(Boolean).join(' · ');
+  // A JSON stdout ends with the cause in `result`, past any useful truncation point: lift it out.
+  const out = err.stdout ? parseClaudeOutput(err.stdout).text : '';
+  const detail = [status, out, err.stderr?.trim()].filter(Boolean).join(' · ');
   return `claude failed: ${(detail || err.message).slice(0, 500)}`;
 }
 
@@ -337,11 +402,16 @@ export async function runClaude(
       // CLI to wait 3s and warn about it on every single run.
       run.child.stdin?.end();
       const { stdout } = await run;
-      const out = stdout.trim();
-      if (out) return out;
-      lastErr = 'claude exited 0 with empty output';
+      const out = parseClaudeOutput(stdout);
+      if (out.usage) addUsage(out.usage);
+      if (out.isError) lastErr = `claude reported an error: ${out.text.slice(0, 500)}`;
+      else if (out.text) return out.text;
+      else lastErr = 'claude exited 0 with empty output';
     } catch (e) {
-      lastErr = describeClaudeFailure(e as Parameters<typeof describeClaudeFailure>[0], timeoutMs);
+      const err = e as Parameters<typeof describeClaudeFailure>[0];
+      const spent = err.stdout ? parseClaudeOutput(err.stdout).usage : undefined;
+      if (spent) addUsage(spent);
+      lastErr = describeClaudeFailure(err, timeoutMs);
     }
     if (attempt < cfg.CLAUDE_ATTEMPTS) {
       const backoffMs = cfg.CLAUDE_BACKOFF_S * 1000 * 2 ** (attempt - 1);

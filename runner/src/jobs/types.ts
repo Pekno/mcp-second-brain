@@ -19,6 +19,17 @@ export interface JobResult {
    * ntfy on every run and folded into the stored message (../alerts.ts) — not for routine noise.
    */
   warnings?: string[];
+  /** One row per unit of work (a reel), failed ones included — stored as job_items. */
+  itemLog?: JobItem[];
+}
+
+export interface JobItem {
+  /** What the item is, e.g. the reel code. */
+  key: string;
+  ok: boolean;
+  error?: string;
+  ms: number;
+  tokens: number;
 }
 
 export interface Job {

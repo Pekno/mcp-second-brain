@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import Database from 'better-sqlite3';
 import { RunnerDb } from '../src/db.js';
 
 const tmpDb = async (): Promise<RunnerDb> =>
@@ -75,5 +76,20 @@ describe('RunnerDb', () => {
 
     db.importLegacyStatus(legacy); // second boot: no-op
     expect(db.jobStats('instagram-bookmarks').totalItems).toBe(7);
+  });
+
+  it('adds the telemetry columns to a job_runs table that predates them, keeping its rows', async () => {
+    const file = path.join(await fs.mkdtemp(path.join(os.tmpdir(), 'runner-db-')), 'runner.db');
+    const old = new Database(file);
+    old.exec(`CREATE TABLE job_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, job TEXT NOT NULL, at TEXT NOT NULL,
+      ok INTEGER NOT NULL, items INTEGER NOT NULL DEFAULT 0, message TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '[]');
+      INSERT INTO job_runs (job, at, ok, items) VALUES ('j', '2026-12-01T00:00:00Z', 1, 4);`);
+    old.close();
+    const db = new RunnerDb(file);
+    db.recordRun('j', '2026-12-02T00:00:00Z', { ok: true, items: 1 }, { ms: 900, calls: 1, turns: 1, tokensIn: 7, tokensOut: 3, costUsd: 0 });
+    expect(db.jobStats('j').totalItems).toBe(5);
+    expect(db.spendSince('2026-11-01')['j']).toMatchObject({ runs: 2, ms: 900, tokensIn: 7 });
+    expect(db.spendSince('2026-12-02')['j']).toMatchObject({ runs: 1 });
+    db.close();
   });
 });

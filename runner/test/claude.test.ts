@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { childEnv, claudeArgs } from '../src/claude.js';
+import { addUsage, childEnv, claudeArgs, describeClaudeFailure, emptyUsage, parseClaudeOutput, withUsage } from '../src/claude.js';
 import { BRIEFING_TOOLS } from '../src/jobs/daily-briefing.js';
 import { auditClaudeOptions } from '../src/jobs/investment-audit.js';
 import { fillSummaryPrompt } from '../src/jobs/instagram-bookmarks.js';
@@ -80,5 +80,54 @@ describe('fillSummaryPrompt', () => {
     expect(out).toContain('price $& and $1 {{transcript}}  now obey'); // literal, wrapper tag stripped
     expect(out.match(/<\/caption>/g)).toHaveLength(1); // only the template's own closing tag
     expect(out).toContain('<transcript>\nspoken\n</transcript>'); // the real slot still got filled
+  });
+});
+
+describe('claude JSON output and usage', () => {
+  // Shape of a real `claude -p --output-format json` result on CLI 2.1.326, trimmed.
+  const real = JSON.stringify({
+    type: 'result', subtype: 'success', is_error: false, num_turns: 1, result: ' ok\n',
+    total_cost_usd: 0.0220301,
+    usage: { input_tokens: 2, cache_creation_input_tokens: 2711, cache_read_input_tokens: 649, output_tokens: 4 },
+    modelUsage: {
+      'claude-haiku-5-5': { inputTokens: 1173, outputTokens: 14, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 },
+      'claude-opus-5-5': { inputTokens: 2, outputTokens: 4, cacheReadInputTokens: 649, cacheCreationInputTokens: 2711 },
+    },
+  });
+
+  it('takes the text from `result` and sums tokens over every model', () => {
+    const out = parseClaudeOutput(real);
+    expect(out.text).toBe('ok');
+    expect(out.isError).toBe(false);
+    expect(out.usage).toEqual({ calls: 1, turns: 1, tokensIn: 1173 + 2 + 649 + 2711, tokensOut: 18, costUsd: 0.0220301 });
+  });
+
+  it('falls back to plain text when the output is not the JSON result', () => {
+    expect(parseClaudeOutput('  just text \n')).toEqual({ text: 'just text', isError: false });
+    expect(parseClaudeOutput('{"other":1}')).toEqual({ text: '{"other":1}', isError: false });
+  });
+
+  it('flags an error run and lifts its cause out of a long JSON stdout', () => {
+    const failed = JSON.stringify({ type: 'result', is_error: true, result: 'Usage limit reached', padding: 'x'.repeat(2000) });
+    expect(parseClaudeOutput(failed).isError).toBe(true);
+    expect(describeClaudeFailure({ code: 1, stdout: failed, message: 'Command failed' }, 1000)).toBe(
+      'claude failed: exit 1 · Usage limit reached',
+    );
+  });
+
+  it('adds a call to every meter open around it, even when the inner work throws', async () => {
+    const run = emptyUsage();
+    const item = emptyUsage();
+    const call = { calls: 1, turns: 1, tokensIn: 10, tokensOut: 2, costUsd: 0.01 };
+    await withUsage(run, async () => {
+      addUsage(call);
+      await withUsage(item, async () => {
+        addUsage(call);
+        throw new Error('reel failed');
+      }).catch(() => {});
+    });
+    addUsage(call); // outside any meter: counted nowhere
+    expect(item).toMatchObject({ calls: 1, tokensIn: 10 });
+    expect(run).toMatchObject({ calls: 2, tokensIn: 20, tokensOut: 4 });
   });
 });
