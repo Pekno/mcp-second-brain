@@ -22,5 +22,6 @@ window.matchMedia = ((query: string) => ({
 afterEach(() => {
   cleanup();
   sessionStorage.clear();
+  localStorage.clear();
   vi.unstubAllGlobals();
 });

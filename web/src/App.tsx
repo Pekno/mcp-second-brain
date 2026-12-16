@@ -5,7 +5,8 @@ import { Rail } from './Rail';
 import { Splash, LOGO_TARGET, markSplashSeen, shouldSplash } from './Splash';
 import { useRoute } from './router';
 import { AgendaScreen } from './screens/Agenda';
-import { GraphScreen, VeilleScreen } from './screens/Placeholder';
+import { GraphScreen } from './screens/Placeholder';
+import { VeilleScreen } from './screens/Veille';
 
 function Screen({ route }: { route: string }) {
   if (route === '/agenda') return <AgendaScreen />;
@@ -21,7 +22,7 @@ function Dashboard() {
   return (
     <div className="min-h-screen pl-28 pr-6 py-8">
       <Rail route={route} runner={me?.runner === true} />
-      <div className="relative mx-auto max-w-4xl">
+      <div className={`relative mx-auto ${route === '/' ? 'max-w-6xl' : 'max-w-4xl'}`}>
         <AnimatePresence mode="popLayout" initial={false}>
           {/* Old page blurs and fades while the new one enters (~0.4 s). */}
           <motion.main

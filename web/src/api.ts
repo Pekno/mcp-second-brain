@@ -57,3 +57,43 @@ export function safeHttpUrl(uri: string): string | null {
     return null;
   }
 }
+
+export const VEILLE_CATEGORIES = ['ai-agents', 'dev-tools', 'self-hosting', 'web-design', 'finance', 'home', 'other'] as const;
+export type VeilleCategory = (typeof VEILLE_CATEGORIES)[number];
+
+export interface VeilleCard {
+  path: string;
+  title: string;
+  description: string;
+  ideas: string[];
+  worthKnowing: string[];
+  tags: string[];
+  category: VeilleCategory;
+  categorySource: 'frontmatter' | 'tags';
+  author: string;
+  saved: string;
+  source: string | null;
+  code: string | null;
+  captionOnly: boolean;
+  media: { video: string; still: string } | null;
+}
+
+export interface VeillePage {
+  cards: VeilleCard[];
+  nextCursor: string | null;
+}
+
+export interface VeilleCounts {
+  total: number;
+  categories: Record<string, number>;
+}
+
+export const fetchVeille = (cursor: string | null, category: string | null) => {
+  const q = new URLSearchParams();
+  if (cursor) q.set('cursor', cursor);
+  if (category) q.set('category', category);
+  return getJson<VeillePage>(`/ui/api/veille?${q}`);
+};
+
+/** `/ui/media/<vault path>` — each segment encoded, the slashes kept. */
+export const mediaUrl = (vaultPath: string) => `/ui/media/${vaultPath.split('/').map(encodeURIComponent).join('/')}`;

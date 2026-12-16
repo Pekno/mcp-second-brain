@@ -1,0 +1,73 @@
+import { describe, it, expect, vi } from 'vitest';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { renderInline } from './inline-md';
+import { VeilleScreen } from './screens/Veille';
+import type { VeilleCard } from './api';
+
+const card = (o: Partial<VeilleCard> = {}): VeilleCard => ({
+  path: 'Bookmarks/Instagram/2026-12-01_a.md', title: 'Titre A', description: 'Une ligne', ideas: ['faire **ça**'], worthKnowing: [],
+  tags: ['dev'], category: 'dev-tools', categorySource: 'frontmatter', author: 'bob', saved: '2026-12-01',
+  source: 'https://www.instagram.com/reel/a/', code: 'a', captionOnly: false,
+  media: { video: 'Bookmarks/Instagram/media/a.mp4', still: 'Bookmarks/Instagram/media/a.jpg' }, ...o,
+});
+
+function stub(cards: VeilleCard[]) {
+  vi.stubGlobal('fetch', async (url: string) =>
+    new Response(JSON.stringify(url.includes('/counts') ? { total: cards.length, categories: { 'dev-tools': cards.length } } : { cards, nextCursor: null })),
+  );
+}
+
+describe('inline renderer', () => {
+  it('renders bold, italic, code and http links', () => {
+    const { container } = render(<p>{renderInline('a **b** *c* `d` [e](https://x.org)')}</p>);
+    expect(container.querySelector('strong')?.textContent).toBe('b');
+    expect(container.querySelector('em')?.textContent).toBe('c');
+    expect(container.querySelector('code')?.textContent).toBe('d');
+    expect(container.querySelector('a')?.getAttribute('href')).toBe('https://x.org/');
+  });
+
+  it('never produces HTML or a javascript: link', () => {
+    const { container } = render(<p>{renderInline('<script>alert(1)</script> [x](javascript:alert(1)) <b>y</b>')}</p>);
+    expect(container.querySelector('script')).toBeNull();
+    expect(container.querySelector('b')).toBeNull();
+    expect(container.querySelector('a')).toBeNull();
+    expect(container.textContent).toContain('<script>alert(1)</script>');
+  });
+});
+
+describe('veille screen', () => {
+  it('shows a fallback band without a still and a caption badge', async () => {
+    stub([card({ media: null, captionOnly: true })]);
+    render(<VeilleScreen />);
+    await waitFor(() => expect(screen.getByText('Titre A')).toBeTruthy());
+    expect(screen.getByTestId('fallback-band')).toBeTruthy();
+    expect(screen.getByText('résumé tiré de la légende')).toBeTruthy();
+  });
+
+  it('requests the video only when the detail opens, and never links a javascript: source', async () => {
+    stub([card({ source: 'javascript:alert(1)', ideas: ['lien [x](javascript:alert(1)) et <script>y</script>'] })]);
+    const { container } = render(<VeilleScreen />);
+    await waitFor(() => screen.getByText('Titre A'));
+    expect(container.querySelector('video')).toBeNull();
+    expect(container.querySelector('img')?.getAttribute('src')).toBe('/ui/media/Bookmarks/Instagram/media/a.jpg');
+    fireEvent.click(screen.getByRole('button', { name: 'Titre A' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.querySelector('video')?.getAttribute('src')).toBe('/ui/media/Bookmarks/Instagram/media/a.mp4');
+    expect(dialog.querySelector('a')).toBeNull();
+    expect(dialog.querySelector('script')).toBeNull();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('remembers what was read across mounts', async () => {
+    stub([card()]);
+    const first = render(<VeilleScreen />);
+    await waitFor(() => screen.getByText('Titre A'));
+    expect(screen.queryByText('vu')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Titre A' }));
+    expect(JSON.parse(localStorage.getItem('veille-seen')!)).toEqual(['Bookmarks/Instagram/2026-12-01_a.md']);
+    first.unmount();
+    render(<VeilleScreen />);
+    await waitFor(() => expect(screen.getByText('vu')).toBeTruthy());
+  });
+});
