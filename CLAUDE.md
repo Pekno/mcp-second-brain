@@ -16,7 +16,7 @@ acceptance criteria). When behavior is ambiguous, the TDD wins.
 
 ```bash
 npm run typecheck   # tsc --noEmit, strict — run after any change
-npm test            # vitest run (188 tests)
+npm test            # vitest run
 npm run test:watch
 npm run build       # emits to dist/src/** and dist/test/**
 npm run dev         # tsx src/index.ts (no build)
@@ -116,6 +116,18 @@ In short:
 
 - **The runner carries a copy of `src/brain/tags.ts`** in `runner/src/shared/` (its Docker image builds from `runner/` alone). The brain files are the source: edit them, then run `npm run sync:runner-shared`; `test/runner-shared.test.ts` fails on a stale copy.
 
+- **Tools appear only with their adapter.** A source-specific tool sets `available` in its factory
+  (`ToolDef.available`, computed from `ctx.registry`); `createServer` skips it when false. The registry
+  is the scope-filtered one, so a managed connection that routes no runner topic never sees the portfolio
+  tools. The snapshot test registers every adapter so all tools stay covered.
+- **Personas are short topic rules, capped and versioned.** Own text ≤ 1,200 chars (store-enforced);
+  `update_topic` needs `confirm: true` to replace a non-empty persona; the old text goes to
+  `persona_history` (kept on `delete_topic`, it is the recovery copy).
+- **Vault lint** ([`src/brain/lint.ts`](src/brain/lint.ts), pure) runs through `core.vaultHealth`: on
+  Mondays the digest adds one line of changed counts (snapshots in `lint_snapshots`), and `/ui/api/health`
+  serves the full report to unscoped sessions only. Stale notes (`status` obsolete/archived, past
+  `valid_until`, or `superseded_by` set) are flagged `meta.stale` and sorted last by search; `review_by`
+  is an agenda item.
 - **The SQLite schema is inlined** as `SCHEMA_SQL` in [`src/brain/taxonomy/store.ts`](src/brain/taxonomy/store.ts)
   — a string, not a `.sql` file, because `tsc` does not copy non-TS files into `dist` (a separate
   schema file would not be readable at runtime). Change the inlined constant when you change the schema.
