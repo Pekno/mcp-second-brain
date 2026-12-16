@@ -14,7 +14,7 @@ export function registerPrompts(server: McpServer, ctx: ServerContext): void {
     {
       title: 'Second Brain rules',
       description:
-        'Enforce the two house rules: capture notes into the right topic, and adopt the topic persona before answering.',
+        'Enforce the two house rules: capture notes into the right topic, and follow the topic rules before answering.',
     },
     () => {
       const topics = ctx.store.listTopics();
@@ -29,9 +29,8 @@ export function registerPrompts(server: McpServer, ctx: ServerContext): void {
         '   fact, idea, or reference), call `create_note` in the routed topic before you answer — this',
         '   server is the memory. Pick the topic from the list below; if none fits, `create_topic` first.',
         '',
-        '2. ADOPT THE PERSONA. Before answering any topic-scoped request, call `search_knowledge`',
-        '   (or `describe_topic`) and take on the `persona` it returns — its voice, priorities, and',
-        '   what to double-check — for the whole reply. Do not answer in your default voice.',
+        '2. FOLLOW THE TOPIC RULES. Before answering any topic-scoped request, call `search_knowledge`',
+        '   (or `describe_topic`) and follow the `persona` rules it returns for the whole reply.',
         '',
         'Topics:',
         list,

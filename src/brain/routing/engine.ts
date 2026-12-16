@@ -10,7 +10,7 @@ export interface SearchKnowledgeResult {
   /** Which topics/sources were queried — transparency even when a source is down. */
   routed_to: { topic: string; sources: string[] }[];
   warnings: string[];
-  /** Persona of the top resolved topic — the agent MUST adopt it before answering (in-band delivery). */
+  /** Persona of the top resolved topic — the agent must follow it before answering (in-band delivery). */
   persona?: string;
 }
 
@@ -66,7 +66,7 @@ export async function searchKnowledge(
   const resolved = resolveTopics(ctx, query, topic);
   const warnings: string[] = [];
   const routed_to: SearchKnowledgeResult['routed_to'] = [];
-  // Persona of the top-scoring resolved topic, delivered in-band so the agent adopts it. Layered
+  // Persona of the top-scoring resolved topic, delivered in-band so the agent follows it. Layered
   // root→leaf across the topic's lineage (e.g. Developer + Project + Project_A for a sub-topic).
   const persona = resolved[0] ? (ctx.store.layeredPersona(resolved[0].slug) ?? undefined) : undefined;
 

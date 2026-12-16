@@ -4,6 +4,7 @@ import type { ToolDef, ToolFactory } from './types.js';
 import { ok, fail, guard } from './types.js';
 import { scaffoldTopic, unscaffoldTopic } from '../../brain/taxonomy/scaffold.js';
 import { normalizeTag } from '../../brain/tags.js';
+import { PERSONA_MAX } from '../../brain/taxonomy/store.js';
 
 /** Canonicalize a tags patch, dropping empties; undefined stays undefined (no change on update). */
 function normTags(tags: string[] | undefined): string[] | undefined {
@@ -46,7 +47,7 @@ export const describeTopic: ToolFactory = (ctx: ServerContext): ToolDef => ({
       const topic = ctx.store.getTopic(slug);
       if (!topic) return fail('unknown_topic', `Topic '${slug}' not found`);
       // Surface the *effective* (lineage-folded) sensitivity and the layered persona the agent should
-      // actually adopt — these differ from the raw row fields for a sub-topic.
+      // actually follow — these differ from the raw row fields for a sub-topic.
       return ok({
         ...topic,
         effective_sensitivity: ctx.store.effectiveSensitivity(slug),
@@ -67,8 +68,8 @@ export const createTopic: ToolFactory = (ctx: ServerContext): ToolDef => ({
       'Paperless gets `sources.paperless.tags = tags`); only pass an explicit `sources.paperless.tags` ' +
       'to override — do NOT set it to the slug. Call `list_tags` first and REUSE existing tag names so ' +
       'the topic routes to documents that are already tagged. ' +
-      'Draft a 2-4 sentence `persona` for this ' +
-      'domain (voice, priorities, what to double-check, how to cite) — if omitted, a template is used. ' +
+      'Draft the `persona` (max 1200 chars): 3 to 8 short rules that change behaviour in this topic, plus ' +
+      'pointers to guide notes — if omitted, a template is used. ' +
       'After creating, use `scan_vault` and `search_knowledge` to find existing notes that belong here, ' +
       'then `tag_resource` (add the topic tags) or `move_note` (re-file into the folder) to reclassify them. ' +
       'For a sub-topic, use a slug-path like `projects/side-app` (the parent must already exist): it ' +
@@ -87,8 +88,9 @@ export const createTopic: ToolFactory = (ctx: ServerContext): ToolDef => ({
       sources: z.record(z.unknown()).optional(),
       persona: z
         .string()
+        .max(PERSONA_MAX)
         .optional()
-        .describe('Domain persona the agent adopts here; draft one if you can, else a template is used'),
+        .describe('Topic rules the agent follows here (3 to 8 short rules + guide-note pointers); else a template is used'),
       tags: z
         .array(z.string())
         .optional()
@@ -115,7 +117,8 @@ export const updateTopic: ToolFactory = (ctx: ServerContext): ToolDef => ({
   config: {
     title: 'Update topic',
     description:
-      'Patch an existing topic (label, routes_when, sensitivity, sources, persona, tags). ' +
+      'Patch an existing topic (label, routes_when, sensitivity, sources, persona, tags). Replacing an ' +
+      'existing `persona` (max 1200 chars) requires `confirm: true`; the old text is kept in history. ' +
       'To LINK a source to this topic, set its `sources` slice — do NOT create a note for it. ' +
       'GitHub repos: `sources: { github: { repos: ["owner/repo", ...] } }`. ' +
       'Paperless: `sources: { paperless: { tags: [...], doc_types: [...], correspondents: [...] } }`. ' +
@@ -128,14 +131,23 @@ export const updateTopic: ToolFactory = (ctx: ServerContext): ToolDef => ({
       routes_when: z.string().optional(),
       sensitivity: z.enum(['normal', 'high']).optional(),
       sources: z.record(z.unknown()).optional(),
-      persona: z.string().optional().describe('Replace the topic persona'),
+      persona: z.string().max(PERSONA_MAX).optional().describe('Replace the topic rules'),
       tags: z.array(z.string()).optional().describe('Replace the topic canonical tags'),
+      confirm: z.boolean().default(false).describe('Must be true to replace an existing persona'),
     },
   },
   handler: (args) =>
     guard(async () => {
       const slug = String(args.slug);
-      if (!ctx.store.hasTopic(slug)) return fail('unknown_topic', `Topic '${slug}' not found`);
+      const existing = ctx.store.getTopic(slug);
+      if (!existing) return fail('unknown_topic', `Topic '${slug}' not found`);
+      const newPersona = args.persona as string | undefined;
+      if (newPersona !== undefined && existing.persona?.trim() && newPersona !== existing.persona && args.confirm !== true) {
+        return fail(
+          'confirmation_required',
+          `Topic '${slug}' already has a persona (${existing.persona.length} chars); replacing it requires confirm: true`,
+        );
+      }
       const updated = ctx.store.updateTopic(
         slug,
         {

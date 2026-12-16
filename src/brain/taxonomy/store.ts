@@ -17,7 +17,24 @@ CREATE TABLE IF NOT EXISTS topics (
   created_at  TEXT NOT NULL,
   updated_at  TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS persona_history (
+  id          INTEGER PRIMARY KEY,
+  slug        TEXT NOT NULL,
+  persona     TEXT NOT NULL,
+  replaced_at TEXT NOT NULL
+);
 `;
+
+/** Max length of a topic's own persona on new writes (stored longer ones still load). */
+export const PERSONA_MAX = 1200;
+
+function checkPersona(persona: string | undefined): void {
+  if (persona !== undefined && persona.length > PERSONA_MAX) {
+    throw Object.assign(new Error(`persona is ${persona.length} chars; the limit is ${PERSONA_MAX}`), {
+      code: 'persona_too_long',
+    });
+  }
+}
 
 export const sensitivitySchema = z.enum(['normal', 'high']);
 export type Sensitivity = z.infer<typeof sensitivitySchema>;
@@ -45,7 +62,7 @@ export interface Topic {
   routes_when: string | null;
   sensitivity: Sensitivity;
   sources: Record<string, unknown>;
-  /** Domain persona the agent adopts when working in this topic (free text; may be null). */
+  /** Topic rules the agent follows when working in this topic (free text; may be null). */
   persona: string | null;
   /** Canonical, platform-neutral tags; each adapter projects them into its own namespace. */
   tags: string[];
@@ -229,6 +246,7 @@ export class TopicStore {
 
   /** Insert a topic. `now` is injected for testability (no clock in the store). */
   createTopic(input: CreateTopicInput, now: string): Topic {
+    checkPersona(input.persona);
     if (!this.visible(input.slug)) {
       throw new Error(`Topic '${input.slug}' is outside this connection's topic scope`);
     }
@@ -268,21 +286,32 @@ export class TopicStore {
     if (!existing) throw new Error(`Topic '${slug}' not found`);
     const sources = patch.sources ?? existing.sources;
     if (patch.sources) this.validateSources(patch.sources);
-    this.db
-      .prepare(
-        `UPDATE topics SET label=@label, routes_when=@routes_when, sensitivity=@sensitivity,
-         sources=@sources, persona=@persona, tags=@tags, updated_at=@updated_at WHERE slug=@slug`,
-      )
-      .run({
-        slug,
-        label: patch.label ?? existing.label,
-        routes_when: patch.routes_when ?? existing.routes_when,
-        sensitivity: patch.sensitivity ?? existing.sensitivity,
-        sources: JSON.stringify(sources),
-        persona: patch.persona ?? existing.persona,
-        tags: JSON.stringify(patch.tags ?? existing.tags),
-        updated_at: now,
-      });
+    checkPersona(patch.persona);
+    const replaced =
+      patch.persona !== undefined && !!existing.persona?.trim() && patch.persona !== existing.persona;
+    // Same transaction as the update, so the old persona is never logged without being replaced.
+    this.db.transaction(() => {
+      if (replaced) {
+        this.db
+          .prepare('INSERT INTO persona_history (slug, persona, replaced_at) VALUES (?, ?, ?)')
+          .run(slug, existing.persona, now);
+      }
+      this.db
+        .prepare(
+          `UPDATE topics SET label=@label, routes_when=@routes_when, sensitivity=@sensitivity,
+           sources=@sources, persona=@persona, tags=@tags, updated_at=@updated_at WHERE slug=@slug`,
+        )
+        .run({
+          slug,
+          label: patch.label ?? existing.label,
+          routes_when: patch.routes_when ?? existing.routes_when,
+          sensitivity: patch.sensitivity ?? existing.sensitivity,
+          sources: JSON.stringify(sources),
+          persona: patch.persona ?? existing.persona,
+          tags: JSON.stringify(patch.tags ?? existing.tags),
+          updated_at: now,
+        });
+    })();
     return this.getTopic(slug)!;
   }
 

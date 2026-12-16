@@ -30,12 +30,13 @@ there.
 
 ### Per-topic routing and persona
 
-Each topic carries a **persona** — a short domain prompt (voice, priorities, what to double-check,
-how to cite) that the agent adopts when working in that domain. A finance query gets "be exact with
-figures, cite the source invoice, stay conservative"; a health query gets "be careful, never
+Each topic carries a **persona** — a short list of rules (3 to 8, at most 1,200 characters, plus
+pointers to guide notes) that the agent follows when working in that domain. A finance query gets "be
+exact with figures, cite the source invoice, stay conservative"; a health query gets "be careful, never
 speculate clinically, keep it local." The persona is delivered **in-band**: it rides along in every
-`search_knowledge` result (and `describe_topic`), and the server `instructions` mandate that the
-agent adopt it before answering. (Personas are advisory by MCP nature — the hard guarantees below
+`search_knowledge` result (and `describe_topic`), and the server `instructions` tell the agent to
+follow it before answering. Replacing an existing persona needs `confirm: true` and the old text is
+kept in history. (Personas are advisory by MCP nature — the hard guarantees below
 live in code.)
 
 Alongside the persona, each topic also defines:
@@ -175,7 +176,7 @@ adding one is in [`docs/adding-an-adapter.md`](docs/adding-an-adapter.md).
   vault root; refuses a topic that still has sub-topics)
 
 The routing map and the persona mandate are rendered into the MCP server `instructions` at startup,
-so a connecting agent gets routing guidance and is told to adopt each topic's persona before answering.
+so a connecting agent gets routing guidance and is told to follow each topic's persona rules before answering.
 
 ---
 
