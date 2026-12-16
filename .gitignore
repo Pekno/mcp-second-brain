@@ -11,3 +11,6 @@ CLAUDE.local.md
 coverage/
 *.log
 .DS_Store
+
+web/node_modules/
+web/dist/

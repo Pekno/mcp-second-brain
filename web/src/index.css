@@ -1,0 +1,55 @@
+@import 'tailwindcss';
+@import '@fontsource/instrument-serif/latin-400-italic.css';
+
+/* Manrope (OFL), latin subset only: the full package ships every script as extra files. */
+@font-face {
+  font-family: 'Manrope Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 800;
+  src: url('../node_modules/@fontsource-variable/manrope/files/manrope-latin-wght-normal.woff2') format('woff2-variations');
+}
+
+@theme {
+  --font-sans: 'Manrope Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-serif: 'Instrument Serif', ui-serif, Georgia, serif;
+  --color-forest-950: #0a2a1f;
+  --color-forest-900: #0f3d2e;
+  --color-forest-700: #1d5a45;
+  --color-mint-100: #e3f7ec;
+  --color-mint-300: #bff0d4;
+  --color-mint-500: #7fd9a6;
+  --color-peach-100: #fff0e6;
+  --color-peach-300: #ffd3b8;
+  --color-peach-500: #f4a77c;
+  --radius-card: 1.75rem;
+  --shadow-card: 0 10px 40px -12px rgb(15 61 46 / 0.25);
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+}
+body {
+  font-family: var(--font-sans);
+  color: var(--color-forest-950);
+  background: linear-gradient(135deg, #d6f3e3 0%, #f5f1e6 52%, #fcd9c3 100%) fixed;
+}
+
+/* The one glass card: screens say `glass-card`, never repeat the recipe. Opaque enough (85%) for text contrast. */
+@utility glass-card {
+  background: rgb(255 255 255 / 0.85);
+  border: 1px solid rgb(255 255 255 / 0.7);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+}
+
+/* Large thin numbers. */
+@utility big-number {
+  font-weight: 200;
+  font-size: 3.5rem;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
