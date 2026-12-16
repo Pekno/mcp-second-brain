@@ -97,3 +97,27 @@ export const fetchVeille = (cursor: string | null, category: string | null) => {
 
 /** `/ui/media/<vault path>` — each segment encoded, the slashes kept. */
 export const mediaUrl = (vaultPath: string) => `/ui/media/${vaultPath.split('/').map(encodeURIComponent).join('/')}`;
+
+/** Keep the page's query string (e.g. ?scope=work) on a data call, so a narrowed view stays narrowed. */
+export const withScope = (path: string) => path + window.location.search;
+
+export interface TopicSourceResult {
+  adapterId: string;
+  available: boolean;
+  gated?: boolean;
+  count?: number;
+  capped?: boolean;
+  items?: { title: string; uri: string; excerpt: string }[];
+  filter?: unknown;
+  warning?: string;
+}
+
+export interface TopicResources {
+  slug: string;
+  label: string;
+  sensitivity: string;
+  persona: string | null;
+  routes_when: string | null;
+  tags: string[];
+  sources: TopicSourceResult[];
+}

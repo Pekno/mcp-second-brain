@@ -1,0 +1,258 @@
+import type { ReactNode } from 'react';
+import { safeHttpUrl, useApi, withScope, type AgendaItem, type AgendaView, type TopicResources, type TopicSourceResult } from '../api';
+import { parentSlug, type GraphModel, type SimNode } from './engine';
+
+// Presentation copy for the known adapters. UI-only: the brain stays source-agnostic, an unknown id gets a generic label.
+const ADAPTER_META: Record<string, { label: string; unit: string; desc: string }> = {
+  obsidian: { label: 'Obsidian', unit: 'notes', desc: 'Vos notes, lues et écrites via la Local REST API. La seule source en écriture; les conventions sont appliquées à chaque écriture.' },
+  paperless: { label: 'Paperless', unit: 'documents', desc: 'Documents, en lecture et pose de tags. Bloqué pour les sujets à sensibilité haute.' },
+  github: { label: 'GitHub', unit: 'éléments', desc: 'Dépôts et jalons, en lecture. Bloqué pour les sujets à sensibilité haute.' },
+  immich: { label: 'Immich', unit: 'photos', desc: 'Photos, en lecture et pose de tags. Bloqué pour les sujets à sensibilité haute.' },
+  runner: { label: 'Portefeuille', unit: 'lignes', desc: 'Portefeuille du runner, en lecture; service interne au même stack.' },
+};
+const ameta = (id: string) => ADAPTER_META[id] ?? { label: id.charAt(0).toUpperCase() + id.slice(1), unit: 'éléments', desc: 'Lecture via son API.' };
+
+/** An agenda item belongs to a topic, or to any of its descendants (mirrors the brain's lineage narrowing). */
+export function agendaItemsFor(items: AgendaItem[], slug: string | null): AgendaItem[] {
+  if (!slug) return items;
+  return items.filter((it) => it.domain.some((d) => d === slug || d.startsWith(`${slug}/`)));
+}
+
+const label = 'text-xs font-semibold uppercase tracking-widest text-forest-700/70';
+const box = 'rounded-2xl bg-white/70 border border-forest-900/10';
+
+function Dot({ external }: { external: boolean }) {
+  return <span className={`inline-block h-2.5 w-2.5 shrink-0 rounded-full ${external ? 'bg-peach-500' : 'bg-mint-500'}`} />;
+}
+
+/** Link only when the uri is http(s); anything else (vault path, javascript:, data:) stays plain text. */
+function Uri({ uri, children, className = '' }: { uri: string; children?: ReactNode; className?: string }) {
+  const url = safeHttpUrl(uri);
+  return url ? (
+    <a href={url} target="_blank" rel="noopener noreferrer" className={`text-forest-700 underline ${className}`}>
+      {children ?? uri} ↗
+    </a>
+  ) : (
+    <span className={`break-all text-forest-700/70 ${className}`}>{children ?? uri}</span>
+  );
+}
+
+function Pill({ node, onSelect }: { node: SimNode; onSelect: (id: string) => void }) {
+  return (
+    <button type="button" onClick={() => onSelect(node.id)} className={`${box} cursor-pointer px-3 py-1 text-sm font-semibold hover:bg-mint-100`}>
+      {node.label}
+    </button>
+  );
+}
+
+function AgendaList({ items, model, onSelect }: { items: AgendaItem[]; model: GraphModel; onSelect: (id: string) => void }) {
+  return (
+    <ul className={`${box} divide-y divide-forest-900/10 px-3`}>
+      {items.map((it, i) => {
+        const slug = it.domain[0];
+        const target = slug && model.topicSlug[slug] ? model.topicSlug[slug] : null;
+        const when = (it.daysUntil < 0 ? `J+${-it.daysUntil}` : it.daysUntil === 0 ? 'aujourd’hui' : `dans ${it.daysUntil} j`) + (it.time ? ` · ${it.time}` : '');
+        const external = model.byId[`adapter:${it.source}`]?.external ?? true;
+        return (
+          <li key={`${it.uri}${i}`} className="flex items-baseline gap-2 py-2 text-sm">
+            <Dot external={external} />
+            <div className="min-w-0 flex-1">
+              {target ? (
+                <button type="button" onClick={() => onSelect(target.id)} className="text-left font-medium hover:underline">
+                  {it.text}{it.high ? ' 🔒' : ''}
+                </button>
+              ) : (
+                <p className="font-medium">{it.text}{it.high ? ' 🔒' : ''}</p>
+              )}
+              <Uri uri={it.uri} className="block text-xs" />
+            </div>
+            <span className={`shrink-0 text-xs font-semibold ${it.daysUntil < 0 ? 'text-peach-500' : 'text-forest-700'}`}>{when}</span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="mt-5">
+      <p className={`${label} mb-2`}>{title}</p>
+      {children}
+    </div>
+  );
+}
+
+export function SourceCard({ s, model }: { s: TopicSourceResult; model: GraphModel }) {
+  const md = ameta(s.adapterId);
+  const external = model.byId[`adapter:${s.adapterId}`]?.external ?? true;
+  const meta = !s.available ? 'non configuré' : s.gated ? 'bloqué 🔒' : s.warning ? 'indisponible' : `${s.count ?? 0}${s.capped ? '+' : ''} ${md.unit}`;
+  return (
+    <div className={`${box} mb-3 overflow-hidden`}>
+      <div className="flex items-center gap-2 border-b border-forest-900/10 px-3 py-2.5">
+        <Dot external={external} />
+        <span className="font-semibold">{md.label}</span>
+        <span className="ml-auto text-xs text-forest-700">{meta}</span>
+      </div>
+      {s.warning && <p className="px-3 py-2 text-xs text-forest-700">{s.warning}</p>}
+      {!s.warning && s.items && s.items.length > 0 && (
+        <ul className="px-2 py-1">
+          {s.items.map((it, i) => (
+            <li key={`${it.uri}${i}`} className="px-1 py-1.5 text-sm">
+              <Uri uri={it.uri} className="font-medium">{it.title}</Uri>
+              {!safeHttpUrl(it.uri) && <p className="break-all text-xs text-forest-700/70">{it.uri}</p>}
+              {it.excerpt && <p className="mt-0.5 text-xs text-forest-950/60">{it.excerpt}</p>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {!s.warning && s.available && !s.gated && !(s.items && s.items.length > 0) && (
+        <p className="px-3 py-2 text-xs text-forest-700">
+          Aucun résultat{s.filter && Object.keys(s.filter as object).length ? ` (filtre : ${JSON.stringify(s.filter)})` : ''}.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function Head({ kicker, title, tone = '' }: { kicker: string; title: string; tone?: string }) {
+  return (
+    <>
+      <p className="text-xs font-semibold text-forest-700/70">{kicker}</p>
+      <h2 className={`mt-1 text-2xl font-semibold leading-tight ${tone}`}>{title}</h2>
+    </>
+  );
+}
+
+const badge = (cls: string, text: string) => <span className={`mt-3 inline-block rounded-full px-3 py-0.5 text-xs font-semibold ${cls}`}>{text}</span>;
+
+export function TopicPanel({ node, model, agenda, onSelect }: { node: SimNode; model: GraphModel; agenda: AgendaItem[]; onSelect: (id: string) => void }) {
+  const { data, error } = useApi<TopicResources | { error: string }>(withScope(`/ui/api/topic/${encodeURIComponent(node.slug)}`));
+  const t = data && !('error' in data) ? data : null;
+  const subs = model.nodes.filter((x) => x.type === 'topic' && x.sub && parentSlug(x.slug) === node.slug);
+  const ag = agendaItemsFor(agenda, node.slug);
+  return (
+    <div>
+      <Head kicker={node.slug} title={`${node.high ? '🔒 ' : ''}${node.label}`} />
+      {node.high ? badge('bg-peach-300 text-forest-950', 'sensibilité haute · local uniquement') : badge('bg-mint-300 text-forest-950', 'normal')}
+      {!data && !error && <p className="mt-5 text-sm text-forest-700">Chargement…</p>}
+      {(error || (data && 'error' in data)) && <p role="alert" className="mt-5 text-sm">{error ?? (data as { error: string }).error}</p>}
+      {t && (
+        <>
+          {t.persona && (
+            <Section title="Persona">
+              <p className="border-l-4 border-mint-500 pl-3 text-sm italic leading-relaxed">{t.persona}</p>
+            </Section>
+          )}
+          {t.routes_when && (
+            <Section title="Routé quand">
+              <p className="text-sm text-forest-950/70">{t.routes_when}</p>
+            </Section>
+          )}
+          {t.tags.length > 0 && (
+            <Section title="Tags canoniques">
+              <div className="flex flex-wrap gap-1.5">
+                {t.tags.map((g) => (
+                  <button key={g} type="button" onClick={() => onSelect(`tag:${g}`)} className="rounded-full bg-mint-100 px-2.5 py-0.5 text-xs font-medium hover:bg-mint-300">
+                    #{g}
+                  </button>
+                ))}
+              </div>
+            </Section>
+          )}
+          {ag.length > 0 && (
+            <Section title="Agenda">
+              <AgendaList items={ag} model={model} onSelect={onSelect} />
+            </Section>
+          )}
+          <Section title="Sources">
+            {t.sources.map((s) => (
+              <SourceCard key={s.adapterId} s={s} model={model} />
+            ))}
+          </Section>
+          {subs.length > 0 && (
+            <Section title="Sous-sujets">
+              <div className="flex flex-col gap-1.5">
+                {subs.map((s) => (
+                  <button key={s.id} type="button" onClick={() => onSelect(s.id)} className={`${box} flex cursor-pointer items-center gap-2 px-3 py-2 text-left hover:bg-mint-100`}>
+                    <span className="text-sm font-semibold">{s.label}</span>
+                    <span className="ml-auto text-xs text-forest-700/70">{s.slug} ›</span>
+                  </button>
+                ))}
+              </div>
+            </Section>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function Neighbours({ ids, model, onSelect }: { ids: string[]; model: GraphModel; onSelect: (id: string) => void }) {
+  return (
+    <div className="mt-2 flex flex-wrap gap-1.5">
+      {ids.flatMap((id) => model.byId[id] ?? []).map((n) => (
+        <Pill key={n.id} node={n} onSelect={onSelect} />
+      ))}
+    </div>
+  );
+}
+
+function AdapterPanel({ node, model, onSelect }: { node: SimNode; model: GraphModel; onSelect: (id: string) => void }) {
+  const md = ameta(node.adId);
+  return (
+    <div>
+      <Head kicker="source" title={md.label} />
+      {node.external ? badge('bg-peach-300 text-forest-950', 'externe · lecture, bloquée pour 🔒') : badge('bg-mint-300 text-forest-950', 'locale')}
+      <p className="mt-4 text-sm leading-relaxed text-forest-950/70">{md.desc}</p>
+      <Section title={`Routée par ${node.count} sujet(s)`}>
+        <Neighbours ids={model.edges.filter((e) => e.kind === 'source' && e.to === node.id).map((e) => e.from)} model={model} onSelect={onSelect} />
+      </Section>
+    </div>
+  );
+}
+
+function TagPanel({ node, model, onSelect }: { node: SimNode; model: GraphModel; onSelect: (id: string) => void }) {
+  return (
+    <div>
+      <Head kicker="tag canonique" title={node.label} />
+      <p className="mt-4 text-sm leading-relaxed text-forest-950/70">Projeté dans chaque plateforme connectée (frontmatter Obsidian, tags Paperless) et posé sur chaque note écrite sous ces sujets.</p>
+      <Section title={`Porté par ${node.count} sujet(s)`}>
+        <Neighbours ids={model.edges.filter((e) => e.kind === 'tag' && e.to === node.id).map((e) => e.from)} model={model} onSelect={onSelect} />
+      </Section>
+    </div>
+  );
+}
+
+function EmptyPanel({ agenda, model, onSelect }: { agenda: AgendaView | null; model: GraphModel; onSelect: (id: string) => void }) {
+  const groups: Array<[string, AgendaItem[]]> = agenda
+    ? [
+        ['En retard', agenda.items.filter((i) => i.daysUntil < 0)],
+        ['Aujourd’hui', agenda.items.filter((i) => i.daysUntil === 0)],
+        ['À venir', agenda.items.filter((i) => i.daysUntil > 0)],
+      ]
+    : [];
+  return (
+    <div>
+      <h2 className="text-2xl font-semibold">À suivre</h2>
+      {!agenda && <p className="mt-3 text-sm text-forest-700">Chargement de l’agenda…</p>}
+      {groups.filter(([, v]) => v.length).map(([title, v]) => (
+        <Section key={title} title={`${title} · ${v.length}`}>
+          <AgendaList items={v} model={model} onSelect={onSelect} />
+        </Section>
+      ))}
+      {agenda && agenda.items.length === 0 && <p className="mt-3 text-sm text-forest-950/70">Rien de prévu.</p>}
+      <p className="mt-6 border-t border-forest-900/10 pt-3 text-sm text-forest-950/60">
+        Cliquez sur un nœud pour l’ouvrir. Un sujet révèle sa persona, son routage, ses tags, ses sous-sujets et les fichiers de chaque source.
+      </p>
+    </div>
+  );
+}
+
+export function Panel({ model, selectedId, agenda, onSelect }: { model: GraphModel; selectedId: string | null; agenda: AgendaView | null; onSelect: (id: string) => void }) {
+  const node = selectedId ? model.byId[selectedId] : undefined;
+  if (!node) return <EmptyPanel agenda={agenda} model={model} onSelect={onSelect} />;
+  if (node.type === 'topic') return <TopicPanel key={node.id} node={node} model={model} agenda={agenda?.items ?? []} onSelect={onSelect} />;
+  if (node.type === 'adapter') return <AdapterPanel node={node} model={model} onSelect={onSelect} />;
+  return <TagPanel node={node} model={model} onSelect={onSelect} />;
+}
