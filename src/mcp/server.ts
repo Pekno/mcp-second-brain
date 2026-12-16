@@ -80,6 +80,7 @@ export function buildContext(loaded: LoadedConfig): ServerContext {
 
   const store = new TopicStore(join(config.DATA_DIR, 'topics.db'), registry);
   const ctx: ServerContext = { config, registry, store, now: isoNow, ...(memory ? { memory } : {}) };
+  // Refresh after this first fill comes from the nightly reconcile (audit rec 15), not from here.
   // First run (empty index): fill it in the background; search degrades to the plugin until it is done.
   if (memory && memory.index.count() === 0) {
     void rebuildIndex(ctx).catch((e: unknown) => log.error('vault index build failed', { error: (e as Error).message }));

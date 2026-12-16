@@ -11,6 +11,8 @@ export interface Embedder {
 }
 
 export const MODEL_ID = 'Xenova/multilingual-e5-small';
+/** Hugging Face commit the Docker image downloads (keep in step with the Dockerfile's MODEL_REVISION). */
+export const MODEL_REVISION = '761b726dd34fb83930e26aab4e9ac3899aa1fa78';
 const BATCH = 8;
 
 /** `<package root>/models`, found by walking up from this module (where the Docker image puts the model). */

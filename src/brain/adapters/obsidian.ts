@@ -23,7 +23,7 @@ import { isSafeVaultPath } from '../security.js';
 import { redact } from '../gates.js';
 
 /** Frontmatter `tags` as a string array (the form the taxonomy/scaffold writes), or `[]`. */
-function noteTags(frontmatter: Record<string, unknown>): string[] {
+export function noteTags(frontmatter: Record<string, unknown>): string[] {
   return Array.isArray(frontmatter.tags) ? (frontmatter.tags as unknown[]).map(String) : [];
 }
 
@@ -245,7 +245,8 @@ export class ObsidianAdapter
     const qs = new URLSearchParams({ query, contextLength: '200' });
     const res = await this.request(`/search/simple/?${qs.toString()}`, { method: 'POST' });
     if (!res.ok) throw new Error(`Obsidian search failed (${res.status})`);
-    const results = (await res.json()) as SimpleSearchMatch[];
+    // Invariant #1 on hits: a `_Private/` or traversal path never comes back, from the plugin or the index.
+    const results = ((await res.json()) as SimpleSearchMatch[]).filter((r) => isSafeVaultPath(r.filename));
 
     // A note belongs to the topic if it sits under `folder` OR carries `tag` — both halves of the
     // taxonomy's "folder + tag" routing. The folder check short-circuits (free); the tag check
@@ -283,7 +284,7 @@ export class ObsidianAdapter
         limit,
       });
       const byName = new Map(results.map((r) => [r.filename, r]));
-      candidates = fused.map((c) => {
+      candidates = fused.filter((c) => isSafeVaultPath(c.path)).map((c) => {
         headings.set(c.path, c.heading);
         return { ...byName.get(c.path), filename: c.path, score: c.score };
       });

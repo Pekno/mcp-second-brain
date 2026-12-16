@@ -3,6 +3,7 @@ import type { ServerContext } from '../context.js';
 import { isSafeVaultPath } from '../security.js';
 import { log } from '../logging.js';
 import { chunkNote } from './chunk.js';
+import { noteTags } from '../adapters/obsidian.js';
 
 const CONCURRENCY = 6;
 
@@ -13,9 +14,6 @@ export interface SyncReport {
   skipped: number;
   failed: number;
 }
-
-/** Frontmatter `tags` as strings (same reading as the adapter's route check). */
-const tagsOf = (fm: Record<string, unknown>): string[] => (Array.isArray(fm.tags) ? fm.tags.map(String) : []);
 
 /**
  * Bring the index in line with the vault: index new/changed notes (only changed chunks are
@@ -40,7 +38,7 @@ export async function rebuildIndex(ctx: ServerContext): Promise<SyncReport> {
     for (let p = queue.shift(); p !== undefined; p = queue.shift()) {
       try {
         const note = await vault.readNote(p);
-        const tags = tagsOf(note.frontmatter);
+        const tags = noteTags(note.frontmatter) /* the adapter's own reading, so tag routes match */;
         const hash = createHash('sha256').update(JSON.stringify(tags)).update('\0').update(note.body).digest('hex');
         const prev = known.get(p);
         if (prev?.hash === hash && (prev.unembedded === 0 || !canEmbed)) {

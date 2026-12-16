@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chunkNote, MAX_CHUNK_CHARS } from '../src/brain/memory/chunk.js';
-import { MemoryIndex } from '../src/brain/memory/index.js';
+import { MemoryIndex, toFloat32 } from '../src/brain/memory/index.js';
 import { fuse } from '../src/brain/memory/search.js';
 import { rebuildIndex } from '../src/brain/memory/sync.js';
 import type { Embedder } from '../src/brain/memory/embedder.js';
@@ -11,7 +11,9 @@ import { ObsidianAdapter, type FetchLike } from '../src/brain/adapters/obsidian.
 import { AdapterRegistry } from '../src/brain/adapters/registry.js';
 import { loadConfig } from '../src/brain/config.js';
 import { buildContext } from '../src/mcp/server.js';
-import type { ServerContext } from '../src/brain/context.js';
+import { scopeContext, type ServerContext } from '../src/brain/context.js';
+import { TopicStore } from '../src/brain/taxonomy/store.js';
+import { searchKnowledge } from '../src/brain/routing/engine.js';
 
 /** Deterministic bag-of-words embedder over 32 hashed buckets; counts texts embedded. */
 class FakeEmbedder implements Embedder {
@@ -250,5 +252,92 @@ describe('buildContext', () => {
   it('parses MEMORY_SEARCH', () => {
     expect(loadConfig({ MEMORY_SEARCH: 'true' }).config.MEMORY_SEARCH).toBe(true);
     expect(loadConfig({}).config.MEMORY_SEARCH).toBe(false);
+  });
+});
+
+describe('hardening', () => {
+  it('never returns a _Private/ hit: plugin result, or an indexed note since moved there (index on and off)', async () => {
+    const f = new Map([
+      ['House/a.md', note('# Panne\nchaudière')],
+      ['Misc/m.md', note('# Panne\nchaudière movable')],
+    ]);
+    const plugin = ['_Private/p.md', 'House/a.md', '../x.md'];
+    f.set('_Private/p.md', note('# P\nchaudière secrète'));
+    const off = new ObsidianAdapter({ baseUrl: 'http://x', apiKey: 'k', fetchImpl: vaultFetch(f, plugin) });
+    expect((await off.search('chaudiere', {}, 10)).map((h) => h.uri)).toEqual(['House/a.md']);
+
+    const { adapter, index, ctx } = setup(f, new FakeEmbedder(), plugin);
+    await rebuildIndex(ctx);
+    expect((await adapter.search('chaudiere', {}, 10)).map((h) => h.uri).sort()).toEqual(['House/a.md', 'Misc/m.md']);
+    // moved into _Private/ after indexing: the stale row is still there
+    f.set('_Private/m.md', f.get('Misc/m.md')!);
+    f.delete('Misc/m.md');
+    await index.put(doc('_Private/m.md', '# Panne\nchaudière movable'));
+    const uris = (await adapter.search('chaudiere', {}, 10)).map((h) => h.uri);
+    expect(uris).not.toContain('_Private/m.md');
+    expect(uris).not.toContain('Misc/m.md');
+  });
+
+  it('indexes tags as the adapter reads them, so tag routes match (#tag, mixed case)', async () => {
+    const f = new Map([
+      ['Out/a.md', note('# A\nboiler', 'tags:\n  - "#House"\n')],
+      ['Out/b.md', note('# B\nboiler', 'tags:\n  - House\n')],
+    ]);
+    const { adapter, index, ctx } = setup(f);
+    await rebuildIndex(ctx);
+    expect(index.searchKeyword('boiler', { tag: '#House' }, 5).map((h) => h.path)).toEqual(['Out/a.md']);
+    expect((await adapter.search('boiler', { tag: 'House' }, 5)).map((h) => h.uri)).toEqual(['Out/b.md']);
+  });
+
+  it('wipes vectors when the model changes, so the next sync re-embeds', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'brain-mem-'));
+    const file = join(dir, 'memory.db');
+    const a = new MemoryIndex(file, 'm@1');
+    await a.put(doc('a.md', '# T\nhello'), new FakeEmbedder());
+    expect(a.list()[0]?.unembedded).toBe(0);
+    a.close();
+    const same = new MemoryIndex(file, 'm@1');
+    expect(same.list()[0]?.unembedded).toBe(0);
+    same.close();
+    const b = new MemoryIndex(file, 'm@2');
+    expect(b.list()[0]?.unembedded).toBe(1);
+    expect(b.searchKeyword('hello', {}, 5)).toHaveLength(1);
+    b.close();
+  });
+
+  it('reads vectors from a non-aligned Buffer', () => {
+    const src = Float32Array.from([0.5, -1, 2]);
+    const big = Buffer.alloc(src.byteLength + 1);
+    Buffer.from(src.buffer).copy(big, 1);
+    const unaligned = big.subarray(1);
+    expect(unaligned.byteOffset % 4).not.toBe(0);
+    expect([...toFloat32(unaligned)]).toEqual([0.5, -1, 2]);
+  });
+
+  it('never throws on FTS syntax characters', async () => {
+    const idx = new MemoryIndex(':memory:');
+    await idx.put(doc('a.md', '# T\nnear the boiler - fine'));
+    for (const q of ['"', 'a "b', '*', 'boiler*', '-boiler', 'NEAR', 'NEAR(a b)', 'title:boiler', 'a AND', '(', "o'clock"]) {
+      expect(() => idx.searchKeyword(q, {}, 5)).not.toThrow();
+    }
+    expect(idx.searchKeyword('NEAR', {}, 5)).toHaveLength(1); // plain word, not an operator
+  });
+
+  it('a scoped context with an index returns nothing outside the route', async () => {
+    const f = new Map([
+      ['House/a.md', note('# Panne\nchaudière house')],
+      ['Family/b.md', note('# Panne\nchaudière family')],
+    ]);
+    const { adapter, ctx } = setup(f);
+    await rebuildIndex(ctx);
+    const store = new TopicStore(':memory:', ctx.registry);
+    store.createTopic({ slug: 'house', label: 'House', sensitivity: 'normal', tags: [], sources: { obsidian: { folder: 'House' } } }, 'now');
+    store.createTopic({ slug: 'family', label: 'Family', sensitivity: 'normal', tags: [], sources: { obsidian: { folder: 'Family' } } }, 'now');
+    const scoped = scopeContext({ ...ctx, store }, ['house']);
+    void adapter;
+    for (const topic of [undefined, 'house', 'family']) {
+      const r = await searchKnowledge(scoped, 'chaudiere', topic, 10);
+      expect(r.hits.map((h) => h.uri).filter((u) => !u.startsWith('House/'))).toEqual([]);
+    }
   });
 });

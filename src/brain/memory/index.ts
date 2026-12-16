@@ -2,7 +2,8 @@ import Database from 'better-sqlite3';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Chunk } from './chunk.js';
-import type { Embedder } from './embedder.js';
+import { MODEL_ID, MODEL_REVISION, type Embedder } from './embedder.js';
+import { log } from '../logging.js';
 
 /** Inlined (not a .sql file): tsc does not copy non-TS files into dist. */
 const SCHEMA_SQL = `
@@ -13,6 +14,7 @@ CREATE TABLE IF NOT EXISTS chunks (
   id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL, heading TEXT NOT NULL,
   hash TEXT NOT NULL, text TEXT NOT NULL, vector BLOB
 );
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS chunks_path ON chunks(path);
 CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(text, tokenize = "unicode61 remove_diacritics 2");
 `;
@@ -39,14 +41,26 @@ export interface ChunkHit {
   score: number;
 }
 
+/** Copy a blob into an aligned Float32Array (a pooled Buffer's offset need not be a multiple of 4). */
+export function toFloat32(b: Buffer): Float32Array {
+  return new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength - (b.byteLength % 4)));
+}
+
 export class MemoryIndex {
   private readonly db: Database.Database;
 
-  constructor(file: string) {
+  /** `model` names the embedding model whose vectors this file holds; a different one wipes the vectors. */
+  constructor(file: string, model = `${MODEL_ID}@${MODEL_REVISION}`) {
     if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true });
     this.db = new Database(file);
     this.db.pragma('journal_mode = WAL');
     this.db.exec(SCHEMA_SQL);
+    const row = this.db.prepare("SELECT value FROM meta WHERE key = 'model'").get() as { value: string } | undefined;
+    if (row?.value !== model) {
+      // vectors from another model are meaningless: drop them, the next sync re-embeds every chunk
+      if (row) this.db.prepare('UPDATE chunks SET vector = NULL').run();
+      this.db.prepare("INSERT INTO meta (key, value) VALUES ('model', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(model);
+    }
   }
 
   close(): void {
@@ -92,8 +106,9 @@ export class MemoryIndex {
           const v = vecs[i];
           if (v) vectors.set(c.hash, Buffer.from(v.buffer, v.byteOffset, v.byteLength));
         });
-      } catch {
-        /* keyword-only for this note; list() reports it as unembedded so a later sync retries */
+      } catch (e) {
+        // keyword-only for this note; list() reports it as unembedded so a later sync retries
+        log.warn('embedding failed; note indexed keyword-only', { path: doc.path, error: (e as Error).message });
       }
     }
     const delFts = this.db.prepare('DELETE FROM chunks_fts WHERE rowid IN (SELECT id FROM chunks WHERE path = ?)');
@@ -163,7 +178,7 @@ export class MemoryIndex {
       .iterate(...w.args) as IterableIterator<{ id: number; path: string; heading: string; vector: Buffer }>;
     const hits: ChunkHit[] = [];
     for (const r of rows) {
-      const v = new Float32Array(r.vector.buffer, r.vector.byteOffset, r.vector.byteLength / 4);
+      const v = toFloat32(r.vector);
       if (v.length !== vec.length) continue;
       let dot = 0;
       for (let i = 0; i < v.length; i++) dot += v[i]! * vec[i]!;
