@@ -10,7 +10,7 @@ import type { RunnerConfig } from './config.js';
  * failure whose error CHANGED (a different problem), and one reminder at the threshold —
  * then stay quiet until it recovers, so an hourly job stuck on the same error is one alert,
  * not 24. The recovery itself is pushed (low priority): it confirms a reconnect worked.
- * Warnings (a run that succeeded degraded, e.g. the audit without /mcp) push every run —
+ * Warnings (a run that succeeded degraded, e.g. the brain's topic folder differing from the runner's) push every run —
  * reserve them for things a human must fix.
  */
 
@@ -47,6 +47,10 @@ const DIAGNOSES: Array<[RegExp, string]> = [
   [
     /client_credentials|OIDC discovery failed|OIDC metadata|access_denied|invalid_client|unauthorized_client/i,
     "Brain /mcp token refused: check the runner's IdP client (BRAIN_MCP_CLIENT_ID/SECRET, its grant, access to BRAIN_MCP_RESOURCE).",
+  ],
+  [
+    /brain write failed|brain (create_note|update_note|describe_topic) failed/i,
+    "Brain write failed: check brain-mcp is reachable (BRAIN_MCP_URL), the runner's IdP client holds mcp:access or mcp:access:<root>, and the topic is registered; then Run now.",
   ],
   [
     /vault (PUT|GET|LIST|DELETE|write)|Obsidian/i,

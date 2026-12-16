@@ -201,8 +201,8 @@ spelled out first ("Reconnect Claude: dashboard → Claude → Sign in", "Reconn
   and one reminder at 3 in a row. Then quiet until it recovers, so an hourly job stuck on one
   error is one push, not 24;
 - **recovered**: the first OK run after failures (low priority), which confirms a reconnect worked;
-- **needs attention**: a run that succeeded degraded (the audit with its `/mcp` token refused,
-  so no piste got registered). Pushed every run, and shown in the dashboard's run history.
+- **needs attention**: a run that succeeded degraded (e.g. the brain's topic folder differs from
+  the runner's folder setting). Pushed every run, and shown in the dashboard's run history.
 
 Tapping an alert opens the dashboard: `DASHBOARD_PUBLIC_URL`, or by default
 `BRAIN_MCP_RESOURCE`'s origin + `/ui/runner/` (the brain's public proxy). Policy, wording and

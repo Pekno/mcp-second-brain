@@ -1,8 +1,8 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { Job, JobResult } from './types.js';
-import { brainMcpToken, hasBrainMcp, runClaude, writeBrainMcpConfig } from '../claude.js';
-import { BrainToolError, callBrainTool } from '../brain-client.js';
+import { hasBrainMcp, runClaude, writeBrainMcpConfig } from '../claude.js';
+import { BrainToolError, openBrain } from '../brain-client.js';
 import type { ClaudeAuth, RunClaudeOptions } from '../claude.js';
 import { notify } from '../scheduler.js';
 import { composePortfolioJson } from '../portfolio.js';
@@ -132,8 +132,8 @@ export function investmentAuditJob(
       if (!hasBrainMcp(cfg)) {
         throw new Error('the brain is required to write the audit report: set BRAIN_MCP_CLIENT_ID/SECRET/ISSUER/RESOURCE (or BRAIN_MCP_TOKEN)');
       }
-      const token = await brainMcpToken(cfg, fetchImpl); // one token: the Claude run's config and the report write
-      const brainMcp = await writeBrainMcpConfig(cfg, fetchImpl, token);
+      const brain = await openBrain(cfg, fetchImpl); // one token for the Claude run's config and the report write; re-minted once on a 401
+      const brainMcp = await writeBrainMcpConfig(cfg, fetchImpl, brain.token);
       // Degraded-but-ok findings a human must fix — the scheduler pushes them (alerts.ts).
       const warnings: string[] = [];
       // 30 min: agent-side web collection + analysis is by far the runner's longest run.
@@ -163,25 +163,33 @@ export function investmentAuditJob(
       let notePath = `${cfg.INVEST_VAULT_FOLDER}/${title}.md`;
       try {
         try {
-          const created = await callBrainTool<{ path?: string }>(cfg, token, 'create_note', {
+          const created = await brain.call<{ path?: string }>('create_note', {
             topic: INVEST_TOPIC,
             title,
             type: 'report',
             body: report.trim(),
-          }, fetchImpl);
+          });
           notePath = created.path ?? notePath;
         } catch (e) {
           if (!(e instanceof BrainToolError && e.code === 'target_exists')) throw e;
-          notePath = /'([^']+\.md)'/.exec(e.detail)?.[1] ?? notePath; // the brain names the path it refused
-          await callBrainTool(cfg, token, 'update_note', { path: notePath, body: report.trim() }, fetchImpl);
+          // The note is at the topic's obsidian folder: ask the brain, not its error text.
+          const topic = await brain.call<{ sources?: { obsidian?: { folder?: string } } }>('describe_topic', { slug: INVEST_TOPIC });
+          const folder = topic.sources?.obsidian?.folder;
+          if (folder) notePath = `${folder}/${title}.md`;
+          await brain.call('update_note', { path: notePath, body: report.trim() });
         }
       } catch (e) {
         // Bare "fetch failed" here reads as if the whole audit died, when in fact the expensive
-        // part succeeded and only the delivery failed. Name the endpoint and where the report is.
+        // part succeeded and only the delivery failed. Name the cause and where the report is.
         throw new Error(
-          `vault write failed for ${notePath} (${(e as Error).message}) — the report IS written, ` +
+          `brain write failed for ${notePath} (${(e as Error).message}) — the report IS written, ` +
             `at ${path.join(workDir, 'reports', `${today}.md`)}; check the brain /mcp is reachable and the topic ${INVEST_TOPIC} exists`,
         );
+      }
+      if (!notePath.startsWith(`${cfg.INVEST_VAULT_FOLDER}/`)) {
+        const warning = `the brain's topic folder for ${INVEST_TOPIC} (${notePath.split('/').slice(0, -1).join('/')}) differs from the runner's INVEST_VAULT_FOLDER (${cfg.INVEST_VAULT_FOLDER})`;
+        log.warn('topic folder differs from INVEST_VAULT_FOLDER', { note: notePath, INVEST_VAULT_FOLDER: cfg.INVEST_VAULT_FOLDER });
+        warnings.push(warning);
       }
       log.info('audit note written', { note: notePath });
       const pushFailed = await notify(

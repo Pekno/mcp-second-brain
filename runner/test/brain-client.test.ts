@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BrainToolError, callBrainTool } from '../src/brain-client.js';
+import { BrainToolError, callBrainTool, openBrain } from '../src/brain-client.js';
 
 const cfg = { BRAIN_MCP_URL: 'http://brain:8765/mcp' };
 
@@ -56,5 +56,39 @@ describe('callBrainTool', () => {
   it('a JSON-RPC error throws', async () => {
     const body = { jsonrpc: '2.0', id: 1, error: { code: -32601, message: 'Method not found' } };
     await expect(callBrainTool(cfg, 't', 'x', {}, stub(new Response(JSON.stringify(body))).fetchImpl)).rejects.toThrow('Method not found');
+  });
+});
+
+describe('openBrain', () => {
+  /** An IdP minting t1, t2, ...; /mcp rejects every token in `bad` with 401. */
+  function idp(bad: string[]) {
+    let minted = 0;
+    const used: string[] = [];
+    const fetchImpl = (async (url: string, init: RequestInit) => {
+      if (url.endsWith('/.well-known/openid-configuration')) return new Response(JSON.stringify({ token_endpoint: 'https://idp/token' }));
+      if (url === 'https://idp/token') return new Response(JSON.stringify({ access_token: `t${++minted}` }));
+      const auth = (init.headers as Record<string, string>).Authorization!.slice('Bearer '.length);
+      used.push(auth);
+      if (bad.includes(auth)) return new Response('expired', { status: 401 });
+      return new Response(JSON.stringify({ result: { structuredContent: { ok: true } } }));
+    }) as unknown as typeof fetch;
+    return { fetchImpl, used };
+  }
+  const idpCfg = { ...cfg, STATE_DIR: '', BRAIN_MCP_TOKEN: '', BRAIN_MCP_CLIENT_ID: 'c', BRAIN_MCP_CLIENT_SECRET: 's', BRAIN_MCP_ISSUER: 'https://idp', BRAIN_MCP_RESOURCE: '' };
+
+  it('a 401 re-mints once and retries the call', async () => {
+    const { fetchImpl, used } = idp(['t1']);
+    const brain = await openBrain(idpCfg, fetchImpl);
+    expect(await brain.call('x', {})).toEqual({ ok: true });
+    expect(used).toEqual(['t1', 't2']);
+    await brain.call('y', {});
+    expect(used).toEqual(['t1', 't2', 't2']); // the fresh token is kept
+  });
+
+  it('a second 401 is an error', async () => {
+    const { fetchImpl, used } = idp(['t1', 't2']);
+    const brain = await openBrain(idpCfg, fetchImpl);
+    await expect(brain.call('x', {})).rejects.toThrow('HTTP 401');
+    expect(used).toEqual(['t1', 't2']);
   });
 });

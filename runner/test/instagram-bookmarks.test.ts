@@ -38,7 +38,7 @@ function fakeVault(media: string[], opts: { failList?: boolean } = {}) {
 }
 
 /** A brain /mcp over an injected fetch: records every tool call; create_note can fail, or clash `clashes` times. */
-function fakeBrain(opts: { failNote?: boolean; clashes?: number; topicTags?: string[] | 'fail' } = {}) {
+function fakeBrain(opts: { failNote?: boolean; clashes?: number; topicTags?: string[] | 'fail'; folder?: string } = {}) {
   const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
   let clashes = opts.clashes ?? 0;
   const fetchImpl = (async (_url: string, init: RequestInit) => {
@@ -51,7 +51,7 @@ function fakeBrain(opts: { failNote?: boolean; clashes?: number; topicTags?: str
     }
     if (opts.failNote) return new Response('bad gateway', { status: 502 });
     if (clashes-- > 0) return reply({ code: 'target_exists', message: 'A note already exists' }, true);
-    return reply({ path: `Bookmarks/Instagram/${params.arguments.title}.md` });
+    return reply({ path: `${opts.folder ?? 'Bookmarks/Instagram'}/${params.arguments.title}.md` });
   }) as unknown as typeof fetch;
   return { fetchImpl, calls, notes: () => calls.filter((c) => c.name === 'create_note') };
 }
@@ -169,6 +169,15 @@ describe('instagram-bookmarks through the brain', () => {
     const [first, second] = brain.notes().map((c) => c.args.title as string);
     expect(second).toBe(`${first}_EEE`);
     expect(result).toMatchObject({ ok: true, items: 1 });
+  });
+
+  it('a topic folder different from VAULT_FOLDER is a run warning, not silent', async () => {
+    fetchMock.mockResolvedValueOnce(await reel());
+    const brain = fakeBrain({ folder: 'Projects/Ideas' });
+    const result = await jobWith(fakeVault([]).vault, brain).run();
+    expect(result.ok).toBe(true);
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings![0]).toMatch(/Projects\/Ideas.*VAULT_FOLDER \(Bookmarks\/Instagram\)/);
   });
 
   it('the vocabulary leaves out the topic tags the brain stamps itself', async () => {

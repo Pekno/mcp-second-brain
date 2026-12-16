@@ -6,8 +6,8 @@ import type { Job, JobItem, JobResult } from './types.js';
 import { fetchReels } from '../ig.js';
 import type { Reel } from '../ig.js';
 import { transcribeVideo } from '../transcribe.js';
-import { brainMcpToken, emptyUsage, hasBrainMcp, runClaude, withUsage } from '../claude.js';
-import { BrainToolError, callBrainTool } from '../brain-client.js';
+import { emptyUsage, hasBrainMcp, runClaude, withUsage } from '../claude.js';
+import { BrainToolError, openBrain } from '../brain-client.js';
 import type { ClaudeAuth } from '../claude.js';
 import { folderTags, frontmatterTags, noteBasename, parseSummary, reelBody, topTags } from '../note.js';
 import type { ParsedSummary } from '../note.js';
@@ -122,7 +122,10 @@ export function instagramBookmarksJob(
     return parsed;
   }
 
-  async function processReel(reel: Reel, template: string, pending: Set<string>, vocabulary: string[], brain: Brain): Promise<string> {
+  const folderWarning = (notePath: string): string =>
+    `the brain's topic folder for ${BOOKMARKS_TOPIC} (${notePath.split('/').slice(0, -1).join('/')}) differs from the runner's VAULT_FOLDER (${cfg.VAULT_FOLDER}): the tag vocabulary is read from the latter`;
+
+  async function processReel(reel: Reel, template: string, pending: Set<string>, vocabulary: string[], brain: Brain, warnings: string[]): Promise<string> {
     const transcript = await transcribeVideo(reel.file, stagingDir, cfg.MODELS_DIR, cfg.WHISPER_MODEL);
     const { body, tags, category } = await summarize(fillSummaryPrompt(template, reel.caption, transcript, vocabulary), vocabulary);
     const title = await deriveTitle(body);
@@ -157,6 +160,10 @@ export function instagramBookmarksJob(
       created = await brain('create_note', { ...args, title: `${base}_${reel.code}` });
     }
     const notePath = created.path ?? `${cfg.VAULT_FOLDER}/${base}.md`;
+    if (!notePath.startsWith(`${cfg.VAULT_FOLDER}/`) && !warnings.includes(folderWarning(notePath))) {
+      log.warn('topic folder differs from VAULT_FOLDER', { note: notePath, VAULT_FOLDER: cfg.VAULT_FOLDER });
+      warnings.push(folderWarning(notePath));
+    }
     pending.delete(reel.code);
     await saveJson(pendingFile, [...pending]);
     log.info('note written', { note: notePath });
@@ -173,8 +180,8 @@ export function instagramBookmarksJob(
       if (!hasBrainMcp(cfg)) {
         throw new Error('the brain is required to write reel notes: set BRAIN_MCP_CLIENT_ID/SECRET/ISSUER/RESOURCE (or BRAIN_MCP_TOKEN)');
       }
-      const token = await brainMcpToken(cfg, fetchImpl); // one token for the whole run
-      const brain: Brain = (tool, args) => callBrainTool(cfg, token, tool, args, fetchImpl);
+      const handle = await openBrain(cfg, fetchImpl); // one token for the run, re-minted once on a 401
+      const brain: Brain = (tool, args) => handle.call(tool, args);
       const template = await loadPrompt();
       await fs.mkdir(stagingDir, { recursive: true });
       const processed = await loadJson<string[]>(processedFile, []);
@@ -195,6 +202,7 @@ export function instagramBookmarksJob(
 
       const vocabulary = reels.length > 0 ? await loadVocabulary(brain) : [];
       const done = new Set(processed);
+      const warnings: string[] = [];
       const notes: string[] = [];
       const itemLog: JobItem[] = [];
       let failures = 0;
@@ -204,7 +212,7 @@ export function instagramBookmarksJob(
         const started = Date.now();
         const item = (): Omit<JobItem, 'ok'> => ({ key: reel.code, ms: Date.now() - started, tokens: usage.tokensIn + usage.tokensOut });
         try {
-          notes.push(await withUsage(usage, () => processReel(reel, template, pending, vocabulary, brain)));
+          notes.push(await withUsage(usage, () => processReel(reel, template, pending, vocabulary, brain, warnings)));
           done.add(reel.pk);
           await saveJson(processedFile, [...done].sort()); // after each success — crash-safe
           itemLog.push({ ...item(), ok: true });
@@ -222,6 +230,7 @@ export function instagramBookmarksJob(
         items: notes.length,
         notes,
         itemLog,
+        ...(warnings.length > 0 && { warnings }),
         // The cause rides along: "3 reel(s) failed" alone can't tell a signed-out Claude from a down vault.
         ...(failures > 0 && { message: `${failures} reel(s) failed — last error: ${lastError}` }),
       };

@@ -274,14 +274,13 @@ Ecris `reports/AAAA-MM-JJ.md` avec EXACTEMENT ces sections :
      entree, et l'enregistrement en watchlist — `ticker`, `name`, `isin`,
      `yahoo_symbol`, `role`, `bucket`, `account` (l'enveloppe eligible), `watch:
      true` (la ligne apparait ensuite en `detenu: false` dans `portfolio.json`).
-     Si les outils MCP `mcp__brain__lookup_instrument` /
-     `mcp__brain__upsert_instrument` sont disponibles : verifie l'identifiant via
+     Avec les outils MCP `mcp__brain__lookup_instrument` /
+     `mcp__brain__upsert_instrument` : verifie l'identifiant via
      `lookup_instrument`, puis ENREGISTRE la piste toi-meme via `upsert_instrument`
      (toujours `watch: true` — jamais de transaction, jamais de modification d'une
      ligne detenue) et indique dans le rapport qu'elle est enregistree ; elle sera
      donc suivie automatiquement des le prochain audit (premiere partie de cette
-     section). Sans ces outils, ecris le bloc pret a copier pour que l'utilisateur
-     l'ajoute tel quel via `upsert_instrument`. Dans le meme appel, renseigne
+     section). Dans le meme appel, renseigne
      `watch_note` (these, condition d'entree, cours du jour en `intro_price`,
      `review_by` a 2-4 semaines). Sans ISIN ni symbole verifies, la piste reste
      dans le texte : n'invente jamais un identifiant, n'enregistre rien.
@@ -309,8 +308,6 @@ Ecris `reports/AAAA-MM-JJ.md` avec EXACTEMENT ces sections :
    L'appartenance a la watchlist, elle, se lit UNIQUEMENT dans `portfolio.json`
    (flag `detenu`, pose par `watch: true`) : une ligne passee `detenu: true`
    recoit `status: "entered"`. N'invente jamais une ligne depuis cette memoire.
-   Sans les outils MCP, cette memoire n'est pas conservable : ecris alors la
-   these et la condition d'entree dans le rapport, comme le reste de l'analyse.
 7. Points de vigilance (inclure tout ajustement technique a venir — ex-date d'une
    attribution/split — pour ne pas le confondre avec une vraie baisse)
 8. Conditions de reevaluation
@@ -335,8 +332,7 @@ options pesees + une recommandation mise en avant, ou par un "Aucune action requ
 justifie. La section 6 "Watchlist" statue sur CHAQUE ligne `detenu: false` du
 portefeuille et rend compte des deux themes structurels explores du jour (vehicule
 investissable identifie, ou constat explicite qu'il n'y en a pas) ; toute nouvelle
-piste verifiee est enregistree en watchlist via `upsert_instrument` (ou, sans outil
-MCP disponible, porte un bloc d'enregistrement complet et verifie). La memoire
+piste verifiee est enregistree en watchlist via `upsert_instrument`. La memoire
 watchlist est a jour cote outil : chaque ligne `detenu: false` porte un `watch_note`
 complet (these + condition d'entree + `review_by`), chaque verdict cite la veille du
 jour ou "rien de neuf", et aucune echeance `review_by` depassee ne reste sans decision

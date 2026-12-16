@@ -1,4 +1,17 @@
 import type { RunnerConfig } from './config.js';
+import { brainMcpToken } from './claude.js';
+
+/** A non-2xx from /mcp (a 401 means the token expired). */
+export class BrainHttpError extends Error {
+  constructor(
+    readonly tool: string,
+    readonly status: number,
+    body: string,
+  ) {
+    super(`brain ${tool} failed: HTTP ${status} ${body.slice(0, 200)}`);
+    this.name = 'BrainHttpError';
+  }
+}
 
 /** A brain tool refusal (`isError` result): `code` is the brain's own error code. */
 export class BrainToolError extends Error {
@@ -40,7 +53,7 @@ export async function callBrainTool<T = Record<string, unknown>>(
     body: JSON.stringify({ jsonrpc: '2.0', id: nextId++, method: 'tools/call', params: { name, arguments: args } }),
   });
   const text = await res.text();
-  if (!res.ok) throw new Error(`brain ${name} failed: HTTP ${res.status} ${text.slice(0, 200)}`);
+  if (!res.ok) throw new BrainHttpError(name, res.status, text);
   let msg: {
     error?: { message?: string };
     result?: { isError?: boolean; structuredContent?: unknown };
@@ -57,4 +70,29 @@ export async function callBrainTool<T = Record<string, unknown>>(
     throw new BrainToolError(name, e.code ?? 'unknown', e.message ?? '');
   }
   return sc as T;
+}
+
+type BrainCfg = Parameters<typeof brainMcpToken>[0] & Pick<RunnerConfig, 'BRAIN_MCP_URL'>;
+
+/**
+ * A per-run brain handle: mints one token up front and reuses it. A long run (the audit's 30 min
+ * Claude call) can outlive the token, so one 401 re-mints and retries the call once; a second 401 throws.
+ */
+export async function openBrain(cfg: BrainCfg, fetchImpl: typeof fetch = fetch) {
+  let token = await brainMcpToken(cfg, fetchImpl);
+  return {
+    /** The token minted for this run, for writing the Claude run's MCP config. */
+    get token(): string {
+      return token;
+    },
+    async call<T = Record<string, unknown>>(name: string, args: Record<string, unknown>): Promise<T> {
+      try {
+        return await callBrainTool<T>(cfg, token, name, args, fetchImpl);
+      } catch (e) {
+        if (!(e instanceof BrainHttpError && e.status === 401)) throw e;
+        token = await brainMcpToken(cfg, fetchImpl);
+        return callBrainTool<T>(cfg, token, name, args, fetchImpl);
+      }
+    },
+  };
 }

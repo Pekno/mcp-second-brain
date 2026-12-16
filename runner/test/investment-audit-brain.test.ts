@@ -44,6 +44,7 @@ async function run(create: { ok: true } | { code: string; message: string }, fai
         ? reply({ path: 'Finance/Investments/2026-07-16_audit.md' })
         : reply(create, true);
     }
+    if (params.name === 'describe_topic') return reply({ sources: { obsidian: { folder: 'Finance/Audits' } } });
     return failUpdate ? reply({ code: 'boom', message: 'nope' }, true) : reply({});
   }) as unknown as typeof fetch;
   const job = investmentAuditJob(cfg, {} as VaultClient, new ClaudeAuth(cfg.STATE_DIR), db, fetchImpl);
@@ -55,6 +56,7 @@ describe('investment-audit report through the brain', () => {
     const { job, calls } = await run({ ok: true });
     const result = await job.run();
     expect(result).toMatchObject({ ok: true, notes: ['Finance/Investments/2026-07-16_audit.md'] });
+    expect(result.warnings).toBeUndefined();
     expect(calls).toEqual([
       {
         name: 'create_note',
@@ -68,19 +70,23 @@ describe('investment-audit report through the brain', () => {
     ]);
   });
 
-  it('target_exists (same-day re-run) updates the note the brain named', async () => {
+  it('target_exists (same-day re-run) updates the note at the topic folder', async () => {
     const { job, calls } = await run({
       code: 'target_exists',
-      message: "A note already exists at 'Finance/Audits/2026-07-16_audit.md' — change it with update_note",
+      message: 'A note already exists — change it with update_note', // the path is derived from the topic, not parsed from here
     });
     const result = await job.run();
     expect(result).toMatchObject({ ok: true, notes: ['Finance/Audits/2026-07-16_audit.md'] });
-    expect(calls.map((c) => c.name)).toEqual(['create_note', 'update_note']);
-    expect(calls[1]!.args).toEqual({ path: 'Finance/Audits/2026-07-16_audit.md', body: '# Audit\n\n## 1. Resume executif\n\nRAS.' });
+    expect(calls.map((c) => c.name)).toEqual(['create_note', 'describe_topic', 'update_note']);
+    // Folder differs from INVEST_VAULT_FOLDER: surfaced as a run warning, not silent.
+    expect(result.warnings?.[0]).toMatch(/Finance\/Audits.*INVEST_VAULT_FOLDER \(Finance\/Investments\)/);
+    expect(calls[2]!.args).toEqual({ path: 'Finance/Audits/2026-07-16_audit.md', body: '# Audit\n\n## 1. Resume executif\n\nRAS.' });
   });
 
   it('a failed write says where the report is', async () => {
     const { job } = await run({ code: 'unknown_topic', message: "Unknown topic 'x'" });
-    await expect(job.run()).rejects.toThrow(/register the topic.*the report IS written, at .*2026-07-16\.md/s);
+    const err = await job.run().catch((e: Error) => e);
+    expect(err.message).toMatch(/^brain write failed/);
+    expect(err.message).toMatch(/register the topic.*the report IS written, at .*2026-07-16\.md/s);
   });
 });
