@@ -19,7 +19,8 @@ import type { RunnerConfig } from '../config.js';
  *
  * Crash-safety contract (same as the original script): a reel's pk lands in
  * processed.json ONLY after both PUTs succeed — any failure leaves it queued for the
- * next cycle. The vault layout is flat (`{folder}/{date}_{slug}.md` + `{folder}/media/`)
+ * next cycle. A reel whose mp4 is already in the vault is never fetched again, whatever
+ * processed.json says. The vault layout is flat (`{folder}/{date}_{slug}.md` + `{folder}/media/`)
  * because the server's listFolder is non-recursive.
  */
 
@@ -38,7 +39,10 @@ export function fillSummaryPrompt(template: string, caption: string, transcript:
 
 export function instagramBookmarksJob(cfg: RunnerConfig, vault: VaultClient, auth: ClaudeAuth): Job {
   const processedFile = path.join(cfg.STATE_DIR, 'processed.json');
+  const skipFile = path.join(cfg.STATE_DIR, 'skip.json');
+  const pendingFile = path.join(cfg.STATE_DIR, 'pending.json');
   const stagingDir = path.join(cfg.STATE_DIR, 'staging');
+  const mediaFolder = `${cfg.VAULT_FOLDER}/media`;
 
   async function loadPrompt(): Promise<string> {
     return fs.readFile(path.resolve('prompts/summarize.md'), 'utf8');
@@ -60,7 +64,7 @@ export function instagramBookmarksJob(cfg: RunnerConfig, vault: VaultClient, aut
     }
   }
 
-  async function processReel(reel: Reel, template: string): Promise<string> {
+  async function processReel(reel: Reel, template: string, pending: Set<string>): Promise<string> {
     const transcript = await transcribeVideo(reel.file, stagingDir, cfg.MODELS_DIR, cfg.WHISPER_MODEL);
     const summary = await runClaude(fillSummaryPrompt(template, reel.caption, transcript), cfg, auth);
     const title = await deriveTitle(summary);
@@ -75,8 +79,12 @@ export function instagramBookmarksJob(cfg: RunnerConfig, vault: VaultClient, aut
       notePath = `${cfg.VAULT_FOLDER}/${base}.md`;
     }
 
-    // Media first: the note links to it, so the link never dangles.
-    await vault.putBinary(`${cfg.VAULT_FOLDER}/media/${reel.code}.mp4`, await fs.readFile(reel.file));
+    // Media first: the note links to it, so the link never dangles. media/ is also the import
+    // index (see run), so the code stays `pending` until the note has landed too — an mp4 whose
+    // note PUT failed must not count as imported, or the reel would be skipped for good.
+    pending.add(reel.code);
+    await saveJson(pendingFile, [...pending]);
+    await vault.putBinary(`${mediaFolder}/${reel.code}.mp4`, await fs.readFile(reel.file));
     await vault.putNote(
       notePath,
       composeNote(
@@ -97,6 +105,8 @@ export function instagramBookmarksJob(cfg: RunnerConfig, vault: VaultClient, aut
         },
       ),
     );
+    pending.delete(reel.code);
+    await saveJson(pendingFile, [...pending]);
     log.info('note written', { note: notePath });
     return notePath;
   }
@@ -109,11 +119,20 @@ export function instagramBookmarksJob(cfg: RunnerConfig, vault: VaultClient, aut
     async run(): Promise<JobResult> {
       const template = await loadPrompt();
       await fs.mkdir(stagingDir, { recursive: true });
-      // Ensure the skip file exists so the helper never sees a missing path.
       const processed = await loadJson<string[]>(processedFile, []);
-      await saveJson(processedFile, processed);
+      // Idempotence: the vault's media folder (one `{code}.mp4` per imported reel) is the durable
+      // index. processed.json lives on the state volume, and losing it once re-imported every
+      // reel as a second note. A failed listing throws on purpose: without the index, a run
+      // could only guess. shortcut: a code left pending AND a lost state volume together leave
+      // an mp4 without a note that is skipped for good — add a note check if that ever happens.
+      const pending = new Set(await loadJson<string[]>(pendingFile, []));
+      const imported = (await vault.list(mediaFolder))
+        .filter((f) => f.endsWith('.mp4'))
+        .map((f) => f.slice(0, -'.mp4'.length))
+        .filter((code) => !pending.has(code));
+      await saveJson(skipFile, [...processed, ...imported]); // pks + codes: the helper tests both
 
-      const reels = await fetchReels(cfg, stagingDir, processedFile);
+      const reels = await fetchReels(cfg, stagingDir, skipFile);
       log.info('reels fetched', { count: reels.length });
 
       const done = new Set(processed);
@@ -122,7 +141,7 @@ export function instagramBookmarksJob(cfg: RunnerConfig, vault: VaultClient, aut
       let lastError = '';
       for (const reel of reels) {
         try {
-          notes.push(await processReel(reel, template));
+          notes.push(await processReel(reel, template, pending));
           done.add(reel.pk);
           await saveJson(processedFile, [...done].sort()); // after each success — crash-safe
         } catch (e) {
