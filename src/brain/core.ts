@@ -78,6 +78,7 @@ export async function readNote(
   const note = await read.readNote(guardPath(ctx, rawPath));
   const body = redact(note.body); // redact BEFORE splitting: no mode can return a raw secret
   const { path, frontmatter } = note;
+  // outline wins when both are passed
   if (opts.outline) return { path, frontmatter, outline: noteOutline(body) };
   if (opts.section !== undefined) {
     const text = noteSection(body, opts.section);

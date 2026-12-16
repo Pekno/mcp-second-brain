@@ -9,7 +9,7 @@ export const getNote: ToolFactory = (ctx: ServerContext): ToolDef => ({
   config: {
     title: 'Get note',
     description:
-      'Read a single vault note by path. Returns parsed frontmatter and body. Use outline/section to read a long note in parts.',
+      'Read a single vault note by path. Returns parsed frontmatter and body.',
     inputSchema: {
       path: z.string().describe('Vault-relative path, e.g. "House/Boiler.md"'),
       outline: z.boolean().optional().describe('Headings+sizes, no body'),

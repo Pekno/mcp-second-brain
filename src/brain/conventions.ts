@@ -167,16 +167,21 @@ function splitSections(body: string): Section[] {
   const heads: { at: number; level: number; heading: string }[] = [];
   let fence: string | null = null;
   lines.forEach((line, at) => {
-    const f = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
-    if (f) {
-      if (!fence) fence = f;
-      else if (f[0] === fence[0] && f.length >= fence.length) fence = null;
+    if (fence) {
+      // a closing fence carries no info string; an unclosed fence swallows the rest
+      const c = /^ {0,3}(`{3,}|~{3,})[ \t\r]*$/.exec(line)?.[1];
+      if (c && c[0] === fence[0] && c.length >= fence.length) fence = null;
       return;
     }
-    if (fence) return;
-    const m = /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/.exec(line);
+    const f = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (f) {
+      fence = f;
+      return;
+    }
+    const m = /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t\r]*$/.exec(line);
     if (m) heads.push({ at, level: m[1]!.length, heading: m[2]!.trim() });
   });
+  // chars overlap: a parent's size includes its children
   const mk = (level: number, heading: string, from: number, to: number): Section => {
     const text = lines.slice(from, to).join('\n');
     return { level, heading, chars: text.length, text };
@@ -205,6 +210,7 @@ export function noteSection(body: string, heading: string): string | null {
     .replace(/^\s*#+\s*/, '')
     .trim()
     .toLowerCase();
+  if (!want) return null;
   const hit = splitSections(body).find((s) => s.level > 0 && s.heading.toLowerCase() === want);
   return hit ? hit.text : null;
 }

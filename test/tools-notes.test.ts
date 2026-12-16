@@ -227,7 +227,34 @@ describe('splitter', () => {
   });
 });
 
+describe('splitter edge cases', () => {
+  it('handles CRLF notes and keeps the original text', () => {
+    const crlf = '# A\r\nx\r\n## B ##\r\ny\r\n# C\r\nz';
+    expect(noteOutline(crlf).map((e) => e.heading)).toEqual(['A', 'B', 'C']);
+    expect(noteSection(crlf, 'b')).toBe('## B ##\r\ny\r');
+    expect(noteSection('```\r\n# no\r\n```\r\n# yes\r\n', 'yes')).toBe('# yes\r\n');
+  });
+  it('empty wanted heading is not found', () => {
+    for (const w of ['', '  ', '#']) expect(noteSection('# \nx\n# A\ny', w)).toBeNull();
+  });
+  it('a closing fence with an info string does not close', () => {
+    expect(noteOutline('```\n```js\n# in\n```\n# out').map((e) => e.heading)).toEqual(['', 'out']);
+  });
+  it('an unclosed fence swallows the rest', () => {
+    expect(noteOutline('# A\n```\n# B\n# C').map((e) => e.heading)).toEqual(['A']);
+  });
+});
+
 describe('get_note outline/section', () => {
+  it('caps the not-found heading list at 30', async () => {
+    const many = Array.from({ length: 35 }, (_, i) => `# H${i}\nx`).join('\n');
+    obs.notes.set('Home/n.md', many);
+    const res = await getNote(ctx).handler({ path: 'Home/n.md', section: 'nope' });
+    const msg = (res.structuredContent as { message: string }).message;
+    expect(msg).toContain('# H29');
+    expect(msg).not.toContain('# H30');
+    expect(msg).toContain('first 30');
+  });
   const body = (rest: string) => `---\ndomain:\n  - house\n---\n\n${rest}`;
   it('default output is unchanged', async () => {
     obs.notes.set('Home/n.md', body('# A\nx'));

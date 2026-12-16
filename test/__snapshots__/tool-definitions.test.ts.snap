@@ -20,7 +20,7 @@ Routing hints are shortened here: call \`list_topics\` for the full ones."
 exports[`tool definitions are frozen > tool names, titles, descriptions and input schemas 1`] = `
 [
   {
-    "description": "Read a single vault note by path. Returns parsed frontmatter and body. Use outline/section to read a long note in parts.",
+    "description": "Read a single vault note by path. Returns parsed frontmatter and body.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false,
