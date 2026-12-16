@@ -8,7 +8,8 @@ import type { Reel } from '../ig.js';
 import { transcribeVideo } from '../transcribe.js';
 import { emptyUsage, runClaude, withUsage } from '../claude.js';
 import type { ClaudeAuth } from '../claude.js';
-import { composeNote, folderTags, noteBasename, splitTags } from '../note.js';
+import { composeNote, folderTags, frontmatterTags, noteBasename, parseSummary, topTags } from '../note.js';
+import type { ParsedSummary } from '../note.js';
 import type { VaultClient } from '../vault.js';
 import type { RunnerConfig } from '../config.js';
 
@@ -33,12 +34,19 @@ export const BOOKMARKS_TOPIC = 'projects/bookmarked-instagram-ideas';
  * own wrapper. One pass with a function replacer — `$&` in a caption stays literal, and a caption
  * that contains `{{transcript}}` is not filled in turn.
  */
-export function fillSummaryPrompt(template: string, caption: string, transcript: string): string {
+export function fillSummaryPrompt(template: string, caption: string, transcript: string, vocabulary: string[] = []): string {
   const data = (s: string): string => s.replace(/<\/?(caption|transcript)>/gi, '');
-  return template.replace(/\{\{(caption|transcript)\}\}/g, (_m, key: string) =>
-    key === 'caption' ? data(caption) || '(none)' : data(transcript) || '(no speech detected)',
+  return template.replace(/\{\{(caption|transcript|vocabulary)\}\}/g, (_m, key: string) =>
+    key === 'caption'
+      ? data(caption) || '(none)'
+      : key === 'transcript'
+        ? data(transcript) || '(no speech detected)'
+        : vocabulary.map((t) => `#${t}`).join(' ') || '(none yet, choose freely)',
   );
 }
+
+/** Tags offered to the summarizer: the most used ones in the folder, its own folder tags left out. */
+const VOCABULARY_SIZE = 60;
 
 export function instagramBookmarksJob(cfg: RunnerConfig, vault: VaultClient, auth: ClaudeAuth): Job {
   const processedFile = path.join(cfg.STATE_DIR, 'processed.json');
@@ -67,11 +75,39 @@ export function instagramBookmarksJob(cfg: RunnerConfig, vault: VaultClient, aut
     }
   }
 
-  async function processReel(reel: Reel, template: string, pending: Set<string>): Promise<string> {
+  /**
+   * The tags the folder's notes use most. Read from the folder only, not the plugin's vault-wide
+   * /tags/ (that one counts _Private/ notes, and this list goes into a prompt). A failed read
+   * degrades to no list: the summary is then checked for shape only.
+   * shortcut: one GET per note on every run that has reels; keep a tag index if the folder grows past a few thousand notes.
+   */
+  async function loadVocabulary(): Promise<string[]> {
+    try {
+      const notes = (await vault.list(cfg.VAULT_FOLDER)).filter((f) => f.endsWith('.md'));
+      const lists: string[][] = [];
+      for (const n of notes) lists.push(frontmatterTags(await vault.get(`${cfg.VAULT_FOLDER}/${n}`)));
+      return topTags(lists, VOCABULARY_SIZE, folderTags(cfg.VAULT_FOLDER));
+    } catch (e) {
+      log.warn('tag vocabulary unavailable, summaries checked for shape only', { error: (e as Error).message });
+      return [];
+    }
+  }
+
+  /** Summarize, check, and ask once more with the reasons when the output fails the check. */
+  async function summarize(prompt: string, vocabulary: string[]): Promise<ParsedSummary> {
+    let parsed = parseSummary(await runClaude(prompt, cfg, auth), vocabulary);
+    if (parsed.problems.length === 0) return parsed;
+    log.warn('summary rejected, asking again', { problems: parsed.problems });
+    const retry = `${prompt}\n\nA previous answer was rejected because ${parsed.problems.join('; ')}. Follow the format exactly.`;
+    parsed = parseSummary(await runClaude(retry, cfg, auth), vocabulary);
+    if (parsed.problems.length > 0) throw new Error(`summary rejected twice: ${parsed.problems.join('; ')}`);
+    return parsed;
+  }
+
+  async function processReel(reel: Reel, template: string, pending: Set<string>, vocabulary: string[]): Promise<string> {
     const transcript = await transcribeVideo(reel.file, stagingDir, cfg.MODELS_DIR, cfg.WHISPER_MODEL);
-    const summary = await runClaude(fillSummaryPrompt(template, reel.caption, transcript), cfg, auth);
-    const title = await deriveTitle(summary);
-    const { body, tags } = splitTags(summary);
+    const { body, tags, category } = await summarize(fillSummaryPrompt(template, reel.caption, transcript, vocabulary), vocabulary);
+    const title = await deriveTitle(body);
 
     const saved = new Date().toISOString().slice(0, 10);
     let base = noteBasename(saved, title, reel.code);
@@ -100,6 +136,7 @@ export function instagramBookmarksJob(cfg: RunnerConfig, vault: VaultClient, aut
           body,
           transcript,
           tags,
+          category,
         },
         {
           topicSlug: BOOKMARKS_TOPIC,
@@ -137,6 +174,7 @@ export function instagramBookmarksJob(cfg: RunnerConfig, vault: VaultClient, aut
       const reels = await fetchReels(cfg, stagingDir, skipFile);
       log.info('reels fetched', { count: reels.length });
 
+      const vocabulary = reels.length > 0 ? await loadVocabulary() : [];
       const done = new Set(processed);
       const notes: string[] = [];
       const itemLog: JobItem[] = [];
@@ -147,7 +185,7 @@ export function instagramBookmarksJob(cfg: RunnerConfig, vault: VaultClient, aut
         const started = Date.now();
         const item = (): Omit<JobItem, 'ok'> => ({ key: reel.code, ms: Date.now() - started, tokens: usage.tokensIn + usage.tokensOut });
         try {
-          notes.push(await withUsage(usage, () => processReel(reel, template, pending)));
+          notes.push(await withUsage(usage, () => processReel(reel, template, pending, vocabulary)));
           done.add(reel.pk);
           await saveJson(processedFile, [...done].sort()); // after each success — crash-safe
           itemLog.push({ ...item(), ok: true });

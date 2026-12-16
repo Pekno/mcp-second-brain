@@ -7,10 +7,11 @@ vi.mock('../src/ig.js', () => ({ fetchReels: vi.fn() }));
 vi.mock('../src/transcribe.js', () => ({ transcribeVideo: vi.fn(async () => 'spoken words') }));
 vi.mock('../src/claude.js', async (original) => ({
   ...(await original<typeof import('../src/claude.js')>()),
-  runClaude: vi.fn(async () => '**A reel.**\n\n## Ideas & actions\n\n- Try it\n\n## Tags\n\n#one #two #three'),
+  runClaude: vi.fn(async () => '**A reel.**\n\n## Ideas & actions\n\n- Try it\n\n## Category\n\ndev-tools\n\n## Tags\n\n#one #two #three'),
 }));
 
 import { fetchReels } from '../src/ig.js';
+import { runClaude } from '../src/claude.js';
 import { instagramBookmarksJob } from '../src/jobs/instagram-bookmarks.js';
 import { loadConfig } from '../src/config.js';
 import { loadJson, saveJson } from '../src/jobs/types.js';
@@ -18,6 +19,7 @@ import type { ClaudeAuth } from '../src/claude.js';
 import type { VaultClient } from '../src/vault.js';
 
 const fetchMock = vi.mocked(fetchReels);
+const claudeMock = vi.mocked(runClaude);
 
 /** A vault whose media folder holds `media`, recording what the job writes. */
 function fakeVault(media: string[], opts: { failNote?: boolean; failList?: boolean } = {}) {
@@ -62,6 +64,7 @@ async function skipSeen(): Promise<string[]> {
 beforeEach(async () => {
   stateDir = await fs.mkdtemp(path.join(os.tmpdir(), 'runner-ig-'));
   fetchMock.mockReset();
+  claudeMock.mockClear();
   fetchMock.mockResolvedValue([]);
 });
 
@@ -109,5 +112,37 @@ describe('instagram-bookmarks idempotence', () => {
     expect(calls.notes).toHaveLength(1);
     expect(await loadJson(stateFile('pending.json'), ['x'])).toEqual([]);
     expect(await loadJson(stateFile('processed.json'), [])).toEqual(['333']);
+  });
+});
+
+describe('instagram-bookmarks summary check', () => {
+  const reel = async () => {
+    const file = stateFile('DDD.mp4');
+    await fs.writeFile(file, 'video');
+    return [{ pk: '444', code: 'DDD', caption: 'c', author: 'a', taken_at: '2026-12-01T00:00:00Z', file }];
+  };
+  const bad = 'Just some text about the reel.';
+  const good = '**A reel.**\n\n## Ideas & actions\n\n- Try it\n\n## Category\n\nhome\n\n## Tags\n\n#one #two #three';
+
+  it('asks again with the reasons, then writes the note from the second answer', async () => {
+    fetchMock.mockResolvedValueOnce(await reel());
+    claudeMock.mockResolvedValueOnce(bad).mockResolvedValueOnce(good);
+    const { vault, calls } = fakeVault([]);
+    const result = await jobWith(vault).run();
+    expect(result).toMatchObject({ ok: true, items: 1 });
+    expect(claudeMock.mock.calls[1]![0]).toContain('A previous answer was rejected because the first line is not a bold');
+    expect(calls.notes).toHaveLength(1);
+  });
+
+  it('fails the reel before any write when the answer is rejected twice, so the next cycle retries it', async () => {
+    fetchMock.mockResolvedValueOnce(await reel());
+    claudeMock.mockResolvedValueOnce(bad).mockResolvedValueOnce(bad);
+    const { vault, calls } = fakeVault([]);
+    const result = await jobWith(vault).run();
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain('summary rejected twice');
+    expect(calls.binaries).toEqual([]);
+    expect(calls.notes).toEqual([]);
+    expect(await loadJson(stateFile('processed.json'), [])).toEqual([]);
   });
 });

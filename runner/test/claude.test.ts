@@ -83,6 +83,13 @@ describe('fillSummaryPrompt', () => {
   });
 });
 
+describe('fillSummaryPrompt vocabulary', () => {
+  it('lists the vocabulary as hashtags, or says there is none yet', () => {
+    expect(fillSummaryPrompt('Tags in use: {{vocabulary}}', '', '', ['claude-code', 'homelab'])).toBe('Tags in use: #claude-code #homelab');
+    expect(fillSummaryPrompt('Tags in use: {{vocabulary}}', '', '')).toBe('Tags in use: (none yet, choose freely)');
+  });
+});
+
 describe('claude JSON output and usage', () => {
   // Shape of a real `claude -p --output-format json` result on CLI 2.1.326, trimmed.
   const real = JSON.stringify({

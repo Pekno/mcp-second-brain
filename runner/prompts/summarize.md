@@ -47,7 +47,17 @@ Write plain Markdown with these parts and nothing else:
   a dubious claim, a cheaper/better alternative, or useful context. Omit the whole
   section (heading included) if you have nothing genuine to add; do not pad it.
 
-- A "## Tags" line: 3-6 lowercase #hashtags.
+- A "## Category" section: one line holding exactly one of these words, the best fit
+  for the reel as a whole: ai-agents (AI and agents), dev-tools, self-hosting,
+  web-design (web and design), finance, home, other.
+
+- A "## Tags" line: 3-6 lowercase #hashtags. Choose them from the tags already used in
+  the vault, listed below, spelled exactly as listed. Add at most ONE tag that is not in
+  the list, and only when no listed tag covers a main theme of the reel.
+  Tags in use: {{vocabulary}}
+
+Never write [[double square brackets]]: the note is not linked to other notes.
 
 If the reel has nothing actionable (pure entertainment/music), say so in one line
-under "## Ideas & actions" and stop. Output only the Markdown, no preamble.
+under "## Ideas & actions", then still give the Category and Tags. Output only the
+Markdown, no preamble.
