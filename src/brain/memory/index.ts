@@ -209,6 +209,36 @@ export class MemoryIndex {
     );
   }
 
+  /**
+   * Notes nearest to `path` by cosine over note-level vectors (the normalized mean of a note's chunk
+   * vectors, computed on the fly). Empty when the note has no vectors. Brute force.
+   */
+  similarNotes(path: string, k: number): { path: string; score: number }[] {
+    const sums = new Map<string, Float32Array>();
+    const rows = this.db.prepare('SELECT path, vector FROM chunks WHERE vector IS NOT NULL').iterate() as IterableIterator<{
+      path: string;
+      vector: Buffer;
+    }>;
+    for (const r of rows) {
+      const v = toFloat32(r.vector);
+      const s = sums.get(r.path);
+      if (!s) sums.set(r.path, Float32Array.from(v));
+      else if (s.length === v.length) for (let i = 0; i < v.length; i++) s[i]! += v[i]!;
+    }
+    const anchor = sums.get(path);
+    if (!anchor) return [];
+    const norm = (v: Float32Array): number => Math.hypot(...v) || 1;
+    const na = norm(anchor);
+    const out: { path: string; score: number }[] = [];
+    for (const [p, v] of sums) {
+      if (p === path || v.length !== anchor.length) continue;
+      let dot = 0;
+      for (let i = 0; i < v.length; i++) dot += v[i]! * anchor[i]!;
+      out.push({ path: p, score: dot / (na * norm(v)) });
+    }
+    return out.sort((a, b) => b.score - a.score).slice(0, k);
+  }
+
   /** Brute-force cosine (vectors are unit-length, so a dot product) over the filtered chunks. */
   searchVector(vec: Float32Array, filter: IndexFilter, k: number): ChunkHit[] {
     const w = this.where(filter);

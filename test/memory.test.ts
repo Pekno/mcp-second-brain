@@ -632,3 +632,63 @@ describe('reconcile review fixes', () => {
     expect(await sendDriftAlert({ config: { NTFY_URL: 'http://n/t' } } as unknown as ServerContext, rep, f)).toBe(false);
   });
 });
+
+describe('relations: similar notes', () => {
+  const files = () =>
+    new Map([
+      ['A/boiler.md', note('# Boiler\nchaudière fuite eau panne chauffage')],
+      ['A/leak.md', note('# Leak\nchaudière fuite eau panne réparation')],
+      ['A/linked.md', note('# Linked\nchaudière fuite eau panne devis')],
+      ['A/far.md', note('# Far\nrecette tarte pommes sucre farine')],
+      ['_Private/secret.md', note('# S\nchaudière fuite eau panne secret')],
+    ]);
+  const withLink = (f: Map<string, string>) =>
+    f.set('A/boiler.md', note('# Boiler\nchaudière fuite eau panne chauffage [[linked]]'));
+
+  it('adds nearest notes labelled similar, without duplicates, private or self', async () => {
+    const f = files();
+    withLink(f);
+    f.set('_Private/secret.md', f.get('_Private/secret.md')!);
+    const { adapter, index } = setup(f);
+    const emb = new FakeEmbedder();
+    for (const [p, c] of f) await index.put(doc(p, parseBody(c)), emb); // _Private indexed on purpose: must still be excluded
+    const rel = await adapter.relations('A/boiler.md', 20);
+    const by = new Map(rel.map((h) => [h.uri, h]));
+    expect(by.get('A/linked.md')?.meta?.relation).toEqual(['outbound-link']); // not duplicated as similar
+    expect(rel.filter((h) => h.uri === 'A/linked.md')).toHaveLength(1);
+    expect(by.get('A/leak.md')?.meta?.relation).toEqual(['similar']);
+    expect(by.get('A/leak.md')?.excerpt).toBe('similar (suggestion)');
+    expect(by.has('_Private/secret.md')).toBe(false);
+    expect(by.has('A/boiler.md')).toBe(false);
+  });
+
+  it('drops a similar note that vanished from the vault', async () => {
+    const f = files();
+    const { adapter, index } = setup(f);
+    const emb = new FakeEmbedder();
+    for (const [p, c] of f) await index.put(doc(p, parseBody(c)), emb);
+    f.delete('A/leak.md');
+    const uris = (await adapter.relations('A/boiler.md', 20)).map((h) => h.uri);
+    expect(uris).not.toContain('A/leak.md');
+  });
+
+  it('without an index (or an empty one) relations are link-based only', async () => {
+    const f = files();
+    withLink(f);
+    const plain = new ObsidianAdapter({ baseUrl: 'http://x', apiKey: 'k', fetchImpl: vaultFetch(f) });
+    const rel = await plain.relations('A/boiler.md', 20);
+    expect(rel.map((h) => h.uri)).toEqual(['A/linked.md']);
+    const { adapter } = setup(f); // index attached but empty
+    expect((await adapter.relations('A/boiler.md', 20)).map((h) => h.uri)).toEqual(['A/linked.md']);
+  });
+
+  it('caps suggestions at 5', async () => {
+    const f = new Map<string, string>([['A/a.md', note('# A\nchaudière eau')]]);
+    for (let i = 0; i < 8; i++) f.set(`B/n${i}.md`, note(`# N\nchaudière eau ${i}`));
+    const { adapter, index } = setup(f);
+    const emb = new FakeEmbedder();
+    for (const [p, c] of f) await index.put(doc(p, parseBody(c)), emb);
+    expect((await adapter.relations('A/a.md', 50)).filter((h) => (h.meta?.relation as string[] | undefined)?.[0] === 'similar')).toHaveLength(5);
+  });
+});
+const parseBody = (md: string): string => md.replace(/^---\n[\s\S]*?---\n+/, '');

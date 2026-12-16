@@ -22,6 +22,8 @@ import { hybridSearch } from '../memory/search.js';
 import { isSafeVaultPath } from '../security.js';
 import { redact } from '../gates.js';
 
+const SIMILAR_MAX = 5;
+
 /** Frontmatter `tags` as a string array (the form the taxonomy/scaffold writes), or `[]`. */
 export function noteTags(frontmatter: Record<string, unknown>): string[] {
   return Array.isArray(frontmatter.tags) ? (frontmatter.tags as unknown[]).map(String) : [];
@@ -401,10 +403,27 @@ export class ObsidianAdapter
       }),
     );
 
+    // Suggestions from the vault index (if any): the nearest notes by meaning, never ones already linked.
+    // Read-only, and each is verified against the vault (a note that has vanished is dropped).
+    if (this.index && this.index.count() > 0) {
+      let added = 0;
+      for (const s of this.index.similarNotes(ref, 25)) {
+        if (added >= SIMILAR_MAX) break;
+        if (s.path === ref || found.has(s.path) || !isSafeVaultPath(s.path, this.privatePrefix)) continue;
+        try {
+          await this.readNote(s.path);
+        } catch {
+          continue;
+        }
+        mark({ path: s.path, title: s.path.split('/').pop()!.replace(/\.md$/, '') }, 'similar');
+        added++;
+      }
+    }
+
     return [...found.values()].slice(0, limit).map(({ ref: n, reasons }) => ({
       source: this.id,
       title: n.title,
-      excerpt: [...reasons].join('; '),
+      excerpt: reasons.size === 1 && reasons.has('similar') ? 'similar (suggestion)' : [...reasons].join('; '),
       uri: n.path,
       meta: { path: n.path, relation: [...reasons] },
     }));
