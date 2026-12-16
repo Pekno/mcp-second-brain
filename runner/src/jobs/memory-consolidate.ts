@@ -91,14 +91,26 @@ export interface Brain {
 
 export interface ConsolidateDeps {
   brain: Brain;
-  /** One Claude call, no tools. */
-  claude: (prompt: string) => Promise<string>;
+  /** One Claude call, no tools. Only the dry run uses it: apply writes exactly what the dry run proposed. */
+  claude?: (prompt: string) => Promise<string>;
   stateDir: string;
   today: string;
   apply: boolean;
   /** Called once with the run's summary line (apply only). */
   push?: (line: string) => Promise<unknown>;
 }
+
+/** A dry run's proposal for one topic: what apply writes, and what it was built on. */
+interface Proposal {
+  date: string;
+  /** sha256 of the learned note body as the dry run read it ('' when there was none). */
+  baseHash: string;
+  ops: Op[];
+  /** The material the answer was built on: path → item hash. */
+  items: { path: string; hash: string }[];
+}
+export const PROPOSAL_MAX_AGE_DAYS = 7;
+const daysBetween = (a: string, b: string): number => (Date.parse(b) - Date.parse(a)) / 86_400_000;
 
 interface Item {
   path: string;
@@ -163,6 +175,7 @@ export async function consolidate(deps: ConsolidateDeps): Promise<JobResult> {
 
   let changedTopics = 0;
   let deferred = 0;
+  const hashOf = (i: Item): string => itemHash(`${i.kind ?? ''}\0${i.text}`);
   for (const t of topics) {
     if (t.sensitivity === 'high' || !t.sources.includes('obsidian')) continue;
     try {
@@ -192,27 +205,18 @@ export async function consolidate(deps: ConsolidateDeps): Promise<JobResult> {
         }
       }
       const seen = state[t.slug] ?? {};
-      const hashOf = (i: Item): string => itemHash(`${i.kind ?? ''}\0${i.text}`);
       const pending = items.filter((i) => seen[i.path] !== hashOf(i)).sort((x, y) => x.path.localeCompare(y.path));
       if (pending.length === 0) continue; // nothing new: no Claude call
 
-      // The prompt rides in argv (≈128 KB per argument on Linux): cap the material, oldest paths first,
-      // and leave the rest unconsumed for the next run. One oversize item is cut, never skipped forever.
-      const fresh: (Item & { hash: string })[] = [];
-      let size = 0;
-      for (const i of pending) {
-        if (fresh.length > 0 && size + i.text.length > MAX_MATERIAL) break;
-        const text = i.text.length > MAX_MATERIAL ? i.text.slice(0, MAX_MATERIAL).replace(/[\uD800-\uDBFF]$/, '') : i.text;
-        fresh.push({ ...i, text, hash: hashOf(i) });
-        size += text.length;
-      }
-      deferred += pending.length - fresh.length;
-
+      // The learned note as it stands (a hand edit is kept), and a hash of it for the proposal to be built on.
       let learned: Learned = { label: t.label, observations: [], retired: [] };
       const wasListed = listed.includes(learnedPath);
+      let baseHash = itemHash('');
       if (wasListed) {
+        const raw = (await brain.call<{ body?: string }>('get_note', { path: learnedPath })).body ?? '';
+        baseHash = itemHash(raw);
         try {
-          learned = parseLearned((await brain.call<{ body?: string }>('get_note', { path: learnedPath })).body ?? '');
+          learned = parseLearned(raw);
         } catch (e) {
           if (!(e instanceof LearnedParseError)) throw e;
           warnings.push(`${t.slug}: the learned note cannot be parsed (${e.message}) — fix it, nothing written`);
@@ -220,15 +224,53 @@ export async function consolidate(deps: ConsolidateDeps): Promise<JobResult> {
         }
       }
 
-      const answer = await deps.claude(buildPrompt(t.label, t.routes_when, learned, fresh));
-      const parsed = opsSchema.safeParse(firstJsonObject(answer));
-      if (!parsed.success) {
-        warnings.push(`${t.slug}: Claude's answer was not valid operations JSON, skipped`);
-        continue;
+      const proposalFile = path.join(stateDir, 'consolidate-dry', `${t.slug.replace(/\//g, '__')}.json`);
+      let ops: Op[];
+      let fresh: (Item & { hash: string })[];
+      if (!apply) {
+        // The prompt rides in argv (≈128 KB per argument on Linux): cap the material, oldest paths first,
+        // and leave the rest unconsumed for the next run. One oversize item is cut, never skipped forever.
+        fresh = [];
+        let size = 0;
+        for (const i of pending) {
+          if (fresh.length > 0 && size + i.text.length > MAX_MATERIAL) break;
+          const text = i.text.length > MAX_MATERIAL ? i.text.slice(0, MAX_MATERIAL).replace(/[\uD800-\uDBFF]$/, '') : i.text;
+          fresh.push({ ...i, text, hash: hashOf(i) });
+          size += text.length;
+        }
+        deferred += pending.length - fresh.length;
+        if (!deps.claude) throw new Error('the dry run needs a Claude function');
+        const answer = await deps.claude(buildPrompt(t.label, t.routes_when, learned, fresh));
+        const parsed = opsSchema.safeParse(firstJsonObject(answer));
+        if (!parsed.success) {
+          warnings.push(`${t.slug}: Claude's answer was not valid operations JSON, skipped`);
+          continue;
+        }
+        const answered = parsed.data.ops as Op[];
+        if (answered.length > MAX_OPS) warnings.push(`${t.slug}: truncated ${answered.length}→${MAX_OPS}`);
+        ops = answered.slice(0, MAX_OPS);
+      } else {
+        // Apply never calls Claude: it writes the proposal the user read, if it is still valid.
+        const prop = await loadJson<Proposal | null>(proposalFile, null);
+        if (!prop) {
+          warnings.push(`${t.slug}: no dry-run proposal — run memory-consolidate first, nothing written`);
+          continue;
+        }
+        const age = daysBetween(prop.date, today);
+        if (!(age <= PROPOSAL_MAX_AGE_DAYS)) {
+          warnings.push(`${t.slug}: the dry-run proposal is older than ${PROPOSAL_MAX_AGE_DAYS} days, run it again — nothing written`);
+          continue;
+        }
+        if (prop.baseHash !== baseHash) {
+          warnings.push(`${t.slug}: the learned note changed since the dry run, run it again — nothing written`);
+          continue;
+        }
+        // Only the items whose text is exactly what the dry run saw are material (and get consumed).
+        fresh = pending
+          .map((i) => ({ ...i, hash: hashOf(i) }))
+          .filter((i) => prop.items.some((x) => x.path === i.path && x.hash === i.hash));
+        ops = prop.ops;
       }
-      const answered = parsed.data.ops as Op[];
-      if (answered.length > MAX_OPS) warnings.push(`${t.slug}: truncated ${answered.length}→${MAX_OPS}`);
-      const ops = answered.slice(0, MAX_OPS);
 
       const material = new Map(fresh.map((i) => [i.path, i.text]));
       /** Apply the operations to a base note, re-checking the evidence it already cites. */
@@ -239,6 +281,7 @@ export async function consolidate(deps: ConsolidateDeps): Promise<JobResult> {
         return { result, body: renderLearned(result.learned), changed: renderLearned(result.learned) !== renderLearned(base) };
       };
       let { result, body, changed } = await compute(learned);
+      const allDropped = ops.length > 0 && result.accepted.length === 0;
 
       if (!apply) {
         const report = [
@@ -258,6 +301,11 @@ export async function consolidate(deps: ConsolidateDeps): Promise<JobResult> {
           body,
         ].join('\n');
         await writeDryRun(stateDir, 'consolidate-dry', t.slug, report);
+        if (allDropped) warnings.push(`${t.slug}: all ${ops.length} ops dropped`);
+        else {
+          const proposal: Proposal = { date: today, baseHash, ops: result.accepted, items: fresh.map((i) => ({ path: i.path, hash: i.hash })) };
+          await saveJson(proposalFile, proposal);
+        }
         summary.push(line(t.slug, result.counts));
         continue;
       }
@@ -295,12 +343,13 @@ export async function consolidate(deps: ConsolidateDeps): Promise<JobResult> {
       }
       const c = result.counts;
       if (ops.length > 0 && result.accepted.length === 0) {
-        // Everything Claude proposed failed its checks: keep the material for another try.
+        // Everything stored failed its checks against the live notes: keep the material and the proposal.
         warnings.push(`${t.slug}: all ${ops.length} ops dropped`);
       } else {
-        // Only after the write went through: these items are now consumed.
+        // Only after the write went through: these items are now consumed, and the proposal cannot be applied twice.
         state[t.slug] = { ...seen, ...Object.fromEntries(fresh.map((i) => [i.path, i.hash])) };
         await saveJson(stateFile, state);
+        await fs.rm(proposalFile, { force: true });
       }
       if (changed || c.dropped > 0) summary.push(line(t.label, c));
     } catch (e) {
