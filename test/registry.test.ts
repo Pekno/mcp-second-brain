@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { z } from 'zod';
-import { AdapterRegistry } from '../src/adapters/registry.js';
-import { TopicStore } from '../src/taxonomy/store.js';
-import type { KnowledgeHit, Searchable, Adapter } from '../src/adapters/types.js';
+import { AdapterRegistry } from '../src/brain/adapters/registry.js';
+import { TopicStore } from '../src/brain/taxonomy/store.js';
+import type { KnowledgeHit, Searchable, Adapter } from '../src/brain/adapters/types.js';
 
 /**
  * A brand-new source, written without touching any other file. This is the

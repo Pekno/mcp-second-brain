@@ -1,13 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import { z } from 'zod';
-import { AdapterRegistry } from '../src/adapters/registry.js';
-import { TopicStore } from '../src/taxonomy/store.js';
-import { scaffoldTopic, unscaffoldTopic } from '../src/taxonomy/scaffold.js';
-import { seedTopics, SEED_TOPICS } from '../src/taxonomy/migrate.js';
-import type { ServerContext } from '../src/context.js';
-import type { NoteContent, NoteRef, Writable, Taggable } from '../src/adapters/types.js';
-import { loadConfig } from '../src/config.js';
-import { parseNote, serializeNote } from '../src/conventions.js';
+import { AdapterRegistry } from '../src/brain/adapters/registry.js';
+import { TopicStore } from '../src/brain/taxonomy/store.js';
+import { scaffoldTopic, unscaffoldTopic } from '../src/brain/taxonomy/scaffold.js';
+import { seedTopics, SEED_TOPICS } from '../src/brain/taxonomy/migrate.js';
+import type { ServerContext } from '../src/brain/context.js';
+import type { NoteContent, NoteRef, Writable, Taggable } from '../src/brain/adapters/types.js';
+import { loadConfig } from '../src/brain/config.js';
+import { parseNote, serializeNote } from '../src/brain/conventions.js';
 
 class FakeObsidian implements Writable {
   readonly id = 'obsidian';

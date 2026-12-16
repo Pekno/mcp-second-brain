@@ -3,8 +3,8 @@ import Database from 'better-sqlite3';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { AdapterRegistry } from '../src/adapters/registry.js';
-import { TopicStore } from '../src/taxonomy/store.js';
+import { AdapterRegistry } from '../src/brain/adapters/registry.js';
+import { TopicStore } from '../src/brain/taxonomy/store.js';
 
 describe('TopicStore — persona & canonical tags', () => {
   it('persists persona and tags, and leaves persona untouched on a tags-only patch', () => {

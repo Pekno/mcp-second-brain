@@ -1,16 +1,16 @@
 import { describe, it, expect } from 'vitest';
 import { z } from 'zod';
-import { AdapterRegistry } from '../src/adapters/registry.js';
-import { TopicStore } from '../src/taxonomy/store.js';
-import { parseScopeRoots, scopeContext, type ServerContext } from '../src/context.js';
-import { scopedRouteTags, tagInScope, vaultPathInScope } from '../src/routing/scope.js';
-import { searchKnowledge } from '../src/routing/engine.js';
-import { collectAgenda } from '../src/agenda.js';
-import { loadConfig } from '../src/config.js';
-import { PaperlessAdapter } from '../src/adapters/paperless.js';
-import { getNote } from '../src/tools/notes.js';
-import { searchDocumentsTool, getDocumentTool, getRelatedTool } from '../src/tools/search.js';
-import { tagResourceTool } from '../src/tools/resources.js';
+import { AdapterRegistry } from '../src/brain/adapters/registry.js';
+import { TopicStore } from '../src/brain/taxonomy/store.js';
+import { parseScopeRoots, scopeContext, type ServerContext } from '../src/brain/context.js';
+import { scopedRouteTags, tagInScope, vaultPathInScope } from '../src/brain/routing/scope.js';
+import { searchKnowledge } from '../src/brain/routing/engine.js';
+import { collectAgenda } from '../src/brain/agenda.js';
+import { loadConfig } from '../src/brain/config.js';
+import { PaperlessAdapter } from '../src/brain/adapters/paperless.js';
+import { getNote } from '../src/mcp/tools/notes.js';
+import { searchDocumentsTool, getDocumentTool, getRelatedTool } from '../src/mcp/tools/search.js';
+import { tagResourceTool } from '../src/mcp/tools/resources.js';
 import type {
   KnowledgeHit,
   NoteContent,
@@ -21,8 +21,8 @@ import type {
   Readable,
   Writable,
   Agendable,
-} from '../src/adapters/types.js';
-import type { FetchLike } from '../src/adapters/obsidian.js';
+} from '../src/brain/adapters/types.js';
+import type { FetchLike } from '../src/brain/adapters/obsidian.js';
 
 const NOW = '2026-06-13T00:00:00.000Z';
 

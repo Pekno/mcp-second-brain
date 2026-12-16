@@ -1,15 +1,15 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { z } from 'zod';
-import { AdapterRegistry } from '../src/adapters/registry.js';
-import { TopicStore } from '../src/taxonomy/store.js';
-import { ObsidianAdapter, type FetchLike } from '../src/adapters/obsidian.js';
-import { GitHubAdapter } from '../src/adapters/github.js';
-import { extractAgendaItems, parseNote } from '../src/conventions.js';
-import { collectAgenda, formatDigest, daysBetween, type AgendaItem } from '../src/agenda.js';
-import { msUntilNext, sendDigest, startScheduler } from '../src/scheduler.js';
-import { getAgenda, createReminder, completeTask } from '../src/tools/agenda.js';
-import { loadConfig } from '../src/config.js';
-import type { ServerContext } from '../src/context.js';
+import { AdapterRegistry } from '../src/brain/adapters/registry.js';
+import { TopicStore } from '../src/brain/taxonomy/store.js';
+import { ObsidianAdapter, type FetchLike } from '../src/brain/adapters/obsidian.js';
+import { GitHubAdapter } from '../src/brain/adapters/github.js';
+import { extractAgendaItems, parseNote } from '../src/brain/conventions.js';
+import { collectAgenda, formatDigest, daysBetween, type AgendaItem } from '../src/brain/agenda.js';
+import { msUntilNext, sendDigest, startScheduler } from '../src/brain/scheduler.js';
+import { getAgenda, createReminder, completeTask } from '../src/mcp/tools/agenda.js';
+import { loadConfig } from '../src/brain/config.js';
+import type { ServerContext } from '../src/brain/context.js';
 import type {
   Agendable,
   AgendaEntry,
@@ -18,7 +18,7 @@ import type {
   NoteRef,
   Readable,
   Writable,
-} from '../src/adapters/types.js';
+} from '../src/brain/adapters/types.js';
 
 const NOW = '2026-07-06T12:00:00.000Z'; // midday UTC — localYMD is stable across CI timezones
 const TODAY = '2026-07-06';

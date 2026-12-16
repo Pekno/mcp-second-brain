@@ -1,9 +1,9 @@
 import { z } from 'zod';
-import type { ServerContext } from '../context.js';
+import type { ServerContext } from '../../brain/context.js';
 import type { ToolDef, ToolFactory } from './types.js';
 import { ok, fail, guard } from './types.js';
-import { redact } from '../gates.js';
-import { RunnerAdapter, type RunnerInstrument, type RunnerTransaction } from '../adapters/runner.js';
+import { redact } from '../../brain/gates.js';
+import { RunnerAdapter, type RunnerInstrument, type RunnerTransaction } from '../../brain/adapters/runner.js';
 
 /**
  * Source-specific portfolio tools — the runner's bounded **ledger-write** tier: record and edit

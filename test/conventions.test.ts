@@ -4,7 +4,7 @@ import {
   serializeNote,
   parseNote,
   validateDomain,
-} from '../src/conventions.js';
+} from '../src/brain/conventions.js';
 
 describe('buildFrontmatter', () => {
   it('always stamps agent-generated and applies defaults', () => {

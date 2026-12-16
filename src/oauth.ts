@@ -1,5 +1,5 @@
 import { createRemoteJWKSet, jwtVerify, type JWTPayload, type JWTVerifyGetKey } from 'jose';
-import { log } from './logging.js';
+import { log } from './brain/logging.js';
 
 /**
  * OAuth 2.1 Resource Server token validation — provider-agnostic. The MCP server is only a

@@ -1,5 +1,5 @@
 import type { ZodRawShape } from 'zod';
-import type { ServerContext } from '../context.js';
+import type { ServerContext } from '../../brain/context.js';
 
 /** MCP tool-result content blocks. Image blocks carry base64 data and render inline in clients. */
 export type ContentBlock =

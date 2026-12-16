@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { JWTPayload } from 'jose';
-import { createVerifier, MCP_ACCESS_SCOPE, type TokenVerifier } from './oauth.js';
-import { log } from './logging.js';
+import { createVerifier, MCP_ACCESS_SCOPE, type TokenVerifier } from '../oauth.js';
+import { log } from '../brain/logging.js';
 
 /**
  * Browser sign-in for the read-only `/ui` dashboard — an OIDC authorization-code + PKCE flow

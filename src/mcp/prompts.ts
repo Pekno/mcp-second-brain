@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { ServerContext } from './context.js';
-import { DIGEST_HORIZON_DAYS } from './agenda.js';
-import { agendaDigest } from './core.js';
+import type { ServerContext } from '../brain/context.js';
+import { DIGEST_HORIZON_DAYS } from '../brain/agenda.js';
+import { agendaDigest } from '../brain/core.js';
 
 /**
  * Invocable prompts the server exposes (clients surface these as slash commands).

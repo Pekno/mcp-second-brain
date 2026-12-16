@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { loadConfig } from './config.js';
-import { parseScopeRoots, scopeContext } from './context.js';
-import { buildContext, createServer } from './server.js';
+import { loadConfig } from './brain/config.js';
+import { parseScopeRoots, scopeContext } from './brain/context.js';
+import { buildContext, createServer } from './mcp/server.js';
 import { startHttpServer } from './http.js';
-import { startScheduler } from './scheduler.js';
-import { log } from './logging.js';
+import { startScheduler } from './brain/scheduler.js';
+import { log } from './brain/logging.js';
 
 async function main(): Promise<void> {
   const loaded = loadConfig();

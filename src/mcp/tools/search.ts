@@ -1,15 +1,15 @@
 import { z } from 'zod';
-import type { ServerContext } from '../context.js';
+import type { ServerContext } from '../../brain/context.js';
 import type { ToolDef, ToolFactory } from './types.js';
 import { ok, fail, guard, type ContentBlock } from './types.js';
-import * as core from '../core.js';
-import { searchKnowledge } from '../routing/engine.js';
-import { scopedRoutes, scopedRouteTags, tagInScope } from '../routing/scope.js';
-import { redact } from '../gates.js';
-import { isTagListable, isExternalAdapter, type KnowledgeHit } from '../adapters/types.js';
-import { PaperlessAdapter } from '../adapters/paperless.js';
-import { ImmichAdapter, type ImmichRoute } from '../adapters/immich.js';
-import { tagMatches } from '../tags.js';
+import * as core from '../../brain/core.js';
+import { searchKnowledge } from '../../brain/routing/engine.js';
+import { scopedRoutes, scopedRouteTags, tagInScope } from '../../brain/routing/scope.js';
+import { redact } from '../../brain/gates.js';
+import { isTagListable, isExternalAdapter, type KnowledgeHit } from '../../brain/adapters/types.js';
+import { PaperlessAdapter } from '../../brain/adapters/paperless.js';
+import { ImmichAdapter, type ImmichRoute } from '../../brain/adapters/immich.js';
+import { tagMatches } from '../../brain/tags.js';
 
 const normName = (s: string): string => s.trim().toLowerCase();
 

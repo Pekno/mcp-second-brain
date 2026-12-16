@@ -1,9 +1,9 @@
 import { z } from 'zod';
-import type { ServerContext } from '../context.js';
+import type { ServerContext } from '../../brain/context.js';
 import type { ToolDef, ToolFactory } from './types.js';
 import { ok, guard } from './types.js';
-import * as core from '../core.js';
-import { parseNote } from '../conventions.js';
+import * as core from '../../brain/core.js';
+import { parseNote } from '../../brain/conventions.js';
 
 export const getNote: ToolFactory = (ctx: ServerContext): ToolDef => ({
   name: 'get_note',

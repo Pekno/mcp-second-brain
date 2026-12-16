@@ -1,11 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import { z } from 'zod';
-import { AdapterRegistry } from '../src/adapters/registry.js';
-import { TopicStore } from '../src/taxonomy/store.js';
-import { searchKnowledge, resolveTopics } from '../src/routing/engine.js';
-import type { ServerContext } from '../src/context.js';
-import type { KnowledgeHit, Searchable } from '../src/adapters/types.js';
-import { loadConfig } from '../src/config.js';
+import { AdapterRegistry } from '../src/brain/adapters/registry.js';
+import { TopicStore } from '../src/brain/taxonomy/store.js';
+import { searchKnowledge, resolveTopics } from '../src/brain/routing/engine.js';
+import type { ServerContext } from '../src/brain/context.js';
+import type { KnowledgeHit, Searchable } from '../src/brain/adapters/types.js';
+import { loadConfig } from '../src/brain/config.js';
 
 class StubSource implements Searchable {
   calls = 0;

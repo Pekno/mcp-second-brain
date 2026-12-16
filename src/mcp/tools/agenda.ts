@@ -1,8 +1,8 @@
 import { z } from 'zod';
-import type { ServerContext } from '../context.js';
+import type { ServerContext } from '../../brain/context.js';
 import type { ToolDef, ToolFactory } from './types.js';
 import { ok, guard } from './types.js';
-import * as core from '../core.js';
+import * as core from '../../brain/core.js';
 
 const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'date must be YYYY-MM-DD');
 const TIME = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'time must be HH:MM');

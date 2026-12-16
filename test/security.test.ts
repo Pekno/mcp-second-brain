@@ -5,7 +5,7 @@ import {
   scanForSecrets,
   assertExternalSendAllowed,
   SecurityError,
-} from '../src/security.js';
+} from '../src/brain/security.js';
 
 describe('normalizeVaultPath — path safety (the hard gate)', () => {
   it('accepts a plain relative path', () => {

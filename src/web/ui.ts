@@ -1,9 +1,9 @@
-import type { ServerContext } from './context.js';
-import { isExternalAdapter } from './adapters/types.js';
-import { parentSlug } from './taxonomy/store.js';
-import { externalBlocked } from './gates.js';
-import { agendaItems } from './core.js';
-import { DIGEST_HORIZON_DAYS, type AgendaItem } from './agenda.js';
+import type { ServerContext } from '../brain/context.js';
+import { isExternalAdapter } from '../brain/adapters/types.js';
+import { parentSlug } from '../brain/taxonomy/store.js';
+import { externalBlocked } from '../brain/gates.js';
+import { agendaItems } from '../brain/core.js';
+import { DIGEST_HORIZON_DAYS, type AgendaItem } from '../brain/agenda.js';
 
 /**
  * Read-only web dashboard for the taxonomy. Two pure-ish builders feed the JSON endpoints in
@@ -97,7 +97,7 @@ export function buildGraph(ctx: ServerContext): { nodes: GraphNode[]; edges: Gra
   return { nodes, edges };
 }
 
-export { topicResources, type TopicResources, type TopicSourceResult } from './core.js';
+export { topicResources, type TopicResources, type TopicSourceResult } from '../brain/core.js';
 
 export interface AgendaView {
   today: string;

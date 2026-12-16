@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { PaperlessAdapter } from '../src/adapters/paperless.js';
-import { GitHubAdapter } from '../src/adapters/github.js';
-import { ImmichAdapter } from '../src/adapters/immich.js';
-import { isRelatable, isSearchable, isTaggable } from '../src/adapters/types.js';
-import type { FetchLike } from '../src/adapters/obsidian.js';
+import { PaperlessAdapter } from '../src/brain/adapters/paperless.js';
+import { GitHubAdapter } from '../src/brain/adapters/github.js';
+import { ImmichAdapter } from '../src/brain/adapters/immich.js';
+import { isRelatable, isSearchable, isTaggable } from '../src/brain/adapters/types.js';
+import type { FetchLike } from '../src/brain/adapters/obsidian.js';
 
 interface Rec {
   url: string;

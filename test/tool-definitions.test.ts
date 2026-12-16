@@ -1,10 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import { z, type ZodTypeAny } from 'zod';
 import { zodToJsonSchema } from 'zod-to-json-schema';
-import { TOOL_FACTORIES, renderInstructions } from '../src/server.js';
-import { AdapterRegistry } from '../src/adapters/registry.js';
-import { TopicStore } from '../src/taxonomy/store.js';
-import type { ServerContext } from '../src/context.js';
+import { TOOL_FACTORIES, renderInstructions } from '../src/mcp/server.js';
+import { AdapterRegistry } from '../src/brain/adapters/registry.js';
+import { TopicStore } from '../src/brain/taxonomy/store.js';
+import type { ServerContext } from '../src/brain/context.js';
 
 // The always-loaded context (tool names, descriptions, schemas, instructions) must not change
 // without the owner's OK. If this snapshot fails, the change is wrong, not the snapshot.

@@ -4,10 +4,10 @@ import type { Server } from 'node:http';
 import { generateKeyPair, SignJWT, exportJWK, createLocalJWKSet } from 'jose';
 import { createVerifier } from '../src/oauth.js';
 import { startHttpServer } from '../src/http.js';
-import { loadConfig } from '../src/config.js';
-import { AdapterRegistry } from '../src/adapters/registry.js';
-import { TopicStore } from '../src/taxonomy/store.js';
-import type { ServerContext } from '../src/context.js';
+import { loadConfig } from '../src/brain/config.js';
+import { AdapterRegistry } from '../src/brain/adapters/registry.js';
+import { TopicStore } from '../src/brain/taxonomy/store.js';
+import type { ServerContext } from '../src/brain/context.js';
 
 const ISSUER = 'https://auth.example.com';
 const RESOURCE = 'https://brain.example.com/mcp';

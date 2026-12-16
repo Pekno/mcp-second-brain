@@ -1,14 +1,14 @@
 import { join } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { LoadedConfig } from './config.js';
-import { AdapterRegistry } from './adapters/registry.js';
-import { ObsidianAdapter } from './adapters/obsidian.js';
-import { PaperlessAdapter } from './adapters/paperless.js';
-import { GitHubAdapter } from './adapters/github.js';
-import { ImmichAdapter } from './adapters/immich.js';
-import { RunnerAdapter } from './adapters/runner.js';
-import { TopicStore } from './taxonomy/store.js';
-import { isoNow, type ServerContext } from './context.js';
+import type { LoadedConfig } from '../brain/config.js';
+import { AdapterRegistry } from '../brain/adapters/registry.js';
+import { ObsidianAdapter } from '../brain/adapters/obsidian.js';
+import { PaperlessAdapter } from '../brain/adapters/paperless.js';
+import { GitHubAdapter } from '../brain/adapters/github.js';
+import { ImmichAdapter } from '../brain/adapters/immich.js';
+import { RunnerAdapter } from '../brain/adapters/runner.js';
+import { TopicStore } from '../brain/taxonomy/store.js';
+import { isoNow, type ServerContext } from '../brain/context.js';
 import { noteTools } from './tools/notes.js';
 import { topicTools } from './tools/topics.js';
 import { searchTools } from './tools/search.js';
@@ -17,7 +17,7 @@ import { agendaTools } from './tools/agenda.js';
 import { portfolioTools } from './tools/portfolio.js';
 import { registerPrompts } from './prompts.js';
 import type { ToolFactory } from './tools/types.js';
-import { log } from './logging.js';
+import { log } from '../brain/logging.js';
 
 /** All tool factories the server exposes. Milestones append here. */
 export const TOOL_FACTORIES: ToolFactory[] = [

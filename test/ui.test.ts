@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { z } from 'zod';
-import { AdapterRegistry } from '../src/adapters/registry.js';
-import { TopicStore } from '../src/taxonomy/store.js';
-import { buildGraph, topicResources, agendaView, UI_HTML, UI_DENIED_HTML } from '../src/ui.js';
-import type { ServerContext } from '../src/context.js';
+import { AdapterRegistry } from '../src/brain/adapters/registry.js';
+import { TopicStore } from '../src/brain/taxonomy/store.js';
+import { buildGraph, topicResources, agendaView, UI_HTML, UI_DENIED_HTML } from '../src/web/ui.js';
+import type { ServerContext } from '../src/brain/context.js';
 import type {
   Agendable,
   AgendaEntry,
@@ -12,8 +12,8 @@ import type {
   NoteRef,
   Readable,
   Searchable,
-} from '../src/adapters/types.js';
-import { loadConfig } from '../src/config.js';
+} from '../src/brain/adapters/types.js';
+import { loadConfig } from '../src/brain/config.js';
 
 class StubSource implements Searchable {
   calls = 0;

@@ -1,9 +1,9 @@
 import { z } from 'zod';
-import type { ServerContext } from '../context.js';
+import type { ServerContext } from '../../brain/context.js';
 import type { ToolDef, ToolFactory } from './types.js';
 import { ok, fail, guard } from './types.js';
-import { scaffoldTopic, unscaffoldTopic } from '../taxonomy/scaffold.js';
-import { normalizeTag } from '../tags.js';
+import { scaffoldTopic, unscaffoldTopic } from '../../brain/taxonomy/scaffold.js';
+import { normalizeTag } from '../../brain/tags.js';
 
 /** Canonicalize a tags patch, dropping empties; undefined stays undefined (no change on update). */
 function normTags(tags: string[] | undefined): string[] | undefined {

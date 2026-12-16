@@ -1,12 +1,12 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { z } from 'zod';
-import { AdapterRegistry } from '../src/adapters/registry.js';
-import { TopicStore } from '../src/taxonomy/store.js';
-import { createNote, moveNote, getNote, scanVault } from '../src/tools/notes.js';
-import type { ServerContext } from '../src/context.js';
-import type { NoteContent, NoteRef, Writable } from '../src/adapters/types.js';
-import { loadConfig } from '../src/config.js';
-import { parseNote } from '../src/conventions.js';
+import { AdapterRegistry } from '../src/brain/adapters/registry.js';
+import { TopicStore } from '../src/brain/taxonomy/store.js';
+import { createNote, moveNote, getNote, scanVault } from '../src/mcp/tools/notes.js';
+import type { ServerContext } from '../src/brain/context.js';
+import type { NoteContent, NoteRef, Writable } from '../src/brain/adapters/types.js';
+import { loadConfig } from '../src/brain/config.js';
+import { parseNote } from '../src/brain/conventions.js';
 
 class FakeObsidian implements Writable {
   readonly id = 'obsidian';

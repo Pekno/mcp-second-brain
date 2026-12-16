@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { AdapterRegistry } from '../../src/adapters/registry.js';
-import { loadConfig } from '../../src/config.js';
-import { resolveTopics } from '../../src/routing/engine.js';
-import { TopicStore } from '../../src/taxonomy/store.js';
-import type { Sensitivity } from '../../src/security.js';
+import { AdapterRegistry } from '../../src/brain/adapters/registry.js';
+import { loadConfig } from '../../src/brain/config.js';
+import { resolveTopics } from '../../src/brain/routing/engine.js';
+import { TopicStore } from '../../src/brain/taxonomy/store.js';
+import type { Sensitivity } from '../../src/brain/security.js';
 
 /**
  * Routing golden set (audit rec 8): how often a question lands on the topic that should answer it,

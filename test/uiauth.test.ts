@@ -2,10 +2,10 @@ import { describe, it, expect, afterEach } from 'vitest';
 import type { AddressInfo } from 'node:net';
 import http, { type Server } from 'node:http';
 import { startHttpServer } from '../src/http.js';
-import { loadConfig } from '../src/config.js';
-import { AdapterRegistry } from '../src/adapters/registry.js';
-import { TopicStore } from '../src/taxonomy/store.js';
-import type { ServerContext } from '../src/context.js';
+import { loadConfig } from '../src/brain/config.js';
+import { AdapterRegistry } from '../src/brain/adapters/registry.js';
+import { TopicStore } from '../src/brain/taxonomy/store.js';
+import type { ServerContext } from '../src/brain/context.js';
 import { startOidcMock, type OidcMock } from './oidc-mock.js';
 
 const NOW = '2026-06-13T00:00:00.000Z';

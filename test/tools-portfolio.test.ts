@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { AdapterRegistry } from '../src/adapters/registry.js';
-import { TopicStore } from '../src/taxonomy/store.js';
-import { RunnerAdapter } from '../src/adapters/runner.js';
+import { AdapterRegistry } from '../src/brain/adapters/registry.js';
+import { TopicStore } from '../src/brain/taxonomy/store.js';
+import { RunnerAdapter } from '../src/brain/adapters/runner.js';
 import {
   getPortfolioTool,
   recordTransactionTool,
@@ -9,10 +9,10 @@ import {
   upsertInstrumentTool,
   upsertAccountTool,
   lookupInstrumentTool,
-} from '../src/tools/portfolio.js';
-import type { ServerContext } from '../src/context.js';
-import { loadConfig } from '../src/config.js';
-import type { FetchLike } from '../src/adapters/obsidian.js';
+} from '../src/mcp/tools/portfolio.js';
+import type { ServerContext } from '../src/brain/context.js';
+import { loadConfig } from '../src/brain/config.js';
+import type { FetchLike } from '../src/brain/adapters/obsidian.js';
 
 interface Rec {
   url: string;

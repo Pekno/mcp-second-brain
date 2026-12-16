@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { ObsidianAdapter, obsidianRouteSchema, type FetchLike } from '../src/adapters/obsidian.js';
+import { ObsidianAdapter, obsidianRouteSchema, type FetchLike } from '../src/brain/adapters/obsidian.js';
 
 interface Recorded {
   url: string;

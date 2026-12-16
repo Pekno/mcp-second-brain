@@ -1,8 +1,8 @@
 import { z } from 'zod';
-import type { ServerContext } from '../context.js';
+import type { ServerContext } from '../../brain/context.js';
 import type { ToolDef, ToolFactory } from './types.js';
 import { ok, guard } from './types.js';
-import * as core from '../core.js';
+import * as core from '../../brain/core.js';
 
 /**
  * Associate a resource with a topic's tags — the **tag-write** tier. Routes to the named adapter's

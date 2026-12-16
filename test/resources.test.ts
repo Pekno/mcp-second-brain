@@ -1,10 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { AdapterRegistry } from '../src/adapters/registry.js';
-import { TopicStore } from '../src/taxonomy/store.js';
-import { tagResourceTool } from '../src/tools/resources.js';
-import type { ServerContext } from '../src/context.js';
-import type { Taggable } from '../src/adapters/types.js';
-import { loadConfig } from '../src/config.js';
+import { AdapterRegistry } from '../src/brain/adapters/registry.js';
+import { TopicStore } from '../src/brain/taxonomy/store.js';
+import { tagResourceTool } from '../src/mcp/tools/resources.js';
+import type { ServerContext } from '../src/brain/context.js';
+import type { Taggable } from '../src/brain/adapters/types.js';
+import { loadConfig } from '../src/brain/config.js';
 
 /** Minimal tag-write adapter that records what it was asked to do. */
 class FakeTagger implements Taggable {

@@ -1,12 +1,12 @@
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { JWTPayload } from 'jose';
-import { parseScopeRoots, scopeContext, type ServerContext } from './context.js';
-import { createServer } from './server.js';
-import { buildGraph, topicResources, agendaView, UI_HTML, UI_DENIED_HTML } from './ui.js';
+import { parseScopeRoots, scopeContext, type ServerContext } from './brain/context.js';
+import { createServer } from './mcp/server.js';
+import { buildGraph, topicResources, agendaView, UI_HTML, UI_DENIED_HTML } from './web/ui.js';
 import { createVerifier, MCP_ACCESS_SCOPE as ACCESS_SCOPE, type TokenVerifier } from './oauth.js';
-import { createUiAuth, type UiAuth } from './uiauth.js';
-import { log } from './logging.js';
+import { createUiAuth, type UiAuth } from './web/uiauth.js';
+import { log } from './brain/logging.js';
 
 /**
  * Streamable HTTP transport (M5 deploy path). Stateless + JSON: every POST /mcp gets a
