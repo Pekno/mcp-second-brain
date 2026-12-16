@@ -55,7 +55,7 @@ No sessions, no SSE, no per-client state to leak — ideal for a single-user bra
 
 The server is an **OAuth 2.1 Resource Server**: it validates access tokens issued by an external
 OIDC provider (`OAUTH_ISSUER`) — login, consent, and Dynamic Client Registration all live in that AS,
-never here (see [`src/oauth.ts`](src/oauth.ts)). The dashboard ([`src/ui.ts`](src/ui.ts)) is
+never here (see [`src/oauth.ts`](src/oauth.ts)). The dashboard ([`src/web/ui.ts`](src/web/ui.ts)) is
 read-only and follows one rule: **MCP access = UI access**. Browsers sign in through the same
 provider as the **same client** `/mcp` trusts — the first client id listed in `OAUTH_AUDIENCE`
 ([`src/uiauth.ts`](src/uiauth.ts); add `<OAUTH_RESOURCE origin>/ui/callback` as an additional

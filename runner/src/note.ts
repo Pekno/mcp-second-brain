@@ -8,7 +8,7 @@ import { parse as yamlParse, stringify as yamlStringify } from 'yaml';
  */
 
 /**
- * Canonical tag form — keep in sync with ../../src/tags.ts (`normalizeTag`). Copied, not
+ * Canonical tag form — keep in sync with ../../src/brain/tags.ts (`normalizeTag`). Copied, not
  * imported: the runner is an independent package and this is the only shared code; promote
  * to an npm workspace only if the shared surface ever grows.
  */

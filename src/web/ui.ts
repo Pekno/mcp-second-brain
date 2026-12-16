@@ -8,8 +8,8 @@ import { DIGEST_HORIZON_DAYS, type AgendaItem } from '../brain/agenda.js';
 /**
  * Read-only web dashboard for the taxonomy. Two pure-ish builders feed the JSON endpoints in
  * http.ts; UI_HTML is the whole page inlined as a string (tsc does not copy a separate .html into
- * dist/ — same reason SCHEMA_SQL is inlined in taxonomy/store.ts). No invariant is weakened here:
- * the drill-down reuses the engine's sensitivity gate (isExternalAdapter) and scanForSecrets.
+ * dist/ — same reason SCHEMA_SQL is inlined in taxonomy/store.ts). No gate lives here: the drill-down
+ * (topicResources) is a brain/core function that applies path, scope, sensitivity and redaction.
  */
 
 export interface GraphNode {

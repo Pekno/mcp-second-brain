@@ -7,6 +7,8 @@ const SRC = resolve(__dirname, '..', 'src');
 const BRAIN = join(SRC, 'brain');
 const FORBIDDEN_PKG = /^(@modelcontextprotocol\/|node:http$|node:https$|http$|https$|express$)/;
 const FORBIDDEN_DIRS = [join(SRC, 'mcp'), join(SRC, 'web')];
+// The top-level entry points wire the transports: importing one would pull node:http in transitively.
+const FORBIDDEN_FILES = ['index', 'http', 'oauth'].map((n) => join(SRC, n));
 
 function walk(dir: string): string[] {
   return readdirSync(dir).flatMap((n) => {
@@ -26,7 +28,10 @@ export function violations(file: string, source: string): string[] {
     if (FORBIDDEN_PKG.test(spec)) return true;
     if (!spec.startsWith('.')) return false;
     const target = resolve(dirname(file), spec);
-    return FORBIDDEN_DIRS.some((d) => target === d || target.startsWith(d + sep));
+    return (
+      FORBIDDEN_DIRS.some((d) => target === d || target.startsWith(d + sep)) ||
+      FORBIDDEN_FILES.includes(target.replace(/\.[jt]s$/, ''))
+    );
   });
 }
 
@@ -37,6 +42,7 @@ describe('architecture: src/brain stays free of transport and presentation', () 
     expect(violations(f, "import http from 'node:http';")).toHaveLength(1);
     expect(violations(f, "import { ui } from '../web/ui.js';")).toHaveLength(1);
     expect(violations(f, "export * from '../mcp/tools/notes.js';")).toHaveLength(1);
+    expect(violations(f, "import { startHttpServer } from '../http.js';")).toHaveLength(1);
     expect(violations(f, "import { x } from './taxonomy/store.js';")).toHaveLength(0);
   });
 

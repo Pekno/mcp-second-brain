@@ -3,7 +3,6 @@ import type { ServerContext } from '../../brain/context.js';
 import type { ToolDef, ToolFactory } from './types.js';
 import { ok, guard } from './types.js';
 import * as core from '../../brain/core.js';
-import { parseNote } from '../../brain/conventions.js';
 
 export const getNote: ToolFactory = (ctx: ServerContext): ToolDef => ({
   name: 'get_note',
@@ -161,4 +160,3 @@ export const noteTools: ToolFactory[] = [
   moveNote,
 ];
 
-export const __test = { parseNote };
