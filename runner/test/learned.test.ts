@@ -1,0 +1,179 @@
+import { describe, expect, it } from 'vitest';
+import {
+  applyOps,
+  feedbackSections,
+  LearnedParseError,
+  parseLearned,
+  renderLearned,
+  type Learned,
+  type Op,
+} from '../src/learned.js';
+
+const TODAY = '2026-12-16';
+const base: Learned = {
+  label: 'Cuisine',
+  observations: [
+    {
+      id: 'O1',
+      text: 'Préfère les recettes sans four',
+      previous: 'Aime les recettes rapides',
+      reviewBy: '2027-06-14',
+      evidence: [{ date: '2026-12-01', quote: 'trop chaud pour allumer le four', path: 'Cuisine/a.md' }],
+      contradicted: [{ date: '2026-12-05', quote: 'finalement le four ça va', path: 'Cuisine/b.md' }],
+    },
+    { id: 'O3', text: 'Évite la coriandre', evidence: [{ date: '2026-12-10', quote: 'pas de coriandre', path: 'Cuisine/c.md' }], contradicted: [] },
+  ],
+  retired: [{ id: 'O2', text: 'Ancienne idée', date: '2026-11-01' }],
+};
+const noteTexts = new Map<string, string | null>([
+  ['Cuisine/a.md', 'Il fait trop chaud pour allumer le four ce soir'],
+  ['Cuisine/b.md', 'finalement le four ça va'],
+  ['Cuisine/c.md', 'Rappel : pas de coriandre'],
+]);
+
+describe('learned note format', () => {
+  it('round-trips exactly', () => {
+    const md = renderLearned(base);
+    expect(md).toContain('### O1 — Préfère les recettes sans four');
+    expect(md).toContain('- proof: 1 · first: 2026-12-01 · last: 2026-12-01 · review_by: 2027-06-14');
+    expect(md).toContain('- evidence: 2026-12-01 · "trop chaud pour allumer le four" — [[Cuisine/a]]');
+    expect(parseLearned(md)).toEqual(base);
+    expect(renderLearned(parseLearned(md))).toBe(md);
+  });
+
+  it('parses a hand-edited note (spacing, bullets, a deleted evidence line, an edited text)', () => {
+    const md = [
+      '# Cuisine — learned',
+      '',
+      '## Observations',
+      '',
+      '### O1 - Texte réécrit à la main',
+      '* proof: 9 · first: x · last: y',
+      '*   evidence:  2026-12-01 ·  "q un"  —  [[Cuisine/a.md]]',
+      '',
+      '',
+      '### O4 — Autre',
+      '- proof: 0',
+      '',
+      '## Retired',
+      '',
+    ].join('\n');
+    const l = parseLearned(md);
+    expect(l.observations.map((o) => [o.id, o.text, o.evidence.length])).toEqual([
+      ['O1', 'Texte réécrit à la main', 1],
+      ['O4', 'Autre', 0],
+    ]);
+    expect(l.observations[0]!.evidence[0]).toEqual({ date: '2026-12-01', quote: 'q un', path: 'Cuisine/a.md' });
+  });
+
+  it.each([
+    ['prose in an observation', '# C — learned\n\n## Observations\n\n### O1 — a\nsome prose\n'],
+    ['no observations section', '# C — learned\n\nhello\n'],
+    ['wrong title', '# Something\n\n## Observations\n'],
+    ['unknown bullet', '# C — learned\n\n## Observations\n\n### O1 — a\n- mood: good\n'],
+    ['duplicate id', '# C — learned\n\n## Observations\n\n### O1 — a\n\n### O1 — b\n'],
+    ['bad evidence', '# C — learned\n\n## Observations\n\n### O1 — a\n- evidence: someday · "q" — [[x]]\n'],
+    ['empty', ''],
+  ])('rejects a garbled note: %s', (_n, md) => {
+    expect(() => parseLearned(md)).toThrow(LearnedParseError);
+  });
+});
+
+const run = (ops: Op[], material: Record<string, string>, learned = base, notes = noteTexts) =>
+  applyOps(learned, ops, { today: TODAY, material: new Map(Object.entries(material)), notes });
+
+describe('applyOps rules', () => {
+  const m = { 'Cuisine/new.md': 'Pas de   coriandre,\nvraiment pas. Et le four : adoré.' };
+
+  it('drops an op whose quote is not in the cited item, with whitespace/NFC tolerance on the good ones', () => {
+    const r = run(
+      [
+        { op: 'create', text: 'A', evidence: [{ path: 'Cuisine/new.md', quote: 'Pas de coriandre, vraiment pas.' }] },
+        { op: 'create', text: 'B', evidence: [{ path: 'Cuisine/new.md', quote: 'invented quote' }] },
+      ],
+      m,
+    );
+    expect(r.counts).toMatchObject({ created: 1, dropped: 1 });
+    expect(r.dropped[0]!.reason).toMatch(/quote not found/);
+  });
+
+  it('drops an op citing a path outside this run, an unknown id, or an unusable quote', () => {
+    const r = run(
+      [
+        { op: 'create', text: 'A', evidence: [{ path: 'Cuisine/c.md', quote: 'pas de coriandre' }] }, // not in material
+        { op: 'reinforce', id: 'O9', evidence: [{ path: 'Cuisine/new.md', quote: 'vraiment pas' }] },
+        { op: 'create', text: 'C', evidence: [{ path: 'Cuisine/new.md', quote: 'le "four"' }] },
+        { op: 'create', text: 'D', evidence: [] },
+      ],
+      { ...m, 'Cuisine/new.md': 'vraiment pas et le "four"' },
+    );
+    expect(r.counts.dropped).toBe(4);
+    expect(r.learned.observations).toHaveLength(2);
+  });
+
+  it('rejects a quote over 300 characters', () => {
+    const long = 'x'.repeat(301);
+    const r = run([{ op: 'create', text: 'A', evidence: [{ path: 'Cuisine/new.md', quote: long }] }], { 'Cuisine/new.md': long });
+    expect(r.counts.dropped).toBe(1);
+  });
+
+  it('create: next id is max+1 across retired too, evidence dated today, review_by = last + 180', () => {
+    const r = run([{ op: 'create', text: 'Aime le four', evidence: [{ path: 'Cuisine/new.md', quote: 'le four : adoré' }] }], m);
+    const o = r.learned.observations.at(-1)!;
+    expect(o.id).toBe('O4');
+    expect(o.evidence[0]).toEqual({ date: TODAY, quote: 'le four : adoré', path: 'Cuisine/new.md' });
+    expect(o.reviewBy).toBe('2027-06-14');
+  });
+
+  it('reinforce: proof counts distinct (path, quote) pairs; the same pair twice adds nothing; review_by kept', () => {
+    const ev = { path: 'Cuisine/new.md', quote: 'vraiment pas' };
+    const r = run([{ op: 'reinforce', id: 'O3', evidence: [ev, ev] }], m);
+    const o = r.learned.observations.find((x) => x.id === 'O3')!;
+    expect(o.evidence).toHaveLength(2);
+    expect(o.reviewBy).toBe('2027-06-14'); // computed from the first evidence 2026-12-10 → kept afterwards
+    const again = applyOps(r.learned, [{ op: 'reinforce', id: 'O3', evidence: [ev] }], { today: TODAY, material: new Map(Object.entries(m)), notes: noteTexts });
+    expect(again.learned.observations.find((x) => x.id === 'O3')!.evidence).toHaveLength(2);
+  });
+
+  it('refine keeps the old wording as previous', () => {
+    const r = run([{ op: 'refine', id: 'O3', text: 'Déteste la coriandre', evidence: [{ path: 'Cuisine/new.md', quote: 'vraiment pas' }] }], m);
+    const o = r.learned.observations.find((x) => x.id === 'O3')!;
+    expect(o).toMatchObject({ text: 'Déteste la coriandre', previous: 'Évite la coriandre' });
+  });
+
+  it('contradict adds a contradicted line and sets review_by to today', () => {
+    const r = run([{ op: 'contradict', id: 'O3', evidence: [{ path: 'Cuisine/new.md', quote: 'le four : adoré' }] }], m);
+    const o = r.learned.observations.find((x) => x.id === 'O3')!;
+    expect(o.reviewBy).toBe(TODAY);
+    expect(o.contradicted).toHaveLength(1);
+    expect(renderLearned(r.learned)).toContain('- contradicted: 2026-12-16 · "le four : adoré" — [[Cuisine/new]]');
+  });
+
+  it('removes existing evidence whose note or quote is gone, and retires an observation left with none', () => {
+    const notes = new Map<string, string | null>([['Cuisine/a.md', 'plus de citation ici'], ['Cuisine/c.md', null]]);
+    const r = run([], {}, base, notes);
+    expect(r.evidenceRemoved).toBe(2);
+    expect(r.learned.observations).toEqual([]);
+    expect(r.learned.retired.map((x) => x.id)).toEqual(['O2', 'O1', 'O3']);
+    expect(renderLearned(r.learned)).toContain('- retired: 2026-12-16 · no evidence left');
+    expect(r.counts.retired).toBe(2);
+  });
+
+  it('ids are never reused after a retirement', () => {
+    const notes = new Map<string, string | null>([['Cuisine/a.md', 'x'], ['Cuisine/c.md', 'Rappel : pas de coriandre']]);
+    const r1 = run([], {}, base, notes); // O1 retired
+    const r2 = applyOps(r1.learned, [{ op: 'create', text: 'N', evidence: [{ path: 'Cuisine/new.md', quote: 'vraiment pas' }] }], {
+      today: TODAY, material: new Map(Object.entries(m)), notes,
+    });
+    expect(r2.learned.observations.at(-1)!.id).toBe('O4');
+  });
+});
+
+describe('feedbackSections', () => {
+  it('takes retour/feedback/leçon sections, ignores headings inside code fences', () => {
+    const body = ['# Recette', 'intro', '## Retours', 'trop salé', '### détail', 'moins de sel', '## Autre', 'x', '```', '## Feedback', 'faux', '```', '## Leçons apprises', 'toujours goûter'].join('\n');
+    expect(feedbackSections(body)).toEqual(['trop salé\n### détail\nmoins de sel', 'toujours goûter']);
+    expect(feedbackSections('## Feedbacks')).toEqual([]);
+    expect(feedbackSections('## Lesson\nok')).toEqual(['ok']);
+  });
+});
