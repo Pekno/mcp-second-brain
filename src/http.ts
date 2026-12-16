@@ -6,6 +6,7 @@ import { createServer } from './mcp/server.js';
 import { buildGraph, topicResources, agendaView, healthView, UI_HTML, UI_DENIED_HTML } from './web/ui.js';
 import { createVerifier, MCP_ACCESS_SCOPE as ACCESS_SCOPE, type TokenVerifier } from './oauth.js';
 import { createUiAuth, type UiAuth } from './web/uiauth.js';
+import { WEB_NOT_BUILT_HTML, defaultWebDist, readIndex, serveAsset } from './web/static.js';
 import { log } from './brain/logging.js';
 
 /**
@@ -150,6 +151,7 @@ function readBody(req: IncomingMessage): Promise<string> {
 async function handle(
   ctx: ServerContext,
   auth: HttpAuth,
+  webDist: string,
   req: IncomingMessage,
   res: TaggedResponse,
 ): Promise<void> {
@@ -232,7 +234,21 @@ async function handle(
   // topic scope sealed into the session drives the view. With no client-id audience, the
   // dashboard's data endpoints accept only a bearer token.
   if (method === 'GET' && path.startsWith('/ui')) {
-    if (path === '/ui' || path === '/ui/') {
+    // Built assets are public (hashed bundle files, no data): no session needed.
+    if (path.startsWith('/ui/assets/')) {
+      await serveAsset(webDist, path.slice('/ui/assets/'.length), res);
+      return;
+    }
+    // Page routes: the new app (every client-side route under /ui/) and the old inlined page.
+    const classic = path === '/ui/classic' || path === '/ui/classic/';
+    const spa =
+      path === '/ui' ||
+      (path.startsWith('/ui/') &&
+        !path.startsWith('/ui/api/') &&
+        !path.startsWith('/ui/runner') &&
+        path !== '/ui/callback' &&
+        !classic);
+    if (classic || spa) {
       const session = auth.ui?.session(req.headers.cookie);
       const payload = session ? null : await verifyBearer(auth, req.headers.authorization, res);
       if (session) res.caller = 'ui-session';
@@ -246,6 +262,12 @@ async function handle(
         }
         res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' });
         res.end(UI_DENIED_HTML);
+        return;
+      }
+      if (spa) {
+        const index = await readIndex(webDist);
+        res.writeHead(index ? 200 : 503, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(index ?? WEB_NOT_BUILT_HTML);
         return;
       }
       // The jobs link renders only when the viewer could actually open /ui/runner: unscoped view.
@@ -284,6 +306,16 @@ async function handle(
       const effective = narrowScope(granted, url.searchParams.get('scope'));
       res.scope = scopeLabel(effective);
       const uiCtx = scopeContext(ctx, effective);
+      if (path === '/ui/api/me') {
+        // What the app needs to decide its navigation. The runner proxy is session-only and
+        // unscoped-only, so the link shows exactly when it would open.
+        sendJson(res, 200, {
+          unscoped: effective === undefined,
+          runner: Boolean(ctx.config.RUNNER_URL) && Boolean(session) && granted === undefined,
+          scope: effective ?? null,
+        });
+        return;
+      }
       if (path === '/ui/api/graph') {
         sendJson(res, 200, buildGraph(uiCtx));
         return;
@@ -420,8 +452,12 @@ function buildAuth(ctx: ServerContext): HttpAuth {
 }
 
 /** Start the HTTP transport listener. Resolves once bound (the underlying server keeps the process alive). */
-export function startHttpServer(ctx: ServerContext): Promise<http.Server> {
+export function startHttpServer(ctx: ServerContext, opts: { webDist?: string } = {}): Promise<http.Server> {
   const auth = buildAuth(ctx);
+  const webDist = opts.webDist ?? defaultWebDist();
+  void readIndex(webDist).then((index) => {
+    if (!index) log.error('web app not built: /ui will answer 503 (run npm run build in web/)', { webDist });
+  });
 
   const httpServer = http.createServer((req, res: TaggedResponse) => {
     const started = Date.now();
@@ -440,7 +476,7 @@ export function startHttpServer(ctx: ServerContext): Promise<http.Server> {
         ua: req.headers['user-agent'],
       });
     });
-    handle(ctx, auth, req, res).catch((err) => {
+    handle(ctx, auth, webDist, req, res).catch((err) => {
       log.error('http handler error', { error: (err as Error).message });
       if (res.headersSent) res.end();
       else sendJson(res, 500, { error: 'internal error' });

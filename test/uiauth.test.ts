@@ -1,6 +1,9 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, afterAll } from 'vitest';
 import type { AddressInfo } from 'node:net';
 import http, { type Server } from 'node:http';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { startHttpServer } from '../src/http.js';
 import { loadConfig } from '../src/brain/config.js';
 import { AdapterRegistry } from '../src/brain/adapters/registry.js';
@@ -12,7 +15,29 @@ import { startOidcMock, type OidcMock } from './oidc-mock.js';
 const NOW = '2026-06-13T00:00:00.000Z';
 const UI_CLIENT = 'brain-ui';
 
+// Fixture for the built web app (no real build needed): index.html, one asset, one file outside assets/.
+const dist = mkdtempSync(join(tmpdir(), 'brain-web-'));
+mkdirSync(join(dist, 'assets'));
+writeFileSync(join(dist, 'index.html'), '<!doctype html><title>NEW-APP</title>');
+writeFileSync(join(dist, 'assets', 'app-abc.js'), 'console.log(1)');
+writeFileSync(join(dist, 'assets', 'notes.txt'), 'nope');
+writeFileSync(join(dist, 'secret.js'), 'SECRET');
+
+/** GET with the path sent verbatim (fetch would normalise `..`). */
+function raw(base: string, path: string): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }> {
+  return new Promise((resolve, reject) => {
+    http
+      .get(base + path, (r) => {
+        let body = '';
+        r.on('data', (c: Buffer) => (body += c.toString()));
+        r.on('end', () => resolve({ status: r.statusCode!, headers: r.headers, body }));
+      })
+      .on('error', reject);
+  });
+}
+
 describe('/ui OIDC sign-in (uiauth)', () => {
+  afterAll(() => rmSync(dist, { recursive: true, force: true }));
   let server: Server;
   let base: string;
   let oidc: OidcMock;
@@ -28,6 +53,7 @@ describe('/ui OIDC sign-in (uiauth)', () => {
     extra: Record<string, string> = {},
     idp: { grants?: Record<string, string>; idClaims?: Record<string, Record<string, unknown>> } = {},
     vault?: FakeVault,
+    webDist: string = dist,
   ): Promise<void> {
     oidc = await startOidcMock({
       ...idp,
@@ -49,7 +75,7 @@ describe('/ui OIDC sign-in (uiauth)', () => {
       store,
       now: () => NOW,
     };
-    server = await startHttpServer(ctx);
+    server = await startHttpServer(ctx, { webDist });
     const { port } = (server.address() as AddressInfo);
     base = `http://127.0.0.1:${port}`;
   }
@@ -98,7 +124,7 @@ describe('/ui OIDC sign-in (uiauth)', () => {
     await start({ OAUTH_AUDIENCE: UI_CLIENT });
     seed();
     const session = await login();
-    const shell = await fetch(`${base}/ui`, { headers: { cookie: session } });
+    const shell = await fetch(`${base}/ui/classic`, { headers: { cookie: session } });
     expect(shell.status).toBe(200);
     expect(await shell.text()).toContain('taxonomy graph');
     const api = await fetch(`${base}/ui/api/graph`, { headers: { cookie: session } });
@@ -235,7 +261,7 @@ describe('/ui OIDC sign-in (uiauth)', () => {
       await start({ OAUTH_AUDIENCE: UI_CLIENT, RUNNER_URL: runnerUrl });
       const session = await login();
       // The graph shell advertises the jobs link to this (unscoped) viewer.
-      const shell = await fetch(`${base}/ui`, { headers: { cookie: session } });
+      const shell = await fetch(`${base}/ui/classic`, { headers: { cookie: session } });
       expect(await shell.text()).toContain('href="/ui/runner/"');
       // GET is proxied with the prefix stripped and the graph back-link header attached…
       const page = await fetch(`${base}/ui/runner/`, { headers: { cookie: session } });
@@ -277,7 +303,7 @@ describe('/ui OIDC sign-in (uiauth)', () => {
     expect(page.status).toBe(403);
     const posted = await fetch(`${base}/ui/runner/jobs/x/run`, { method: 'POST', headers: { cookie: session } });
     expect(posted.status).toBe(403);
-    const shell = await fetch(`${base}/ui`, { headers: { cookie: session } });
+    const shell = await fetch(`${base}/ui/classic`, { headers: { cookie: session } });
     expect(await shell.text()).not.toContain('/ui/runner/');
   });
 
@@ -298,5 +324,79 @@ describe('/ui OIDC sign-in (uiauth)', () => {
       headers: { Authorization: `Bearer ${await oidc.mint()}` },
     });
     expect(withToken.status).toBe(200);
+  });
+
+  it('serves the built app at /ui and client routes behind the session, classic page at /ui/classic', async () => {
+    await start({ OAUTH_AUDIENCE: UI_CLIENT });
+    for (const p of ['/ui', '/ui/', '/ui/agenda']) {
+      const anon = await fetch(`${base}${p}`, { redirect: 'manual' });
+      expect(anon.status).toBe(302); // no session → IdP
+    }
+    const session = await login();
+    for (const p of ['/ui', '/ui/agenda', '/ui/graph/deep']) {
+      const res = await fetch(`${base}${p}`, { headers: { cookie: session } });
+      expect(res.status).toBe(200);
+      expect(res.headers.get('cache-control')).toBe('no-store');
+      expect(await res.text()).toContain('NEW-APP');
+    }
+    const classic = await fetch(`${base}/ui/classic`, { headers: { cookie: session } });
+    expect(await classic.text()).toContain('taxonomy graph');
+    expect((await fetch(`${base}/ui/classic`, { redirect: 'manual' })).status).toBe(302);
+    // Not client routes: the callback without IdP flow, and unknown api paths.
+    expect((await fetch(`${base}/ui/api/nope`, { headers: { cookie: session } })).status).toBe(404);
+  });
+
+  it('serves /ui/assets without a session, with type, nosniff and immutable cache', async () => {
+    await start({ OAUTH_AUDIENCE: UI_CLIENT });
+    const res = await fetch(`${base}/ui/assets/app-abc.js`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('text/javascript; charset=utf-8');
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(res.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
+    expect(await res.text()).toBe('console.log(1)');
+  });
+
+  it('refuses anything that leaves the assets folder or has an unknown type', async () => {
+    await start({ OAUTH_AUDIENCE: UI_CLIENT });
+    for (const p of [
+      '/ui/assets/../secret.js',
+      '/ui/assets/%2e%2e%2fsecret.js',
+      '/ui/assets/%2e%2e/secret.js',
+      '/ui/assets/..%2Fsecret.js',
+      '/ui/assets/sub%2Fapp-abc.js',
+      '/ui/assets/..\\secret.js',
+      '/ui/assets/..%5Csecret.js',
+      '/ui/assets/app-abc.js%00.css',
+      '/ui/assets/%2Fetc%2Fpasswd',
+      '/ui/assets/notes.txt',
+      '/ui/assets/missing.js',
+      '/ui/assets/',
+      '/ui/assets/%ZZ',
+    ]) {
+      const r = await raw(base, p);
+      expect(r.body, p).not.toContain('SECRET');
+      expect(r.body, p).not.toBe('nope');
+      expect([302, 404], p).toContain(r.status); // a normalised `..` lands on a gated page route
+    }
+  });
+
+  it('/ui/api/me tells the app what to show', async () => {
+    await start({ OAUTH_AUDIENCE: `${UI_CLIENT}, work-ui`, RUNNER_URL: 'http://127.0.0.1:9' }, { idClaims: { 'work-ui': { topic_scope: 'work' } }, grants: { 'work-ui': 'mcp:access' } });
+    seed();
+    const full = await (await fetch(`${base}/ui/api/me`, { headers: { cookie: await login() } })).json();
+    expect(full).toEqual({ unscoped: true, runner: true, scope: null });
+    const scoped = await (await fetch(`${base}/ui/api/me`, { headers: { cookie: await login('?client=work-ui') } })).json();
+    expect(scoped).toEqual({ unscoped: false, runner: false, scope: ['work'] });
+    expect((await fetch(`${base}/ui/api/me`)).status).toBe(401);
+  });
+
+  it('answers 503 (not a crash) when the web app is not built', async () => {
+    await start({ OAUTH_AUDIENCE: UI_CLIENT }, {}, undefined, join(dist, 'nothing-here'));
+    const session = await login();
+    const res = await fetch(`${base}/ui`, { headers: { cookie: session } });
+    expect(res.status).toBe(503);
+    expect(await res.text()).toContain('not built');
+    expect((await fetch(`${base}/health`)).status).toBe(200);
+    expect((await fetch(`${base}/ui/classic`, { headers: { cookie: session } })).status).toBe(200);
   });
 });
