@@ -10,6 +10,7 @@ import { loadConfig } from '../src/config.js';
 import { PaperlessAdapter } from '../src/adapters/paperless.js';
 import { getNote } from '../src/tools/notes.js';
 import { searchDocumentsTool, getDocumentTool, getRelatedTool } from '../src/tools/search.js';
+import { tagResourceTool } from '../src/tools/resources.js';
 import type {
   KnowledgeHit,
   NoteContent,
@@ -62,6 +63,11 @@ class StubVault implements Searchable, Readable, Writable, Agendable {
   }
   async agenda(_scopes: AgendaScope[]): Promise<AgendaEntry[]> {
     return this.entries;
+  }
+  tagged: string[] = [];
+  async ensureTag(): Promise<void> {}
+  async tagResource(ref: string): Promise<void> {
+    this.tagged.push(ref);
   }
 }
 
@@ -262,6 +268,27 @@ describe('tool containment on a scoped connection', () => {
     expect(blocked.structuredContent).toMatchObject({ code: 'scope_blocked' });
     const okRes = await tool.handler({ path: 'Work/note.md' });
     expect(okRes.isError).toBeUndefined();
+  });
+
+  it('tag_resource refuses vault notes outside the in-scope topic folders', async () => {
+    const { ctx, vault } = buildCtx();
+    const tool = tagResourceTool(scopeContext(ctx, ['work']));
+    const blocked = await tool.handler({ topic: 'work', source: 'obsidian', ref: 'Personal/secret.md', tags: ['work'] });
+    expect(blocked.isError).toBe(true);
+    expect(blocked.structuredContent).toMatchObject({ code: 'scope_blocked' });
+    expect(vault.tagged).toEqual([]);
+    const okRes = await tool.handler({ topic: 'work', source: 'obsidian', ref: 'Work/note.md', tags: ['work'] });
+    expect(okRes.isError).toBeUndefined();
+    expect(vault.tagged).toEqual(['Work/note.md']);
+  });
+
+  it('tag_resource cannot pull an external document into the scope by tagging it', async () => {
+    const { ctx, urls } = buildCtx([2]); // doc 10 is tagged 'personal' — out of scope
+    const scoped = scopeContext(ctx, ['work']);
+    const res = await tagResourceTool(scoped).handler({ topic: 'work', source: 'paperless', ref: '10', tags: ['work'] });
+    expect(res.isError).toBe(true);
+    expect(res.structuredContent).toMatchObject({ code: 'scope_blocked' });
+    expect(urls).toEqual([]); // never reached Paperless
   });
 
   it('get_related on an external source is blocked (relations cannot be route-verified)', async () => {

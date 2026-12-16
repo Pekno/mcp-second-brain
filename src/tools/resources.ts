@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { ServerContext } from '../context.js';
 import type { ToolDef, ToolFactory } from './types.js';
 import { ok, fail, guard } from './types.js';
-import { normalizeVaultPath } from '../security.js';
+import { guardPath } from './notes.js';
 import { isExternalAdapter } from '../adapters/types.js';
 import { normalizeTag } from '../tags.js';
 
@@ -55,10 +55,18 @@ export const tagResourceTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
         );
       }
 
-      // Vault refs cross the path guard; external refs (e.g. a document id) are opaque.
-      const ref = isExternalAdapter(tagger)
-        ? String(args.ref)
-        : normalizeVaultPath(String(args.ref), ctx.config.VAULT_PRIVATE_PREFIX);
+      // Managed connection: an external ref can't be route-verified, and attaching an in-scope tag
+      // to it would pull that document INTO the scope (get_document trusts the tag) — refuse, as
+      // get_related does.
+      if (ctx.scope && isExternalAdapter(tagger)) {
+        return fail(
+          'scope_blocked',
+          `Tagging external source '${source}' is unavailable on a scoped connection`,
+        );
+      }
+
+      // Vault refs cross the path guard + scope check; external refs (e.g. a document id) are opaque.
+      const ref = isExternalAdapter(tagger) ? String(args.ref) : guardPath(ctx, String(args.ref));
 
       await tagger.tagResource(ref, tags);
       return ok({ source, ref, tags });
