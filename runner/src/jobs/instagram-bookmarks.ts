@@ -6,6 +6,8 @@ import type { Job, JobItem, JobResult } from './types.js';
 import { fetchReels } from '../ig.js';
 import type { Reel } from '../ig.js';
 import { transcribeVideo } from '../transcribe.js';
+import type { Exec } from '../transcribe.js';
+import { cutStill } from '../still.js';
 import { emptyUsage, hasBrainMcp, runClaude, withUsage } from '../claude.js';
 import { BrainToolError, openBrain } from '../brain-client.js';
 import type { ClaudeAuth } from '../claude.js';
@@ -58,6 +60,7 @@ export function instagramBookmarksJob(
   vault: VaultClient,
   auth: ClaudeAuth,
   fetchImpl: typeof fetch = fetch,
+  exec?: Exec,
 ): Job {
   const processedFile = path.join(cfg.STATE_DIR, 'processed.json');
   const skipFile = path.join(cfg.STATE_DIR, 'skip.json');
@@ -139,6 +142,16 @@ export function instagramBookmarksJob(
     pending.add(reel.code);
     await saveJson(pendingFile, [...pending]);
     await vault.putBinary(`${mediaFolder}/${reel.code}.mp4`, await fs.readFile(reel.file));
+    // A poster for the veille grid. Best effort: a missing still must never fail (or re-queue) the reel.
+    const stillFile = path.join(stagingDir, `${reel.code}.jpg`);
+    try {
+      await cutStill(reel.file, stillFile, exec);
+      await vault.putBinary(`${mediaFolder}/${reel.code}.jpg`, await fs.readFile(stillFile));
+    } catch (e) {
+      log.warn('still failed, reel imported without a poster', { code: reel.code, error: (e as Error).message });
+    } finally {
+      await fs.unlink(stillFile).catch(() => {});
+    }
     const args = {
       topic: BOOKMARKS_TOPIC,
       type: 'reel',

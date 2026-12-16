@@ -39,6 +39,8 @@ export interface Job {
   /** Base cadence; the scheduler adds random jitter on top. */
   readonly intervalMinutes: number;
   readonly jitterMinutes: number;
+  /** Never armed by the scheduler: runs only when triggered by hand (jobs that write new files). */
+  readonly manual?: boolean;
   /** Daily at this local HH:MM instead of the interval cadence (recap-style jobs). */
   readonly atTime?: string;
   run(): Promise<JobResult>;

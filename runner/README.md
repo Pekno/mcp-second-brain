@@ -171,6 +171,16 @@ runs just rewrite Friday's row. Dormant while no instrument has a symbol; if Yah
 the container IP the run fails (alert after 3 in a row) and the audit agent remains the
 fallback collector.
 
+## Job #5: reel stills (manual only)
+
+`reel-stills` is **never scheduled**: it runs only when you press it on the dashboard, because it
+writes new files into the vault. For every `media/{code}.mp4` without a `media/{code}.jpg` it
+downloads the video, cuts one 480 px-wide still a third of the way in (ffmpeg/ffprobe), and
+uploads it. One file at a time, at most 60 per run (press again for the rest), idempotent
+(existing jpgs are skipped), per-file failures are reported as job items without stopping the run.
+New reels get their still at import time (a failed still never fails the reel); this job backfills
+the reels imported before. The veille view of the web dashboard shows the stills.
+
 ## Adding a source (YouTube, …)
 
 The job framework is generic (`src/jobs/types.ts`: id + cadence + `run()`):

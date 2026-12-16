@@ -10,6 +10,7 @@ import { buildDashboard } from './dashboard.js';
 import { loadJson } from './jobs/types.js';
 import type { JobStatus } from './jobs/types.js';
 import { instagramBookmarksJob } from './jobs/instagram-bookmarks.js';
+import { reelStillsJob } from './jobs/reel-stills.js';
 import { dailyBriefingJob } from './jobs/daily-briefing.js';
 import { investmentAuditJob } from './jobs/investment-audit.js';
 import { quotesJob } from './jobs/quotes.js';
@@ -30,6 +31,8 @@ db.importLegacyStatus(await loadJson<Record<string, JobStatus>>(path.join(cfg.ST
 const scheduler = new JobScheduler(db, { url: cfg.NTFY_URL, token: cfg.NTFY_TOKEN, dashboardUrl: dashboardUrl(cfg) });
 
 scheduler.register(instagramBookmarksJob(cfg, vault, auth));
+// Manual only (writes posters into the vault): never armed, runs when pressed on the dashboard.
+scheduler.register(reelStillsJob(cfg, vault));
 // Jobs #2/#3 exist only when scheduled — set their HH:MM env to enable.
 if (cfg.BRIEFING_TIME) scheduler.register(dailyBriefingJob(cfg, auth));
 if (cfg.INVEST_TIME) scheduler.register(investmentAuditJob(cfg, vault, auth, db));

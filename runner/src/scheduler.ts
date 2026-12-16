@@ -135,7 +135,7 @@ export class JobScheduler {
     for (const id of this.jobs.keys()) this.status.set(id, this.db.jobStats(id));
     // First run waits a full cycle: a container restart must not hammer Instagram,
     // and sign-ins happen on the dashboard first. "Run now" covers immediacy.
-    for (const job of this.jobs.values()) this.arm(job, this.delayFor(job));
+    for (const job of this.jobs.values()) if (!job.manual) this.arm(job, this.delayFor(job));
     log.info('scheduler armed', { jobs: [...this.jobs.keys()] });
   }
 

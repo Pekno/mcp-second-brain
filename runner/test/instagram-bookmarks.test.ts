@@ -226,3 +226,47 @@ describe('instagram-bookmarks summary check', () => {
     expect(await loadJson(stateFile('processed.json'), [])).toEqual([]);
   });
 });
+
+describe('instagram-bookmarks poster still', () => {
+  const reel = async () => {
+    const file = stateFile('SSS.mp4');
+    await fs.writeFile(file, 'video');
+    return [{ pk: '777', code: 'SSS', caption: 'c', author: 'someone', taken_at: '2026-12-01T00:00:00Z', file }];
+  };
+  /** ffprobe reports 9 s; ffmpeg "writes" the jpg (or fails). */
+  const execFor = (failFfmpeg = false) => {
+    const calls: Array<{ file: string; args: string[] }> = [];
+    const exec = async (file: string, args: string[]) => {
+      calls.push({ file, args });
+      if (file === 'ffmpeg') {
+        if (failFfmpeg) throw new Error('ffmpeg exploded');
+        await fs.writeFile(args.at(-1)!, 'jpegbytes');
+      }
+      return { stdout: '9.0\n' };
+    };
+    return { exec, calls };
+  };
+  const jobWithExec = (vault: VaultClient, exec: ReturnType<typeof execFor>['exec']) => {
+    const cfg = loadConfig({ OBSIDIAN_API_URL: 'https://v:1', OBSIDIAN_API_KEY: 'k', STATE_DIR: stateDir, BRAIN_MCP_TOKEN: 'tok' } as NodeJS.ProcessEnv);
+    return instagramBookmarksJob(cfg, vault, {} as ClaudeAuth, fakeBrain().fetchImpl, exec);
+  };
+
+  it('cuts one 480px still a third in and uploads it next to the mp4', async () => {
+    fetchMock.mockResolvedValueOnce(await reel());
+    const { vault, calls } = fakeVault([]);
+    const { exec, calls: ex } = execFor();
+    const result = await jobWithExec(vault, exec).run();
+    expect(result).toMatchObject({ ok: true, items: 1 });
+    expect(calls.binaries).toEqual(['Bookmarks/Instagram/media/SSS.mp4', 'Bookmarks/Instagram/media/SSS.jpg']);
+    const ffmpeg = ex.find((c) => c.file === 'ffmpeg')!.args;
+    expect(ffmpeg).toEqual(expect.arrayContaining(['-ss', '3.00', 'scale=480:-2', '-frames:v', '1']));
+  });
+
+  it('a still failure never fails the reel', async () => {
+    fetchMock.mockResolvedValueOnce(await reel());
+    const { vault, calls } = fakeVault([]);
+    const result = await jobWithExec(vault, execFor(true).exec).run();
+    expect(result).toMatchObject({ ok: true, items: 1 });
+    expect(calls.binaries).toEqual(['Bookmarks/Instagram/media/SSS.mp4']);
+  });
+});
