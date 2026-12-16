@@ -73,7 +73,9 @@ const ROUTES_WHEN_MAX = 120;
 function clip(text: string): string {
   if (text.length <= ROUTES_WHEN_MAX) return text;
   const cut = text.slice(0, ROUTES_WHEN_MAX);
-  return `${cut.slice(0, Math.max(cut.lastIndexOf(' '), 1)).trimEnd()}…`;
+  const i = cut.lastIndexOf(' ');
+  // No space: hard cut, but never leave a lone high surrogate.
+  return `${(i > 0 ? cut.slice(0, i) : cut.replace(/[\uD800-\uDBFF]$/, '')).trimEnd()}…`;
 }
 
 /** Render the routing map into the server `instructions` so agents route without reading a vault file. */

@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS topics (
   created_at  TEXT NOT NULL,
   updated_at  TEXT NOT NULL
 );
+-- Rows deliberately survive delete_topic: this is the recovery copy.
 CREATE TABLE IF NOT EXISTS persona_history (
   id          INTEGER PRIMARY KEY,
   slug        TEXT NOT NULL,

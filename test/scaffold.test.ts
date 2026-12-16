@@ -94,6 +94,12 @@ describe('scaffoldTopic', () => {
     expect(ctx.store.getTopic('car')?.persona).toMatch(/assisting with Car/);
   });
 
+  it('create_topic without a persona succeeds even with a huge routes_when', async () => {
+    const ctx = makeCtx(new FakeObsidian());
+    await scaffoldTopic(ctx, { slug: 'big', label: 'Big', routes_when: 'w '.repeat(1000), sources: { obsidian: { folder: 'Big' } } });
+    expect(ctx.store.getTopic('big')!.persona!.length).toBeLessThan(1200);
+  });
+
   it('degrades (warns, does not fail) when Paperless tag creation fails', async () => {
     const ctx = makeCtx(new FakeObsidian(), new FakePaperless(true));
     const res = await scaffoldTopic(ctx, {

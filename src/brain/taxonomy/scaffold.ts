@@ -18,8 +18,9 @@ export interface ScaffoldResult {
 
 /** Persona synthesized when the agent doesn't supply one at create_topic (always non-empty). */
 function defaultPersona(input: CreateTopicInput): string {
-  const covers = input.routes_when?.trim() || 'this domain';
-  return `You are assisting with ${input.label}. This domain covers: ${covers}. Be accurate, cite sources, and follow the vault's conventions.`;
+  // Bounded so the template always fits the persona cap, whatever the label/routes_when length.
+  const covers = input.routes_when?.trim().slice(0, 300) || 'this domain';
+  return `You are assisting with ${input.label.slice(0, 100)}. This domain covers: ${covers}. Be accurate, cite sources, and follow the vault's conventions.`;
 }
 
 /**

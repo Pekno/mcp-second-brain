@@ -70,4 +70,16 @@ describe('list_topics and instructions stay compact', () => {
     expect(line).toContain('word…');
     expect(line.length).toBeLessThan(170);
   });
+
+  it('clips a hint with no space or an emoji at the cut without collapsing or splitting a pair', async () => {
+    const ctx = makeCtx();
+    const { renderInstructions } = await import('../src/mcp/server.js');
+    ctx.store.createTopic({ slug: 'nospace', label: 'N', routes_when: 'a'.repeat(121) }, 'now');
+    ctx.store.createTopic({ slug: 'emoji', label: 'E', routes_when: 'a'.repeat(119) + '😀'.repeat(5) }, 'now');
+    const lines = renderInstructions(ctx).split('\n');
+    expect(lines.find((l) => l.startsWith('- nospace'))).toContain(`${'a'.repeat(120)}…`);
+    const emoji = lines.find((l) => l.startsWith('- emoji'))!;
+    expect(emoji).toContain(`${'a'.repeat(119)}…`);
+    expect(emoji).not.toMatch(/[\uD800-\uDBFF]…/);
+  });
 });
