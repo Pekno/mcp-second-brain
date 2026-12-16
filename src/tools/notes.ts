@@ -107,6 +107,14 @@ export const createNote: ToolFactory = (ctx: ServerContext): ToolDef => ({
       const safeTitle = title.replace(/[\\/:*?"<>|]/g, '-').trim();
       const path = guardPath(ctx, `${folder}/${safeTitle}.md`);
 
+      // The vault PUT replaces silently — never let a same-titled create wipe an existing note.
+      if (await write.exists(path)) {
+        return fail(
+          'target_exists',
+          `A note already exists at '${path}' — change it with update_note or append_to_note, or pick another title`,
+        );
+      }
+
       // Stamp the topic's canonical tags alongside any caller-supplied ones, in canonical form.
       const userTags = (args.tags as string[] | undefined) ?? [];
       const tags = [...new Set([...topic.tags, ...userTags].map(normalizeTag).filter(Boolean))];

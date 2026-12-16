@@ -81,6 +81,14 @@ describe('create_note', () => {
     expect((res.structuredContent as { code: string }).code).toBe('unknown_topic');
   });
 
+  it('refuses to overwrite a note that already has that title, leaving it untouched', async () => {
+    await obs.createNote('Home/Router setup.md', 'original');
+    const res = await createNote(ctx).handler({ topic: 'house', title: 'Router setup', body: 'replacement' });
+    expect(res.isError).toBe(true);
+    expect((res.structuredContent as { code: string }).code).toBe('target_exists');
+    expect(obs.notes.get('Home/Router setup.md')).toBe('original');
+  });
+
   it("stamps the topic's canonical tags alongside caller tags", async () => {
     ctx.store.createTopic(
       { slug: 'garden', label: 'Garden', tags: ['garden', 'outdoor'], sources: { obsidian: { folder: 'Garden' } } },

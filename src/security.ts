@@ -77,6 +77,8 @@ const SECRET_RULES: SecretRule[] = [
   { name: 'aws_access_key', pattern: /\bAKIA[0-9A-Z]{16}\b/g },
   { name: 'github_token', pattern: /\bgh[pousr]_[A-Za-z0-9]{36,}\b/g },
   { name: 'slack_token', pattern: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g },
+  // Before openai_key: `sk-ant-…` carries dashes/underscores, which that rule's charset stops at.
+  { name: 'anthropic_key', pattern: /\bsk-ant-[A-Za-z0-9_-]{20,}/g },
   { name: 'openai_key', pattern: /\bsk-[A-Za-z0-9]{20,}\b/g },
   { name: 'bearer_token', pattern: /\b[Bb]earer\s+[A-Za-z0-9._-]{20,}\b/g },
   // Value must contain a digit — drops false positives on alpha key:value prose/frontmatter
