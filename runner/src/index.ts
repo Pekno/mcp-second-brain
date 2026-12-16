@@ -15,6 +15,7 @@ import { dailyBriefingJob } from './jobs/daily-briefing.js';
 import { investmentAuditJob } from './jobs/investment-audit.js';
 import { quotesJob } from './jobs/quotes.js';
 import { memoryConsolidateJobs } from './jobs/memory-consolidate.js';
+import { personaReviewJobs } from './jobs/persona-review.js';
 
 /**
  * brain-runner boot: the stack's LLM-runtime companion to brain-mcp. The MCP server
@@ -38,7 +39,7 @@ scheduler.register(reelStillsJob(cfg, vault));
 if (cfg.BRIEFING_TIME) scheduler.register(dailyBriefingJob(cfg, auth));
 if (cfg.INVEST_TIME) scheduler.register(investmentAuditJob(cfg, vault, auth, db));
 // Memory consolidation (dry run + apply): manual only, and only when the brain is reachable.
-if (hasBrainMcp(cfg)) for (const job of memoryConsolidateJobs(cfg, auth)) scheduler.register(job);
+if (hasBrainMcp(cfg)) for (const job of [...memoryConsolidateJobs(cfg, auth), ...personaReviewJobs(cfg, auth)]) scheduler.register(job);
 // Job #4 is deterministic (no Claude) and self-dormant without instruments — on unless disabled.
 if (cfg.QUOTES_INTERVAL_MINUTES > 0) scheduler.register(quotesJob(cfg, db));
 

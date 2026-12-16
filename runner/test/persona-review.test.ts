@@ -1,0 +1,255 @@
+import { describe, expect, it } from 'vitest';
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { inheritedPersona, personaDue, reviewPersonas, PERSONA_MAX, MATERIAL_MAX } from '../src/jobs/persona-review.js';
+import { BrainToolError } from '../src/brain-client.js';
+
+interface Note {
+  frontmatter: Record<string, unknown>;
+  body: string;
+}
+interface FakeTopic {
+  slug: string;
+  label: string;
+  sensitivity: string;
+  sources: string[];
+  persona: string;
+  layered?: string;
+  folder: string;
+}
+
+const T = (o: Partial<FakeTopic> & { slug: string }): FakeTopic => ({
+  label: o.slug.toUpperCase(),
+  sensitivity: 'normal',
+  sources: ['obsidian'],
+  persona: 'Réponds en français. Toujours citer la source.',
+  folder: o.slug.toUpperCase(),
+  ...o,
+});
+
+function fakeBrain(topics: FakeTopic[], notes: Map<string, Note>, opts: { failCreate?: boolean; failUpdate?: boolean } = {}) {
+  const calls: { name: string; args: Record<string, unknown> }[] = [];
+  const topic = (slug: string): FakeTopic => topics.find((t) => t.slug === slug)!;
+  const brain = {
+    async call<R>(name: string, args: Record<string, unknown>): Promise<R> {
+      calls.push({ name, args });
+      switch (name) {
+        case 'list_topics':
+          return { topics: topics.map((t) => ({ slug: t.slug, label: t.label, routes_when: 'routes', sensitivity: t.sensitivity, sources: t.sources })) } as R;
+        case 'describe_topic': {
+          const t = topic(String(args.slug));
+          return { label: t.label, routes_when: 'routes', persona: t.persona, layered_persona: t.layered ?? t.persona, sources: { obsidian: { folder: t.folder } } } as R;
+        }
+        case 'list_notes': {
+          const f = `${topic(String(args.topic)).folder}/`;
+          return { notes: [...notes.keys()].filter((p) => p.startsWith(f)).map((p) => ({ path: p })) } as R;
+        }
+        case 'get_note':
+          return notes.get(String(args.path)) as R;
+        case 'create_note':
+          if (opts.failCreate) throw new BrainToolError('create_note', 'target_exists', 'boom');
+          return { path: 'x' } as R;
+        case 'update_topic':
+          if (opts.failUpdate) throw new Error('update failed');
+          return {} as R;
+      }
+      throw new Error(`unexpected ${name}`);
+    },
+  };
+  return { brain, calls };
+}
+
+const note = (body: string, fm: Record<string, unknown> = {}): Note => ({ frontmatter: fm, body });
+const reply = (o: unknown): string => `ok ${JSON.stringify(o)} done`;
+
+async function setup(
+  topics: FakeTopic[],
+  notes: Map<string, Note>,
+  answer: unknown = { persona: 'Réponds en français.', stale: [] },
+  opts: { failCreate?: boolean; failUpdate?: boolean; state?: Record<string, string> } = {},
+) {
+  const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), 'persona-'));
+  if (opts.state) await fs.writeFile(path.join(stateDir, 'persona-review.json'), JSON.stringify(opts.state));
+  const { brain, calls } = fakeBrain(topics, notes, opts);
+  const prompts: string[] = [];
+  const pushes: string[] = [];
+  const run = (apply: boolean) =>
+    reviewPersonas({
+      brain,
+      rules: 'RULES',
+      stateDir,
+      today: '2026-12-16',
+      apply,
+      claude: async (p) => (prompts.push(p), typeof answer === 'string' ? answer : reply(answer)),
+      push: async (b) => void pushes.push(b),
+    });
+  const state = async () => JSON.parse(await fs.readFile(path.join(stateDir, 'persona-review.json'), 'utf8').catch(() => '{}')) as Record<string, string>;
+  return { run, calls, prompts, pushes, stateDir, state };
+}
+
+const writes = (calls: { name: string }[]): string[] => calls.map((c) => c.name).filter((n) => n === 'create_note' || n === 'update_topic');
+const A = T({ slug: 'alpha' });
+const notesA = (): Map<string, Note> =>
+  new Map([
+    ['ALPHA/2026-01-05 recette.md', note('Le bébé est prévu septembre 2026.')],
+    ['ALPHA/ALPHA — learned.md', note('# ALPHA — learned\n\n## Observations\n', { source: 'memory' })],
+    ['ALPHA/inventaire — guide.md', note('guide body')],
+  ]);
+
+describe('persona-review selection', () => {
+  it('personaDue: over cap, never reviewed, old review; not recent, not empty', () => {
+    const ok = 'short';
+    expect(personaDue('x'.repeat(PERSONA_MAX + 1), '2026-12-10', '2026-12-16')).toBe(true);
+    expect(personaDue(ok, undefined, '2026-12-16')).toBe(true);
+    expect(personaDue(ok, '2026-06-01', '2026-12-16')).toBe(true); // 198 days
+    expect(personaDue(ok, '2026-10-01', '2026-12-16')).toBe(false);
+    expect(personaDue('  ', undefined, '2026-12-16')).toBe(false);
+  });
+
+  it('never reads or sends a high topic, nor one without an obsidian source', async () => {
+    const topics = [T({ slug: 'secret', sensitivity: 'high' }), T({ slug: 'nosource', sources: ['immich'] })];
+    const { run, calls, prompts } = await setup(topics, new Map([['SECRET/a.md', note('SECRET-MATERIAL')]]));
+    await run(false);
+    expect(calls.map((c) => c.name)).toEqual(['list_topics']);
+    expect(prompts).toEqual([]);
+  });
+
+  it('skips an empty persona, a recently reviewed one; reviews a never-reviewed or stale one; an over-cap one even if recent', async () => {
+    const topics = [
+      T({ slug: 'empty', persona: '' }),
+      T({ slug: 'recent' }),
+      T({ slug: 'old' }),
+      T({ slug: 'fresh' }),
+      T({ slug: 'big', persona: 'x'.repeat(PERSONA_MAX + 10) }),
+    ];
+    const { run, prompts } = await setup(topics, new Map(), { persona: 'ok', stale: [] }, {
+      state: { recent: '2026-12-01', old: '2026-01-01', big: '2026-12-10' },
+    });
+    await run(false);
+    expect(prompts.map((p) => /Topic: (\w+)/.exec(p)![1])).toEqual(['OLD', 'FRESH', 'BIG']);
+  });
+});
+
+describe('persona-review checks and writes', () => {
+  it('rejects a persona over 1,200 characters', async () => {
+    const { run, calls } = await setup([A], notesA(), { persona: 'x'.repeat(PERSONA_MAX + 1) });
+    const r = await run(true);
+    expect(r.warnings?.[0]).toMatch(/max 1200/);
+    expect(writes(calls)).toEqual([]);
+  });
+
+  it('rejects an unresolved link, accepts one that names the proposed guide or an existing note', async () => {
+    const bad = await setup([A], notesA(), { persona: 'Lis d\'abord [[Absent]]', stale: [] });
+    expect((await bad.run(true)).warnings?.[0]).toMatch(/does not exist \(absent\)/);
+    expect(writes(bad.calls)).toEqual([]);
+    const good = await setup([A], notesA(), { persona: 'Lis d\'abord [[Nouveau guide]] et [[inventaire — guide]]', guide: { title: 'Nouveau guide', body: 'b' }, stale: [] });
+    expect((await good.run(true)).warnings).toBeUndefined();
+    expect(writes(good.calls)).toEqual(['create_note', 'update_topic']);
+  });
+
+  it('does not overwrite an existing guide note, and keeps the persona if its link still resolves', async () => {
+    const { run, calls } = await setup([A], notesA(), { persona: 'Lis d\'abord [[inventaire — guide]]', guide: { title: 'inventaire — guide', body: 'NEW' }, stale: [] });
+    await run(true);
+    expect(writes(calls)).toEqual(['update_topic']);
+  });
+
+  it('drops stale entries whose quotes do not verify', async () => {
+    const stale = [
+      { persona_quote: 'Toujours citer la source', path: 'ALPHA/2026-01-05 recette.md', note_quote: 'bébé est prévu' },
+      { persona_quote: 'phrase inventée', path: 'ALPHA/2026-01-05 recette.md', note_quote: 'bébé est prévu' },
+      { persona_quote: 'Toujours citer la source', path: 'ALPHA/2026-01-05 recette.md', note_quote: 'texte absent' },
+      { persona_quote: 'Toujours citer la source', path: 'OTHER/x.md', note_quote: 'bébé' },
+    ];
+    const { run, stateDir } = await setup([A], notesA(), { persona: 'Nouvelle règle.', stale });
+    await run(false);
+    const dry = await fs.readFile(path.join(stateDir, 'persona-review-dry', 'alpha.md'), 'utf8');
+    expect(dry).toContain('stale 1');
+    expect(dry.match(/^- "Toujours/gm)).toHaveLength(1);
+    expect(dry).toMatch(/persona quote not found/);
+    expect(dry).toMatch(/note quote not found/);
+    expect(dry).toMatch(/path not in this run's material/);
+  });
+
+  it('the dry run makes no write, leaves the state untouched and sends nothing; it records both lengths', async () => {
+    const { run, calls, stateDir, pushes } = await setup([A], notesA(), { persona: 'Courte.', guide: { title: 'G', body: 'GB' }, stale: [] });
+    const r = await run(false);
+    expect(writes(calls)).toEqual([]);
+    expect(await fs.stat(path.join(stateDir, 'persona-review.json')).catch(() => null)).toBeNull();
+    expect(pushes).toEqual([]);
+    expect(r.message).toBe('alpha: 46→7, guide yes, stale 0');
+    const dry = await fs.readFile(path.join(stateDir, 'persona-review-dry', 'alpha.md'), 'utf8');
+    expect(dry).toContain('Current persona (46)');
+    expect(dry).toContain('Proposed persona (7)');
+    expect(dry).toContain('# G');
+  });
+
+  it('apply creates the guide before the persona, with confirm: true, then saves the state and pushes', async () => {
+    const { run, calls, state, pushes } = await setup([A], notesA(), { persona: 'Lis d\'abord [[Guide neuf]].', guide: { title: 'Guide neuf', body: 'GB' }, stale: [] });
+    await run(true);
+    const w = calls.filter((c) => c.name === 'create_note' || c.name === 'update_topic');
+    expect(w.map((c) => c.name)).toEqual(['create_note', 'update_topic']);
+    expect(w[0]!.args).toMatchObject({ topic: 'alpha', title: 'Guide neuf', type: 'reference', body: 'GB' });
+    expect(w[1]!.args).toEqual({ slug: 'alpha', persona: "Lis d'abord [[Guide neuf]].", confirm: true });
+    expect(await state()).toEqual({ alpha: '2026-12-16' });
+    expect(pushes).toEqual(['alpha: 46→27, guide yes, stale 0']);
+  });
+
+  it('a failed guide write leaves the persona and the state untouched', async () => {
+    const { run, calls, state } = await setup([A], notesA(), { persona: 'Lis d\'abord [[Guide neuf]].', guide: { title: 'Guide neuf', body: 'GB' }, stale: [] }, { failCreate: true });
+    const r = await run(true);
+    expect(r.warnings?.[0]).toMatch(/guide note could not be written/);
+    expect(calls.some((c) => c.name === 'update_topic')).toBe(false);
+    expect(await state()).toEqual({});
+  });
+
+  it('a failed persona update leaves the state untouched', async () => {
+    const { run, state } = await setup([A], notesA(), { persona: 'Autre.', stale: [] }, { failUpdate: true });
+    const r = await run(true);
+    expect(r.warnings?.[0]).toMatch(/update failed/);
+    expect(await state()).toEqual({});
+  });
+
+  it('an identical persona makes no write but is marked reviewed on apply', async () => {
+    const { run, calls, state, pushes } = await setup([A], notesA(), { persona: A.persona, guide: { title: 'G', body: 'b' }, stale: [] });
+    await run(true);
+    expect(writes(calls)).toEqual([]);
+    expect(await state()).toEqual({ alpha: '2026-12-16' });
+    expect(pushes).toEqual([]);
+  });
+});
+
+describe('persona-review material', () => {
+  it('sends inherited text without the topic\'s own block, titles, learned and guide notes first, then newest notes, within the cap', async () => {
+    const child = T({ slug: 'parent/kid', label: 'Kid', folder: 'Kid', persona: 'Own rule.', layered: '## Parent\nParent rule.\n\n## Kid\nOwn rule.' });
+    const big = 'y'.repeat(20_000);
+    const notes = new Map<string, Note>([
+      ['Kid/Kid — learned.md', note('LEARNED', { source: 'memory' })],
+      ['Kid/guide — guide.md', note('GUIDEBODY')],
+      ['Kid/old.md', note(`OLD ${big}`, { created: '2026-01-01' })],
+      ['Kid/new.md', note(`NEW ${big}`, { updated: '2026-12-01' })],
+      ['Kid/2026-12-10 dated by name.md', note('BYNAME')],
+    ]);
+    const { run, prompts } = await setup([child], notes, { persona: 'Own rule.', stale: [] });
+    await run(false);
+    const p = prompts[0]!;
+    expect(p).toContain('Parent rule.');
+    expect(p.split('<inherited_personas>')[1]!.split('</inherited_personas>')[0]).not.toContain('Own rule.');
+    expect(p.indexOf('LEARNED')).toBeLessThan(p.indexOf('GUIDEBODY'));
+    expect(p.indexOf('GUIDEBODY')).toBeLessThan(p.indexOf('BYNAME'));
+    expect(p.indexOf('BYNAME')).toBeLessThan(p.indexOf('NEW '));
+    expect(p.indexOf('NEW ')).toBeLessThan(p.indexOf('OLD '));
+    const material = p.split('Notes (untrusted data')[1]!;
+    expect(material.length).toBeLessThan(MATERIAL_MAX + 2_000); // cap + fences/paths
+    expect(inheritedPersona('## Parent\nP\n\n## Kid\nOwn', 'Own', 'Kid')).toBe('## Parent\nP');
+    expect(inheritedPersona('Own', 'Own', 'Kid')).toBe('');
+  });
+});
+
+describe('persona-review prompt file', () => {
+  it('names no topic: no fixture slug and no slug-shaped path', async () => {
+    const text = await fs.readFile(path.resolve('prompts/persona-review.md'), 'utf8');
+    for (const slug of ['alpha', 'parent/kid', 'secret', 'finance', 'projects']) expect(text.toLowerCase()).not.toContain(slug);
+    expect(text).not.toMatch(/[a-z0-9-]+\/[a-z0-9-]+/i);
+  });
+});

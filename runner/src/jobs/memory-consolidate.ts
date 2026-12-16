@@ -33,7 +33,7 @@ import {
  * `source: memory` note as evidence — a learned note feeding itself would only amplify its own mistakes.
  */
 
-const itemHash = (s: string): string => crypto.createHash('sha256').update(s).digest('hex');
+export const itemHash = (s: string): string => crypto.createHash('sha256').update(s).digest('hex');
 const MAX_OPS = 20;
 /** UTF-16 units of material per topic per run: the prompt is one argv entry (Linux caps it at 128 KB of bytes, up to 3 per unit). */
 export const MAX_MATERIAL = 30_000;
@@ -51,6 +51,15 @@ const opsSchema = z.object({
     )
     ,
 });
+
+/** The filename the brain gives a note titled `title` (its own sanitising of `\ / : * ? \" < > |`). */
+export const safeTitle = (title: string): string => title.replace(/[\\/:*?"<>|]/g, '-').trim();
+
+/** `STATE_DIR/<dir>/<slug with / as __>.md`: where a dry run leaves what it would have written. */
+export async function writeDryRun(stateDir: string, dir: string, slug: string, content: string): Promise<void> {
+  await fs.mkdir(path.join(stateDir, dir), { recursive: true });
+  await fs.writeFile(path.join(stateDir, dir, `${slug.replace(/\//g, '__')}.md`), content, 'utf8');
+}
 
 /** The first top-level `{…}` object in the text (string- and escape-aware), parsed, or undefined. */
 export function firstJsonObject(text: string): unknown {
@@ -164,7 +173,7 @@ export async function consolidate(deps: ConsolidateDeps): Promise<JobResult> {
         continue;
       }
       const title = `${t.label} — learned`;
-      const learnedPath = `${folder}/${title.replace(/[\\/:*?"<>|]/g, '-').trim()}.md`;
+      const learnedPath = `${folder}/${safeTitle(title)}.md`;
       const listed = (await brain.call<{ notes: { path: string }[] }>('list_notes', { topic: t.slug })).notes.map((n) => n.path);
 
       // Material: lesson notes, and the feedback sections of every other note. Learned notes never count.
@@ -232,8 +241,6 @@ export async function consolidate(deps: ConsolidateDeps): Promise<JobResult> {
       let { result, body, changed } = await compute(learned);
 
       if (!apply) {
-        const dir = path.join(stateDir, 'consolidate-dry');
-        await fs.mkdir(dir, { recursive: true });
         const report = [
           `<!-- dry run ${today} · ${line(t.slug, result.counts)} · evidence removed ${result.evidenceRemoved} · evidence dropped ${result.evidenceDropped.length} -->`,
           '',
@@ -250,7 +257,7 @@ export async function consolidate(deps: ConsolidateDeps): Promise<JobResult> {
           '',
           body,
         ].join('\n');
-        await fs.writeFile(path.join(dir, `${t.slug.replace(/\//g, '__')}.md`), report, 'utf8');
+        await writeDryRun(stateDir, 'consolidate-dry', t.slug, report);
         summary.push(line(t.slug, result.counts));
         continue;
       }
