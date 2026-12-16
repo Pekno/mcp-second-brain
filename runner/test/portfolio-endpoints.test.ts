@@ -96,6 +96,18 @@ describe('portfolio endpoints', () => {
     expect(html).toContain('--sans:'); // the shared stylesheet made it into <head>
   });
 
+  it('pages load nothing from an outside address, also when proxied under the graph navbar', async () => {
+    // A resource fetched on page load tells its host the visitor's IP. Plain <a href> links are fine.
+    const outsideLoad =
+      /<(?:link|script|img|iframe|source|video|audio)\b[^>]*\b(?:href|src)\s*=\s*["']?(?:https?:)?\/\/|@import|url\(\s*["']?(?:https?:)?\/\//i;
+    for (const page of ['/', '/portfolio']) {
+      for (const headers of [{}, { 'x-brain-graph-url': '/ui' }] as Record<string, string>[]) {
+        const html = await (await fetch(`${base}${page}`, { headers })).text();
+        expect(html).not.toMatch(outsideLoad);
+      }
+    }
+  });
+
   it('GET /portfolio renders the page', async () => {
     const res = await fetch(`${base}/portfolio`);
     expect(res.status).toBe(200);

@@ -768,21 +768,14 @@ const CSS = `
   textarea.input{font-family:var(--mono);font-size:12px;line-height:1.5;min-height:220px;resize:vertical}
 `;
 
-/** Document head shared by every dashboard page (theme bootstrap + the stylesheet).
- *  `brandFonts` loads the graph UI's typefaces so the proxied navbar matches it glyph-for-glyph. */
-const PAGE_HEAD = (title: string, brandFonts = false): string => `<!doctype html>
+/** Document head shared by every dashboard page (theme bootstrap + the stylesheet). No web fonts:
+ *  a page view must not call a third party — the navbar's font stacks fall back to system fonts. */
+const PAGE_HEAD = (title: string): string => `<!doctype html>
 <html lang="en" data-theme="dark"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${title}</title>
 <script>try{var t=localStorage.getItem('br-theme');if(t)document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
-${
-  brandFonts
-    ? `<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-`
-    : ''
-}<style>${CSS}</style></head><body>`;
+<style>${CSS}</style></head><body>`;
 
 /**
  * Shared page header, emitted BEFORE the content .wrap. Proxied under /ui/runner it reproduces the
@@ -995,7 +988,7 @@ function renderPage(s: PageState): string {
 
   const header = pageHeader(s.host, s.credsAllowed, s.graphUrl, 'jobs');
 
-  return PAGE_HEAD('brain-runner', Boolean(s.graphUrl)) + header + `
+  return PAGE_HEAD('brain-runner') + header + `
 <div class="wrap">
 
   <div style="display:flex;background:${hbg};border:1px solid ${hln};border-radius:12px;padding:14px 16px${h.level === 'bad' ? ';animation:br-ring 1.8s ease-out infinite' : ''}">
@@ -1351,7 +1344,7 @@ function renderPortfolioPage(s: PortfolioPageState): string {
     .map((b) => `<option value="${esc(b)}"></option>`)
     .join('');
 
-  return PAGE_HEAD('brain-runner · portfolio', Boolean(s.graphUrl)) + header + `
+  return PAGE_HEAD('brain-runner · portfolio') + header + `
 <div class="wrap">
 
   <section>
