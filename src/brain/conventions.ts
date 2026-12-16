@@ -150,3 +150,61 @@ export function validateDomain(
     }
   }
 }
+
+export interface OutlineEntry {
+  level: number;
+  heading: string;
+  chars: number;
+}
+
+interface Section extends OutlineEntry {
+  text: string;
+}
+
+/** Split a body at ATX headings (fences ignored). A section runs to the next heading of the same or higher level. Level 0 = preamble. */
+function splitSections(body: string): Section[] {
+  const lines = body.split('\n');
+  const heads: { at: number; level: number; heading: string }[] = [];
+  let fence: string | null = null;
+  lines.forEach((line, at) => {
+    const f = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (f) {
+      if (!fence) fence = f;
+      else if (f[0] === fence[0] && f.length >= fence.length) fence = null;
+      return;
+    }
+    if (fence) return;
+    const m = /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/.exec(line);
+    if (m) heads.push({ at, level: m[1]!.length, heading: m[2]!.trim() });
+  });
+  const mk = (level: number, heading: string, from: number, to: number): Section => {
+    const text = lines.slice(from, to).join('\n');
+    return { level, heading, chars: text.length, text };
+  };
+  const out: Section[] = [];
+  const first = heads[0]?.at ?? lines.length;
+  if (lines.slice(0, first).join('\n').trim()) out.push(mk(0, '', 0, first));
+  heads.forEach((h, i) => {
+    const next = heads.slice(i + 1).find((n) => n.level <= h.level);
+    out.push(mk(h.level, h.heading, h.at, next?.at ?? lines.length));
+  });
+  return out;
+}
+
+export function noteOutline(body: string): OutlineEntry[] {
+  return splitSections(body).map(({ level, heading, chars }) => ({
+    level,
+    heading,
+    chars,
+  }));
+}
+
+/** First section whose heading matches (case-insensitive; a leading `#`s prefix is accepted), or null. */
+export function noteSection(body: string, heading: string): string | null {
+  const want = heading
+    .replace(/^\s*#+\s*/, '')
+    .trim()
+    .toLowerCase();
+  const hit = splitSections(body).find((s) => s.level > 0 && s.heading.toLowerCase() === want);
+  return hit ? hit.text : null;
+}

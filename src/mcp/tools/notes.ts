@@ -8,10 +8,23 @@ export const getNote: ToolFactory = (ctx: ServerContext): ToolDef => ({
   name: 'get_note',
   config: {
     title: 'Get note',
-    description: 'Read a single vault note by path. Returns parsed frontmatter and body.',
-    inputSchema: { path: z.string().describe('Vault-relative path, e.g. "House/Boiler.md"') },
+    description:
+      'Read a single vault note by path. Returns parsed frontmatter and body. Use outline/section to read a long note in parts.',
+    inputSchema: {
+      path: z.string().describe('Vault-relative path, e.g. "House/Boiler.md"'),
+      outline: z.boolean().optional().describe('Headings+sizes, no body'),
+      section: z.string().optional().describe("Only this heading's block"),
+    },
   },
-  handler: (args) => guard(async () => ok(await core.readNote(ctx, String(args.path)))),
+  handler: (args) =>
+    guard(async () =>
+      ok(
+        await core.readNote(ctx, String(args.path), {
+          outline: args.outline === true,
+          section: typeof args.section === 'string' ? args.section : undefined,
+        }),
+      ),
+    ),
 });
 
 export const listNotes: ToolFactory = (ctx: ServerContext): ToolDef => ({

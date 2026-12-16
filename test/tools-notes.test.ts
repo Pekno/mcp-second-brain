@@ -6,7 +6,7 @@ import { createNote, moveNote, getNote, scanVault } from '../src/mcp/tools/notes
 import type { ServerContext } from '../src/brain/context.js';
 import type { NoteContent, NoteRef, Writable } from '../src/brain/adapters/types.js';
 import { loadConfig } from '../src/brain/config.js';
-import { parseNote } from '../src/brain/conventions.js';
+import { parseNote, noteOutline, noteSection } from '../src/brain/conventions.js';
 
 class FakeObsidian implements Writable {
   readonly id = 'obsidian';
@@ -182,5 +182,89 @@ describe('scan_vault', () => {
     const sc = res.structuredContent as { count: number; truncated: boolean };
     expect(sc.count).toBe(2);
     expect(sc.truncated).toBe(true);
+  });
+});
+
+const DOC = [
+  'intro line',
+  '# Top',
+  'top text',
+  '```',
+  '## Fake',
+  '```',
+  '## Sub A ##',
+  'a text',
+  '### Deep',
+  'deep text',
+  '## Sub B',
+  'b text',
+  '# Other',
+  'o text',
+  '## Sub B',
+  'dup',
+].join('\n');
+
+describe('splitter', () => {
+  it('outlines levels, preamble, fences and sizes', () => {
+    const o = noteOutline(DOC);
+    expect(o.map((e) => `${e.level}:${e.heading}`)).toEqual([
+      '0:',
+      '1:Top',
+      '2:Sub A',
+      '3:Deep',
+      '2:Sub B',
+      '1:Other',
+      '2:Sub B',
+    ]);
+    expect(o[0]!.chars).toBe('intro line'.length);
+  });
+  it('a section includes its sub-sections and stops at same/higher level', () => {
+    const s = noteSection(DOC, 'sub a')!;
+    expect(s).toBe('## Sub A ##\na text\n### Deep\ndeep text');
+    expect(noteSection(DOC, '## SUB B')).toContain('b text');
+    expect(noteSection(DOC, 'Sub B')).not.toContain('dup');
+    expect(noteSection(DOC, 'Fake')).toBeNull();
+  });
+});
+
+describe('get_note outline/section', () => {
+  const body = (rest: string) => `---\ndomain:\n  - house\n---\n\n${rest}`;
+  it('default output is unchanged', async () => {
+    obs.notes.set('Home/n.md', body('# A\nx'));
+    const sc = (await getNote(ctx).handler({ path: 'Home/n.md' })).structuredContent as Record<string, unknown>;
+    expect(Object.keys(sc)).toEqual(['path', 'frontmatter', 'body']);
+  });
+  it('returns outline and a section, keeping frontmatter', async () => {
+    obs.notes.set('Home/n.md', body('# A\nx\n# B\ny'));
+    const o = (await getNote(ctx).handler({ path: 'Home/n.md', outline: true })).structuredContent as any;
+    expect(o.frontmatter.domain).toEqual(['house']);
+    expect(o.outline.map((e: { heading: string }) => e.heading)).toEqual(['A', 'B']);
+    const s = (await getNote(ctx).handler({ path: 'Home/n.md', section: '# b' })).structuredContent as any;
+    expect(s.body).toBe('# B\ny');
+  });
+  it('not found lists headings', async () => {
+    obs.notes.set('Home/n.md', body('# A\nx\n## B\ny'));
+    const res = await getNote(ctx).handler({
+      path: 'Home/n.md',
+      section: 'zzz',
+    });
+    expect(res.isError).toBe(true);
+    const sc = res.structuredContent as { code: string; message: string };
+    expect(sc.code).toBe('section_not_found');
+    expect(sc.message).toContain('# A | ## B');
+  });
+  it('redacts secrets through section and outline', async () => {
+    obs.notes.set('Home/n.md', body('# AKIAIOSFODNN7EXAMPLE\nkey AKIAIOSFODNN7EXAMPLE'));
+    const o = await getNote(ctx).handler({ path: 'Home/n.md', outline: true });
+    expect(JSON.stringify(o.structuredContent)).not.toContain('AKIAIOSFODNN7EXAMPLE');
+    const s = await getNote(ctx).handler({ path: 'Home/n.md', section: 'x' });
+    expect(JSON.stringify(s.structuredContent)).not.toContain('AKIAIOSFODNN7EXAMPLE');
+  });
+  it('still rejects _Private/ in section mode', async () => {
+    const res = await getNote(ctx).handler({
+      path: '_Private/x.md',
+      section: 'a',
+    });
+    expect((res.structuredContent as { code: string }).code).toBe('private_blocked');
   });
 });

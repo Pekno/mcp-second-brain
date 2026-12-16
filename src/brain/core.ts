@@ -3,7 +3,7 @@ import { isExternalAdapter, isReadable, isSearchable, type KnowledgeHit } from '
 import { BrainError, guardPath, externalBlocked, isHigh, redact } from './gates.js';
 import { isSafeVaultPath, normalizeVaultPath } from './security.js';
 import { vaultPathInScope } from './routing/scope.js';
-import { buildFrontmatter, serializeNote, validateDomain } from './conventions.js';
+import { buildFrontmatter, noteOutline, noteSection, serializeNote, validateDomain } from './conventions.js';
 import { normalizeTag } from './tags.js';
 import { collectAgenda, formatDigest, localYMD, DIGEST_HORIZON_DAYS, type AgendaItem } from './agenda.js';
 
@@ -69,10 +69,32 @@ export async function tagResource(
 
 // ── notes ────────────────────────────────────────────────────────────────────
 
-export async function readNote(ctx: ServerContext, rawPath: string) {
+export async function readNote(
+  ctx: ServerContext,
+  rawPath: string,
+  opts: { outline?: boolean; section?: string } = {},
+) {
   const { read } = obsidian(ctx);
   const note = await read.readNote(guardPath(ctx, rawPath));
-  return { path: note.path, frontmatter: note.frontmatter, body: redact(note.body) };
+  const body = redact(note.body); // redact BEFORE splitting: no mode can return a raw secret
+  const { path, frontmatter } = note;
+  if (opts.outline) return { path, frontmatter, outline: noteOutline(body) };
+  if (opts.section !== undefined) {
+    const text = noteSection(body, opts.section);
+    if (text === null) {
+      const heads = noteOutline(body).filter((e) => e.level > 0);
+      const list = heads
+        .slice(0, 30)
+        .map((e) => `${'#'.repeat(e.level)} ${e.heading}`)
+        .join(' | ');
+      throw new BrainError(
+        'section_not_found',
+        `No section '${opts.section}'. Available${heads.length > 30 ? ' (first 30)' : ''}: ${list || 'none'}`,
+      );
+    }
+    return { path, frontmatter, body: text };
+  }
+  return { path, frontmatter, body };
 }
 
 /** Drop paths a guard refuses (private, traversal, out of scope) — used on listings. */
