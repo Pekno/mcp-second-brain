@@ -49,6 +49,7 @@ export function buildContext(loaded: LoadedConfig): ServerContext {
         baseUrl: config.OBSIDIAN_API_URL!,
         apiKey: config.OBSIDIAN_API_KEY!,
         now: isoNow,
+        privatePrefix: config.VAULT_PRIVATE_PREFIX,
         ...memory,
       }),
     );

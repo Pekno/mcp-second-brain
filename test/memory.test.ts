@@ -340,4 +340,25 @@ describe('hardening', () => {
       expect(r.hits.map((h) => h.uri).filter((u) => !u.startsWith('House/'))).toEqual([]);
     }
   });
+
+  it('honours a custom private prefix on plugin hits and indexed notes', async () => {
+    const f = new Map([
+      ['House/a.md', note('# Panne\nchaudière')],
+      ['Secret/s.md', note('# Panne\nchaudière secrète')],
+    ]);
+    const index = new MemoryIndex(':memory:');
+    const adapter = new ObsidianAdapter({
+      baseUrl: 'http://x',
+      apiKey: 'k',
+      fetchImpl: vaultFetch(f, ['Secret/s.md', 'House/a.md']),
+      index,
+      embedder: new FakeEmbedder(),
+      privatePrefix: 'Secret/',
+    });
+    await index.put(doc('Secret/s.md', '# Panne\nchaudière secrète'));
+    await index.put(doc('House/a.md', '# Panne\nchaudière'));
+    expect((await adapter.search('chaudiere', {}, 10)).map((h) => h.uri)).toEqual(['House/a.md']);
+    const off = new ObsidianAdapter({ baseUrl: 'http://x', apiKey: 'k', fetchImpl: vaultFetch(f, ['Secret/s.md']), privatePrefix: 'Secret/' });
+    expect(await off.search('chaudiere', {}, 10)).toEqual([]);
+  });
 });
