@@ -4,6 +4,7 @@ import { redact } from './gates.js';
 import { vaultHealth } from './core.js';
 import { lintDeltaLine, type LintCounts } from './lint.js';
 import { log } from './logging.js';
+import { reconcileIndex, type ReconcileReport } from './memory/sync.js';
 
 /**
  * Daily digest scheduler — the proactive half of the agenda feature. Runs INSIDE the
@@ -129,4 +130,54 @@ export function startScheduler(ctx: ServerContext, fetchImpl: FetchLike = fetch)
     time: ctx.config.DIGEST_TIME,
     summary: ctx.config.DIGEST_SUMMARY,
   });
+}
+
+// ── Vault index reconcile (MEMORY_SEARCH) ─────────────────────────────────────
+
+/** Local time of the nightly vault → index reconcile. */
+export const RECONCILE_TIME = '03:30';
+
+/**
+ * One ntfy line, only when a reconcile failed on some notes or a guard stopped it (counts only, never
+ * content). No-op unless NTFY_URL is set. Returns whether a push went out.
+ */
+export async function sendDriftAlert(
+  ctx: ServerContext,
+  report: ReconcileReport,
+  fetchImpl: FetchLike = fetch,
+): Promise<boolean> {
+  if (!ctx.config.NTFY_URL || (report.failed === 0 && !report.stopped)) return false;
+  const body =
+    `Index du vault: ${report.stopped ? `arrêt (${report.stopped}${report.held ? `, ${report.held} suppressions retenues` : ''})` : 'terminé'}` +
+    ` — ${report.vault} notes, ${report.documents} indexées, +${report.added} ~${report.replaced} →${report.moved} -${report.removed}, ${report.failed} en échec`;
+  const res = await fetchImpl(ctx.config.NTFY_URL, {
+    method: 'POST',
+    headers: {
+      ...(ctx.config.NTFY_TOKEN ? { Authorization: `Bearer ${ctx.config.NTFY_TOKEN}` } : {}),
+      Title: 'Index memoire',
+      Tags: 'brain,warning',
+    },
+    body: redact(body),
+  });
+  if (!res.ok) throw new Error(`ntfy POST failed (${res.status})`);
+  return true;
+}
+
+/** Arm the nightly reconcile (same setTimeout chain as the digest). No-op unless MEMORY_SEARCH built an index. */
+export function startReconcileScheduler(ctx: ServerContext, fetchImpl: FetchLike = fetch): void {
+  if (!ctx.memory) return;
+  const schedule = (): void => {
+    const timer = setTimeout(
+      () => {
+        reconcileIndex(ctx)
+          .then((r) => sendDriftAlert(ctx, r, fetchImpl))
+          .catch((e) => log.error('index reconcile failed', { error: (e as Error).message }))
+          .finally(schedule);
+      },
+      msUntilNext(RECONCILE_TIME, new Date()),
+    );
+    timer.unref();
+  };
+  schedule();
+  log.info('index reconcile scheduler armed', { time: RECONCILE_TIME });
 }

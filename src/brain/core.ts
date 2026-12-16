@@ -5,6 +5,7 @@ import { isSafeVaultPath, normalizeVaultPath } from './security.js';
 import { vaultPathInScope } from './routing/scope.js';
 import { buildFrontmatter, noteOutline, noteSection, serializeNote, validateDomain } from './conventions.js';
 import { normalizeTag } from './tags.js';
+import { hintVaultWrite } from './memory/sync.js';
 import { lintVault, type LintNote, type LintReport } from './lint.js';
 import { collectAgenda, formatDigest, localYMD, DIGEST_HORIZON_DAYS, type AgendaItem } from './agenda.js';
 
@@ -65,6 +66,7 @@ export async function tagResource(
   const ref = isExternalAdapter(tagger) ? args.ref : guardPath(ctx, args.ref);
 
   await tagger.tagResource(ref, tags);
+  if (!isExternalAdapter(tagger)) hintVaultWrite(ctx, ref);
   return { source, ref, tags };
 }
 
@@ -189,6 +191,7 @@ export async function createNote(
     extra: args.extra_frontmatter,
   });
   const note = await write.createNote(path, serializeNote(fm, args.body));
+  hintVaultWrite(ctx, path);
   return { path: note.path, frontmatter: note.frontmatter };
 }
 
@@ -204,6 +207,7 @@ export async function updateNote(
   if ('domain' in merged) validateDomain(merged.domain, (s) => ctx.store.hasTopic(s));
   const newBody = args.body !== undefined ? args.body : current.body;
   const note = await write.updateNote(path, serializeNote(merged, newBody));
+  hintVaultWrite(ctx, path);
   return { path: note.path, frontmatter: note.frontmatter };
 }
 
@@ -211,6 +215,7 @@ export async function appendNote(ctx: ServerContext, args: { path: string; conte
   const { write } = obsidian(ctx);
   const path = guardPath(ctx, args.path);
   await write.appendNote(path, args.content);
+  hintVaultWrite(ctx, path);
   return { path, appended: true };
 }
 
@@ -239,6 +244,7 @@ export async function moveNote(
   const fm = { ...current.frontmatter, domain: [slug] };
   await write.updateNote(from, serializeNote(fm, current.body));
   if (to !== from) await write.moveNote(from, to);
+  hintVaultWrite(ctx, from, to);
   return { from, to, domain: [slug] };
 }
 
@@ -326,6 +332,7 @@ export async function createReminder(
       throw new BrainError('not_found', `Note not found: ${path} — omit note_path to create a standalone reminder`);
     }
     await write.appendNote(path, taskLine);
+    hintVaultWrite(ctx, path);
     return { path, date, attached: true };
   }
 
@@ -342,6 +349,7 @@ export async function createReminder(
   // clobbering it (PUT is wholesale) — additive, never destructive.
   if (await write.exists(path)) {
     await write.appendNote(path, taskLine);
+    hintVaultWrite(ctx, path);
     return { path, date, attached: true };
   }
 
@@ -352,6 +360,7 @@ export async function createReminder(
     extra: { due: when },
   });
   const note = await write.createNote(path, serializeNote(fm, ''));
+  hintVaultWrite(ctx, path);
   return { path: note.path, date, attached: false };
 }
 
@@ -369,6 +378,7 @@ export async function completeTask(
   if (args.text === undefined) {
     const fm = { ...note.frontmatter, status: 'done' };
     await write.updateNote(path, serializeNote(fm, note.body));
+    hintVaultWrite(ctx, path);
     return { path, status: 'done' };
   }
 
@@ -400,6 +410,7 @@ export async function completeTask(
   // Notes without frontmatter stay frontmatter-less — don't graft an empty block on.
   const markdown = Object.keys(note.frontmatter).length > 0 ? serializeNote(note.frontmatter, body) : body;
   await write.updateNote(path, markdown);
+  hintVaultWrite(ctx, path);
   return { path, completed: lines[idx]!.trim() };
 }
 

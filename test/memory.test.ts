@@ -1,15 +1,18 @@
-import { describe, it, expect } from 'vitest';
-import { existsSync, mkdtempSync } from 'node:fs';
+import { describe, it, expect, vi } from 'vitest';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chunkNote, MAX_CHUNK_CHARS } from '../src/brain/memory/chunk.js';
 import { MemoryIndex, toFloat32 } from '../src/brain/memory/index.js';
 import { fuse } from '../src/brain/memory/search.js';
-import { rebuildIndex } from '../src/brain/memory/sync.js';
+import { reconcileIndex, hintVaultWrite, HINT_DELAY_MS } from '../src/brain/memory/sync.js';
 import type { Embedder } from '../src/brain/memory/embedder.js';
 import { ObsidianAdapter, type FetchLike } from '../src/brain/adapters/obsidian.js';
 import { AdapterRegistry } from '../src/brain/adapters/registry.js';
 import { loadConfig } from '../src/brain/config.js';
+import { sendDriftAlert } from '../src/brain/scheduler.js';
+import { appendNote } from '../src/brain/core.js';
+import { FakeVault } from './fake-vault.js';
 import { buildContext } from '../src/mcp/server.js';
 import { scopeContext, type ServerContext } from '../src/brain/context.js';
 import { TopicStore } from '../src/brain/taxonomy/store.js';
@@ -168,7 +171,7 @@ function setup(files: Map<string, string>, embedder: Embedder = new FakeEmbedder
   return { index, adapter, ctx };
 }
 
-describe('rebuildIndex', () => {
+describe('reconcileIndex', () => {
   it('indexes the vault, never _Private/, and drops notes that vanished', async () => {
     const files = new Map([
       ['House/boiler.md', note('# Boiler\nla chaudière')],
@@ -176,14 +179,14 @@ describe('rebuildIndex', () => {
       ['Misc/x.md', note('# X\nsomething', 'tags:\n  - t1\n')],
     ]);
     const { index, ctx } = setup(files);
-    const r = await rebuildIndex(ctx);
-    expect(r).toMatchObject({ indexed: 2, skipped: 1, removed: 0 });
+    const r = await reconcileIndex(ctx);
+    expect(r).toMatchObject({ added: 2, skipped: 1, removed: 0 });
     expect(index.list().map((d) => d.path).sort()).toEqual(['House/boiler.md', 'Misc/x.md']);
     expect(index.searchKeyword('password', {}, 5)).toEqual([]);
 
     files.delete('Misc/x.md');
-    const r2 = await rebuildIndex(ctx);
-    expect(r2).toMatchObject({ indexed: 0, unchanged: 1, removed: 1 });
+    const r2 = await reconcileIndex(ctx);
+    expect(r2).toMatchObject({ added: 0, replaced: 0, unchanged: 1, removed: 1 });
   });
 });
 
@@ -198,7 +201,7 @@ describe('ObsidianAdapter.search with an index', () => {
   it('verifies on read: drops vanished notes, quotes the vault text for the matched heading', async () => {
     const f = files();
     const { index, adapter, ctx } = setup(f);
-    await rebuildIndex(ctx);
+    await reconcileIndex(ctx);
     f.delete('Misc/gone.md');
     f.set('House/boiler.md', note('# Intro\nhello\n\n# Panne\nTEXTE ACTUEL de la panne')); // edited since indexing
     const hits = await adapter.search('chaudiere panne', {}, 5);
@@ -212,7 +215,7 @@ describe('ObsidianAdapter.search with an index', () => {
 
   it('respects the route folder and still marks stale notes', async () => {
     const { adapter, ctx } = setup(files());
-    await rebuildIndex(ctx);
+    await reconcileIndex(ctx);
     expect((await adapter.search('chaudiere', { folder: 'House' }, 5)).map((h) => h.uri)).toEqual(['House/boiler.md']);
     const all = await adapter.search('chaudiere', {}, 5);
     expect(all.find((h) => h.uri === 'Other/old.md')?.meta).toMatchObject({ stale: true });
@@ -222,13 +225,13 @@ describe('ObsidianAdapter.search with an index', () => {
     const f = files();
     f.set('Misc/phrase.md', note('# P\nexact phrase'));
     const { adapter, ctx } = setup(f, new FakeEmbedder(), ['Misc/phrase.md']);
-    await rebuildIndex(ctx);
+    await reconcileIndex(ctx);
     expect((await adapter.search('zzz', {}, 5)).map((h) => h.uri)).toContain('Misc/phrase.md');
   });
 
   it('falls back to keyword-only when the embedder is unavailable', async () => {
     const { adapter, ctx } = setup(files(), new FakeEmbedder(false));
-    await rebuildIndex(ctx);
+    await reconcileIndex(ctx);
     const hits = await adapter.search('chaudiere', { folder: 'House' }, 5);
     expect(hits.map((h) => h.uri)).toEqual(['House/boiler.md']);
   });
@@ -267,7 +270,7 @@ describe('hardening', () => {
     expect((await off.search('chaudiere', {}, 10)).map((h) => h.uri)).toEqual(['House/a.md']);
 
     const { adapter, index, ctx } = setup(f, new FakeEmbedder(), plugin);
-    await rebuildIndex(ctx);
+    await reconcileIndex(ctx);
     expect((await adapter.search('chaudiere', {}, 10)).map((h) => h.uri).sort()).toEqual(['House/a.md', 'Misc/m.md']);
     // moved into _Private/ after indexing: the stale row is still there
     f.set('_Private/m.md', f.get('Misc/m.md')!);
@@ -284,7 +287,7 @@ describe('hardening', () => {
       ['Out/b.md', note('# B\nboiler', 'tags:\n  - House\n')],
     ]);
     const { adapter, index, ctx } = setup(f);
-    await rebuildIndex(ctx);
+    await reconcileIndex(ctx);
     expect(index.searchKeyword('boiler', { tag: '#House' }, 5).map((h) => h.path)).toEqual(['Out/a.md']);
     expect((await adapter.search('boiler', { tag: 'House' }, 5)).map((h) => h.uri)).toEqual(['Out/b.md']);
   });
@@ -329,7 +332,7 @@ describe('hardening', () => {
       ['Family/b.md', note('# Panne\nchaudière family')],
     ]);
     const { adapter, ctx } = setup(f);
-    await rebuildIndex(ctx);
+    await reconcileIndex(ctx);
     const store = new TopicStore(':memory:', ctx.registry);
     store.createTopic({ slug: 'house', label: 'House', sensitivity: 'normal', tags: [], sources: { obsidian: { folder: 'House' } } }, 'now');
     store.createTopic({ slug: 'family', label: 'Family', sensitivity: 'normal', tags: [], sources: { obsidian: { folder: 'Family' } } }, 'now');
@@ -360,5 +363,168 @@ describe('hardening', () => {
     expect((await adapter.search('chaudiere', {}, 10)).map((h) => h.uri)).toEqual(['House/a.md']);
     const off = new ObsidianAdapter({ baseUrl: 'http://x', apiKey: 'k', fetchImpl: vaultFetch(f, ['Secret/s.md']), privatePrefix: 'Secret/' });
     expect(await off.search('chaudiere', {}, 10)).toEqual([]);
+  });
+});
+
+// ── reconcile (rec 15) ────────────────────────────────────────────────────────
+const vaultOf = (n: number): Map<string, string> =>
+  new Map<string, string>(Array.from({ length: n }, (_, i) => [`Notes/n${i}.md`, note(`# T${i}\ncontent number ${i} chaudière`)] as const));
+
+describe('reconcileIndex', () => {
+  it('is idempotent: a second run changes nothing', async () => {
+    const { ctx, index } = setup(vaultOf(5));
+    expect(await reconcileIndex(ctx)).toMatchObject({ added: 5, documents: 5 });
+    const embeds = (ctx.memory!.embedder as FakeEmbedder).embedded;
+    expect(await reconcileIndex(ctx)).toMatchObject({ added: 0, replaced: 0, moved: 0, removed: 0, failed: 0, unchanged: 5 });
+    expect((ctx.memory!.embedder as FakeEmbedder).embedded).toBe(embeds);
+    expect(index.count()).toBe(5);
+  });
+
+  it('detects a move by content hash and keeps the vectors (no re-embedding)', async () => {
+    const f = vaultOf(5);
+    const { ctx, index } = setup(f);
+    await reconcileIndex(ctx);
+    const embeds = (ctx.memory!.embedder as FakeEmbedder).embedded;
+    f.set('Archive/n0.md', f.get('Notes/n0.md')!);
+    f.delete('Notes/n0.md');
+    expect(await reconcileIndex(ctx)).toMatchObject({ moved: 1, added: 0, removed: 0 });
+    expect((ctx.memory!.embedder as FakeEmbedder).embedded).toBe(embeds);
+    expect(index.list().map((d) => d.path)).toContain('Archive/n0.md');
+    expect(index.list().map((d) => d.path)).not.toContain('Notes/n0.md');
+    expect(index.searchKeyword('number', { folder: 'Archive' }, 5)).toHaveLength(1);
+  });
+
+  it('removes a note that became ineligible (moved into _Private/)', async () => {
+    const f = vaultOf(30);
+    const { ctx, index } = setup(f);
+    await reconcileIndex(ctx);
+    f.set('_Private/n1.md', f.get('Notes/n1.md')!);
+    f.delete('Notes/n1.md');
+    const r = await reconcileIndex(ctx);
+    expect(r).toMatchObject({ removed: 1, moved: 0, skipped: 1 });
+    expect(index.list().some((d) => d.path.startsWith('_Private/'))).toBe(false);
+  });
+
+  it('prune guard: a failed walk touches nothing', async () => {
+    const f = vaultOf(10);
+    const { ctx, index } = setup(f);
+    await reconcileIndex(ctx);
+    const reg = new AdapterRegistry();
+    const broken = new ObsidianAdapter({
+      baseUrl: 'http://x', apiKey: 'k', index, embedder: ctx.memory!.embedder,
+      fetchImpl: async () => new Response('boom', { status: 500 }),
+    });
+    reg.register(broken);
+    const r = await reconcileIndex({ ...ctx, registry: reg });
+    expect(r.stopped).toBe('walk-failed');
+    expect(index.count()).toBe(10);
+  });
+
+  it('prune guard: a walk under half the index stops the run', async () => {
+    const f = vaultOf(10);
+    const { ctx, index } = setup(f);
+    await reconcileIndex(ctx);
+    for (let i = 0; i < 7; i++) f.delete(`Notes/n${i}.md`);
+    f.set('Notes/new.md', note('# N\nbrand new'));
+    const r = await reconcileIndex(ctx);
+    expect(r.stopped).toBe('walk-short');
+    expect(index.count()).toBe(10);
+    expect(index.list().some((d) => d.path === 'Notes/new.md')).toBe(false);
+  });
+
+  it('prune guard: more than 5% removals need force; dryRun only reports', async () => {
+    const f = vaultOf(40);
+    const { ctx, index } = setup(f);
+    await reconcileIndex(ctx);
+    for (let i = 0; i < 5; i++) f.delete(`Notes/n${i}.md`); // 12.5%
+    const dry = await reconcileIndex(ctx, { dryRun: true });
+    expect(dry).toMatchObject({ held: 5, stopped: 'prune-guard', dryRun: true });
+    expect(index.count()).toBe(40);
+    const held = await reconcileIndex(ctx);
+    expect(held).toMatchObject({ stopped: 'prune-guard', held: 5, removed: 0 });
+    expect(index.count()).toBe(40);
+    expect(await reconcileIndex(ctx, { force: true })).toMatchObject({ removed: 5, documents: 35 });
+    f.delete('Notes/n9.md'); // 1 of 35 is within the cap
+    const last = await reconcileIndex(ctx);
+    expect(last.removed).toBe(1);
+    expect(last.stopped).toBeUndefined();
+  });
+
+  it('rebuilds the same documents after the index file is deleted', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'brain-mem-'));
+    const file = join(dir, 'memory.db');
+    const f = vaultOf(6);
+    const mk = (idx: MemoryIndex) => {
+      const { ctx } = setup(f);
+      return { ...ctx, memory: { index: idx, embedder: new FakeEmbedder() } };
+    };
+    let idx = new MemoryIndex(file);
+    await reconcileIndex(mk(idx));
+    const before = idx.list().sort((a, b) => a.path.localeCompare(b.path));
+    idx.close();
+    rmSync(file);
+    rmSync(`${file}-wal`, { force: true });
+    rmSync(`${file}-shm`, { force: true });
+    idx = new MemoryIndex(file);
+    expect(idx.count()).toBe(0);
+    await reconcileIndex(mk(idx));
+    expect(idx.list().sort((a, b) => a.path.localeCompare(b.path))).toEqual(before);
+    idx.close();
+  });
+});
+
+describe('stale queue and write hints', () => {
+  it('search queues a vanished note; the queued mini-pass drops it', async () => {
+    const f = vaultOf(3);
+    const { ctx, adapter, index } = setup(f);
+    await reconcileIndex(ctx);
+    f.delete('Notes/n1.md');
+    await adapter.search('chaudiere', {}, 10);
+    const r = await reconcileIndex(ctx, { queued: true });
+    expect(r).toMatchObject({ mode: 'queued', removed: 1, stale: 1 });
+    expect(index.count()).toBe(2);
+  });
+
+  it('a write hint refreshes the note after the debounce, and the hint never reads the whole vault', async () => {
+    vi.useFakeTimers();
+    try {
+      const f = vaultOf(3);
+      const { ctx, index } = setup(f);
+      await reconcileIndex(ctx);
+      f.set('Notes/n0.md', note('# T0\nentirely different text'));
+      hintVaultWrite(ctx, 'Notes/n0.md');
+      hintVaultWrite(ctx, 'Notes/n0.md'); // debounced into one run
+      await vi.advanceTimersByTimeAsync(HINT_DELAY_MS + 10);
+      await vi.waitFor(() => expect(index.searchKeyword('different', {}, 5)).toHaveLength(1));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('the core note writes queue their path (and no index means no-op)', async () => {
+    const index = new MemoryIndex(':memory:');
+    const registry = new AdapterRegistry();
+    registry.register(new FakeVault() as never);
+    const config = loadConfig({ OBSIDIAN_API_KEY: 'k' }).config;
+    const ctx = { config, registry, now: () => 'now', memory: { index } } as unknown as ServerContext;
+    await appendNote(ctx, { path: 'Notes/a.md', content: 'x' });
+    expect(index.takeDirty()).toEqual(['Notes/a.md']);
+    await appendNote({ ...ctx, memory: undefined } as ServerContext, { path: 'Notes/a.md', content: 'x' });
+    expect(index.takeDirty()).toEqual([]);
+  });
+});
+
+describe('sendDriftAlert', () => {
+  const rep = { mode: 'full', dryRun: false, vault: 10, documents: 10, added: 0, replaced: 0, moved: 0, removed: 0, unchanged: 10, skipped: 0, failed: 0, stale: 0 } as const;
+  const withNtfy = (url?: string) => ({ config: { NTFY_URL: url } }) as unknown as ServerContext;
+  it('pushes only on failures or a guard stop, and is a no-op without NTFY_URL', async () => {
+    const calls: string[] = [];
+    const f = async (_u: string, init?: RequestInit) => (calls.push(String(init?.body)), new Response('', { status: 200 }));
+    expect(await sendDriftAlert(withNtfy('http://n/t'), rep, f)).toBe(false);
+    expect(await sendDriftAlert(withNtfy('http://n/t'), { ...rep, failed: 2 }, f)).toBe(true);
+    expect(await sendDriftAlert(withNtfy('http://n/t'), { ...rep, stopped: 'prune-guard', held: 7 }, f)).toBe(true);
+    expect(await sendDriftAlert(withNtfy(undefined), { ...rep, failed: 2 }, f)).toBe(false);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).toContain('prune-guard');
   });
 });
