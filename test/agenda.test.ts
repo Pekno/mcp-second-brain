@@ -38,7 +38,7 @@ describe('extractAgendaItems', () => {
     expect(extractAgendaItems({ review_by: '2026-07-20' }, '', 'Plan')).toEqual([
       { kind: 'review', text: 'Plan', date: '2026-07-20' },
     ]);
-    for (const status of ['archive', 'archived', 'obsolete', 'done']) {
+    for (const status of ['archive', 'archived', 'obsolete', 'done', 'closed']) {
       expect(extractAgendaItems({ due: '2026-07-10', review_by: '2026-07-20', status }, '', 'n')).toEqual([]);
     }
   });

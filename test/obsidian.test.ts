@@ -140,6 +140,25 @@ describe('ObsidianAdapter', () => {
     expect(calls.filter((c) => c.method === 'GET')).toHaveLength(5); // one read per returned hit
   });
 
+  it('coerces and redacts meta.superseded_by (first array element; objects skipped)', async () => {
+    const results = ['A', 'B', 'C'].map((n) => ({ filename: `House/${n}.md`, score: 0.5 }));
+    const fm: Record<string, string> = {
+      A: 'superseded_by:\n  - "[[New]]"\n  - other',
+      B: 'superseded_by: ghp_012345678901234567890123456789012345x',
+      C: 'superseded_by:\n  k: v',
+    };
+    const { adapter } = harness((rec) => {
+      if (rec.url.includes('/search/simple/')) return new Response(JSON.stringify(results), { status: 200 });
+      const name = /House\/(\w+)\.md$/.exec(rec.url)?.[1] ?? '';
+      return new Response(`---\n${fm[name]}\n---\n`, { status: 200 });
+    });
+    const hits = await adapter.search('x', { folder: 'House' }, 10);
+    expect(hits[0]?.meta?.superseded_by).toBe('[[New]]');
+    expect(String(hits[1]?.meta?.superseded_by)).toContain('[REDACTED');
+    expect(hits[2]?.meta?.stale).toBe(true);
+    expect(hits[2]?.meta?.superseded_by).toBeUndefined();
+  });
+
   it('reuses the tag-check read for staleness (no double read)', async () => {
     const results = [{ filename: 'Inbox/b.md', score: 0.8 }];
     const { adapter, calls } = harness((rec) =>

@@ -267,7 +267,11 @@ export async function vaultHealth(ctx: ServerContext): Promise<LintReport & { un
   await Promise.all(Array.from({ length: Math.min(LINT_READ_CONCURRENCY, paths.length) }, worker));
   notes.sort((a, b) => a.path.localeCompare(b.path)); // reads finish out of order — keep samples stable
   const report = lintVault(notes, ctx.store.listTopics().map((t) => t.slug), localYMD(ctx.now()));
-  return { ...report, unreadable };
+  // Samples carry note-derived text (paths, tags, sources) — redact before it is cached or returned.
+  const samples = Object.fromEntries(
+    Object.entries(report.samples).map(([k, v]) => [k, v.map(redact)]),
+  ) as LintReport['samples'];
+  return { ...report, samples, unreadable };
 }
 
 // ── agenda ───────────────────────────────────────────────────────────────────

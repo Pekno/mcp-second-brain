@@ -16,6 +16,7 @@ import {
 } from './types.js';
 import { parseNote, serializeNote, extractAgendaItems, isStale, WIKILINK, linkKey } from '../conventions.js';
 import { isSafeVaultPath } from '../security.js';
+import { redact } from '../gates.js';
 
 /** Frontmatter `tags` as a string array (the form the taxonomy/scaffold writes), or `[]`. */
 function noteTags(frontmatter: Record<string, unknown>): string[] {
@@ -258,7 +259,9 @@ export class ObsidianAdapter
     return page.map((r, i) => {
       const fm = notes[i]?.frontmatter;
       const stale = fm !== undefined && isStale(fm, today);
-      const by = stale ? fm.superseded_by : undefined;
+      const raw: unknown = stale ? fm.superseded_by : undefined;
+      const first = Array.isArray(raw) ? raw[0] : raw;
+      const by = typeof first === 'string' || typeof first === 'number' ? redact(String(first).trim()) : '';
       const excerpt = (r.matches ?? [])
         .map((m) => m.context?.trim())
         .filter(Boolean)
@@ -272,7 +275,7 @@ export class ObsidianAdapter
         meta: {
           path: r.filename,
           ...(stale ? { stale: true } : {}),
-          ...(by !== undefined && String(by).trim() !== '' ? { superseded_by: by } : {}),
+          ...(by ? { superseded_by: by } : {}),
         },
       } satisfies KnowledgeHit;
     });

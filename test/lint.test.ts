@@ -67,6 +67,24 @@ describe('lintVault', () => {
     expect(r.samples.supersedes_unpaired).toEqual(['new.md supersedes old.md', 'orphan.md superseded_by fresh.md']);
   });
 
+  it('resolves like Obsidian: path suffixes, ambiguous basenames, dotted names, attachments, private targets', () => {
+    const r = lintVault(
+      [
+        note('A/Sub/Note.md', {}, '[[Node.js]]'),
+        note('B/dup.md'),
+        note('C/dup.md'),
+        note('D/linker.md', {}, '[[Sub/Note]] [[dup]] [[Vue.js]] [[clip.mp4]] [[_Private/x]] [[Socket.io]]'),
+        note('E/Node.js.md'),
+        note('E/Socket.io.md', {}, '[[D/linker]]'),
+      ],
+      ['house'],
+      TODAY,
+    );
+    expect(r.samples.dead_links).toEqual(['D/linker.md → Vue.js']);
+    expect(r.counts.dead_links).toBe(1);
+    expect(r.counts.isolated).toBe(0); // both `dup` notes count as linked; Node.js/Socket.io get inbound links
+  });
+
   it('bounds samples to 20 while counting everything', () => {
     const many = Array.from({ length: 30 }, (_, i) => note(`n${i}.md`));
     const r = lintVault(many, ['house'], TODAY);
@@ -77,6 +95,10 @@ describe('lintVault', () => {
 
 describe('lintDeltaLine', () => {
   const zero = { isolated: 0, dead_links: 0, duplicate_sources: 0, unknown_domain: 0, no_domain: 0, stray_tags: 0, singleton_tags: 0, noncanonical_status: 0, expired: 0, supersedes_unpaired: 0 };
+  it('leaves singleton_tags out of the line', () => {
+    expect(lintDeltaLine(zero, { ...zero, singleton_tags: 600 })).toBe('');
+    expect(lintDeltaLine(undefined, { ...zero, singleton_tags: 600 })).toBe('');
+  });
   it('lists only changed counts with deltas', () => {
     const prev = { ...zero, dead_links: 34, duplicate_sources: 101, isolated: 5 };
     const cur = { ...zero, dead_links: 31, duplicate_sources: 0, isolated: 5, no_domain: 2 };
@@ -133,6 +155,24 @@ describe('weekly digest line', () => {
       throw new Error('vault down');
     };
     expect(await sendDigest(m.ctx, m.fetchImpl)).toBe(false); // no agenda, no line — and no throw
+  });
+});
+
+describe('vaultHealth redaction', () => {
+  it('redacts samples and drops dead links to private paths', async () => {
+    const vault = new FakeVault(
+      new Map([['a.md', '---\ndomain: [house]\nsource: ghp_012345678901234567890123456789012345x\n---\n[[_Private/x]] [[gone]]'],
+               ['b.md', '---\ndomain: [house]\nsource: ghp_012345678901234567890123456789012345x\n---\n']]),
+    );
+    const registry = new AdapterRegistry();
+    registry.register(vault as never);
+    const store = new TopicStore(':memory:', registry);
+    const { config } = loadConfig({ DATA_DIR: './data' } as NodeJS.ProcessEnv);
+    const r = await vaultHealth({ config, registry, store, now: () => '2026-07-06T12:00:00.000Z' });
+    expect(r.samples.dead_links).toEqual(['a.md → gone']);
+    expect(r.counts.dead_links).toBe(1);
+    expect(JSON.stringify(r.samples)).not.toContain('ghp_0123');
+    expect(r.samples.duplicate_sources[0]).toContain('[REDACTED');
   });
 });
 

@@ -73,6 +73,10 @@ describe('isStale', () => {
     expect(isStale({ valid_until: '2026-07-06' }, TODAY)).toBe(false);
     expect(isStale({ valid_until: '2026-12-31' }, TODAY)).toBe(false);
   });
+  it('compares status case-insensitively and trimmed', () => {
+    expect(isStale({ status: ' Archived ' }, TODAY)).toBe(true);
+    expect(isStale({ status: 'OBSOLETE' }, TODAY)).toBe(true);
+  });
   it('is true when superseded_by is set', () => {
     expect(isStale({ superseded_by: '[[New]]' }, TODAY)).toBe(true);
     expect(isStale({ superseded_by: '' }, TODAY)).toBe(false);

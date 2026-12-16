@@ -1,5 +1,6 @@
 import { WIKILINK, linkKey, isRetiredStatus, ymd } from './conventions.js';
 import { normalizeTag } from './tags.js';
+import { isSafeVaultPath } from './security.js';
 
 /**
  * Deterministic vault lint — pure counts + a bounded sample per category. No I/O, no clock
@@ -37,7 +38,7 @@ export interface LintReport {
 
 export const SAMPLE_MAX = 20;
 /** Canonical `status` values; `archive` is the known misspelling of `archived`. */
-export const CANONICAL_STATUS = new Set(['active', 'done', 'archived', 'obsolete']);
+export const CANONICAL_STATUS = new Set(['active', 'done', 'closed', 'archived', 'obsolete']);
 
 /** Strip fenced code blocks and inline code spans so wikilinks shown as code are not counted. */
 function stripCode(body: string): string {
@@ -53,14 +54,15 @@ function stripCode(body: string): string {
   return kept.join('\n');
 }
 
-/** Resolvable-link targets of a body: key + the raw target (for dead-link samples). */
+/** Attachments are not in the note walk: an UNRESOLVED link to one of these is not a dead note link. */
+const ATTACHMENT = /\.(png|jpe?g|gif|webp|svg|pdf|mp[34]|m4a|mov|wav|docx?|xlsx?|pptx?|csv|zip|excalidraw|canvas)$/i;
+
+/** Raw wikilink targets of a body, code blocks and spans excluded. */
 function linkTargets(body: string): string[] {
   const out: string[] = [];
   for (const m of stripCode(body).matchAll(WIKILINK)) {
     const raw = (m[1] ?? '').split('^')[0]!.trim();
-    // shortcut: any `.ext` (letters, 2-5 chars) is treated as an attachment — a note titled "Node.js" is skipped too.
-    if (!raw || (/\.[a-z][a-z0-9]{1,4}$/i.test(raw) && !/\.md$/i.test(raw))) continue;
-    out.push(raw);
+    if (raw) out.push(raw);
   }
   return out;
 }
@@ -81,11 +83,16 @@ export function lintVault(notes: LintNote[], topicSlugs: string[], today: string
     if (samples[k].length < SAMPLE_MAX) samples[k].push(sample);
   };
 
-  const byKey = new Map<string, string>();
+  // Obsidian resolution: a link matches any trailing path suffix (`a/b/c`, `b/c`, `c`) of a note.
+  const bySuffix = new Map<string, string[]>();
   for (const n of notes) {
-    byKey.set(linkKey(n.path), n.path);
-    byKey.set(linkKey(n.path.split('/').pop() ?? n.path), n.path);
+    const parts = linkKey(n.path).split('/');
+    for (let i = 0; i < parts.length; i++) {
+      const key = parts.slice(i).join('/');
+      bySuffix.set(key, [...(bySuffix.get(key) ?? []), n.path]);
+    }
   }
+  const resolve = (target: string): string[] => bySuffix.get(linkKey(target)) ?? [];
   const slugs = new Set(topicSlugs);
   const outgoing = new Map<string, Set<string>>();
   const inbound = new Set<string>();
@@ -95,10 +102,15 @@ export function lintVault(notes: LintNote[], topicSlugs: string[], today: string
   for (const n of notes) {
     const out = new Set<string>();
     for (const target of linkTargets(n.body)) {
-      const hit = byKey.get(linkKey(target));
-      if (!hit) add('dead_links', `${n.path} → ${target}`);
-      else if (hit !== n.path) {
-        out.add(hit);
+      const hits = resolve(target);
+      if (hits.length === 0) {
+        // A private/unsafe target is not ours to report; an unresolved attachment is not a note link.
+        if (isSafeVaultPath(target) && !ATTACHMENT.test(target)) add('dead_links', `${n.path} → ${target}`);
+        continue;
+      }
+      for (const hit of hits) {
+        if (hit === n.path) continue;
+        out.add(hit); // ambiguous basename: every candidate counts as linked
         inbound.add(hit);
       }
     }
@@ -129,9 +141,11 @@ export function lintVault(notes: LintNote[], topicSlugs: string[], today: string
     const pairs: [string, string][] = [['supersedes', 'superseded_by'], ['superseded_by', 'supersedes']];
     for (const [mine, theirs] of pairs) {
       for (const target of refs(n.frontmatter[mine])) {
-        const t = byPath.get(byKey.get(linkKey(target)) ?? '');
-        if (t && refs(t.frontmatter[theirs]).length === 0) {
-          add('supersedes_unpaired', `${n.path} ${mine} ${t.path}`);
+        for (const tp of resolve(target)) {
+          const t = byPath.get(tp);
+          if (t && refs(t.frontmatter[theirs]).length === 0) {
+            add('supersedes_unpaired', `${n.path} ${mine} ${t.path}`);
+          }
         }
       }
     }
@@ -157,6 +171,7 @@ export function lintVault(notes: LintNote[], topicSlugs: string[], today: string
 export function lintDeltaLine(prev: Partial<LintCounts> | undefined, cur: LintCounts): string {
   const parts: string[] = [];
   for (const k of Object.keys(cur) as LintKey[]) {
+    if (k === 'singleton_tags') continue; // hundreds in a real vault — report/UI only, noise in a weekly line
     const label = k.replace(/_/g, ' ');
     if (!prev) {
       if (cur[k] !== 0) parts.push(`${label} ${cur[k]}`);

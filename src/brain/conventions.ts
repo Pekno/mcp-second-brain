@@ -76,7 +76,7 @@ export const WIKILINK = /\[\[([^\]|#]+)(?:[#|][^\]]*)?\]\]/g;
 
 /** Normalize a wikilink target or note path to a comparable key: drop `.md`, unify slashes, lowercase. */
 export function linkKey(name: string): string {
-  return name.trim().replace(/\.md$/i, '').replace(/\\/g, '/').toLowerCase();
+  return name.normalize('NFC').trim().replace(/\.md$/i, '').replace(/\\/g, '/').toLowerCase();
 }
 
 // ── Agenda conventions ────────────────────────────────────────────────────────
@@ -109,7 +109,7 @@ export function ymd(v: unknown): { date: string; time?: string } | undefined {
 
 /** `obsolete`/`archived` are retired; `archive` is the known misspelling, accepted on read everywhere. */
 export function isRetiredStatus(status: unknown): boolean {
-  const s = String(status ?? '');
+  const s = String(status ?? '').trim().toLowerCase();
   return s === 'archived' || s === 'archive' || s === 'obsolete';
 }
 
@@ -136,7 +136,7 @@ export function extractAgendaItems(
   title: string,
 ): ExtractedAgendaItem[] {
   const status = String(frontmatter.status ?? '');
-  if (status === 'done' || isRetiredStatus(status)) return [];
+  if (/^(done|closed)$/i.test(status.trim()) || isRetiredStatus(status)) return [];
 
   const items: ExtractedAgendaItem[] = [];
   const due = ymd(frontmatter.due);
