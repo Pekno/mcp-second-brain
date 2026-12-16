@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { composeNote, noteBasename, normalizeTag, slugify, splitTags } from '../src/note.js';
+import { composeNote, folderTags, noteBasename, normalizeTag, slugify, splitTags } from '../src/note.js';
 
 describe('normalizeTag (parity with src/tags.ts)', () => {
   it('lowercases, strips accents, dashes runs', () => {
@@ -57,6 +57,11 @@ describe('composeNote', () => {
     tags: ['ai', 'python'],
   };
   const conv = { topicSlug: 'bookmarks/instagram', topicTags: ['bookmarks', 'instagram'] };
+
+  it('folderTags: one tag per folder level, canonical form', () => {
+    expect(folderTags('Bookmarks/Instagram')).toEqual(['bookmarks', 'instagram']);
+    expect(folderTags('Bookmarks/Web Articles/')).toEqual(['bookmarks', 'web-articles']);
+  });
 
   it('stamps the conventions frontmatter (domain, created, agent-generated, merged tags)', () => {
     const md = composeNote(reel, conv);

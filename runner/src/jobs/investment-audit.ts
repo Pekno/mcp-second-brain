@@ -4,7 +4,7 @@ import { stringify as yamlStringify } from 'yaml';
 import type { Job, JobResult } from './types.js';
 import { hasBrainMcp, runClaude, writeBrainMcpConfig } from '../claude.js';
 import type { ClaudeAuth, RunClaudeOptions } from '../claude.js';
-import { normalizeTag } from '../note.js';
+import { folderTags } from '../note.js';
 import { notify } from '../scheduler.js';
 import { composePortfolioJson } from '../portfolio.js';
 import type { RunnerDb, Snapshot } from '../db.js';
@@ -70,14 +70,14 @@ export function auditPushBody(summary: string, notePath: string): string {
 }
 
 /** Conventions frontmatter + the report body — mirror of note.ts composeNote for reports. */
-export function composeReportNote(report: string, date: string, topicSlug: string): string {
+export function composeReportNote(report: string, date: string, topicSlug: string, folder: string): string {
   const frontmatter = yamlStringify({
     domain: [topicSlug],
     type: 'report',
     status: 'active',
     created: date,
     'agent-generated': true,
-    tags: topicSlug.split('/').map(normalizeTag).filter(Boolean),
+    tags: folderTags(folder),
   }).trimEnd();
   return `---\n${frontmatter}\n---\n\n${report.trim()}\n`;
 }
@@ -181,7 +181,7 @@ export function investmentAuditJob(
       // Deliberate clobber: a same-day "Run now" replaces the day's report.
       const notePath = `${cfg.INVEST_VAULT_FOLDER}/${today}_audit.md`;
       try {
-        await vault.putNote(notePath, composeReportNote(report, today, cfg.INVEST_TOPIC_SLUG));
+        await vault.putNote(notePath, composeReportNote(report, today, cfg.INVEST_TOPIC_SLUG, cfg.INVEST_VAULT_FOLDER));
       } catch (e) {
         // Bare "fetch failed" here reads as if the whole audit died, when in fact the expensive
         // part succeeded and only the delivery failed. Name the endpoint and where the report is.

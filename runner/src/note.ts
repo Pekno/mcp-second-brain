@@ -24,6 +24,16 @@ export function normalizeTag(raw: string): string {
     .replace(/^[-/]+|[-/]+$/g, '');
 }
 
+/**
+ * Tags a runner note always carries, taken from the folder it lands in: `Bookmarks/Instagram` →
+ * `bookmarks`, `instagram`. The folder names the KIND of capture, so a later `Bookmarks/YouTube`
+ * or `Bookmarks/Articles` import gets `bookmarks` + its source, while the `domain` slug is free to
+ * name whichever topic routes the folder (its path, e.g. `projects/…`, would make poor tags).
+ */
+export function folderTags(folder: string): string[] {
+  return folder.split('/').map(normalizeTag).filter(Boolean);
+}
+
 /** Lowercase, keep alphanumerics, join the first few words with hyphens (port of the Python slugify). */
 export function slugify(text: string, maxWords = 7): string {
   const words = text.toLowerCase().match(/[a-z0-9]+/g) ?? [];

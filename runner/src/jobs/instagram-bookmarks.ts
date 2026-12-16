@@ -8,7 +8,7 @@ import type { Reel } from '../ig.js';
 import { transcribeVideo } from '../transcribe.js';
 import { runClaude } from '../claude.js';
 import type { ClaudeAuth } from '../claude.js';
-import { composeNote, noteBasename, splitTags } from '../note.js';
+import { composeNote, folderTags, noteBasename, splitTags } from '../note.js';
 import type { VaultClient } from '../vault.js';
 import type { RunnerConfig } from '../config.js';
 
@@ -100,8 +100,7 @@ export function instagramBookmarksJob(cfg: RunnerConfig, vault: VaultClient, aut
         },
         {
           topicSlug: cfg.TOPIC_SLUG,
-          // Canonical topic tags fall out of the slug path: bookmarks/instagram → both levels.
-          topicTags: cfg.TOPIC_SLUG.split('/').filter(Boolean),
+          topicTags: folderTags(cfg.VAULT_FOLDER),
         },
       ),
     );

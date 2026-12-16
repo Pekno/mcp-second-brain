@@ -168,10 +168,16 @@ describe('auditPushBody', () => {
 });
 
 describe('composeReportNote', () => {
-  it('stamps conventions frontmatter (domain, agent-generated, normalized tags)', () => {
-    const note = composeReportNote('# Resume executif\n\nRien a faire.', '2026-07-16', 'finance/investments');
+  it('stamps conventions frontmatter (domain from the topic, tags from the folder)', () => {
+    const note = composeReportNote(
+      '# Resume executif\n\nRien a faire.',
+      '2026-07-16',
+      'finance/investissement/audits',
+      'Finance/Investments',
+    );
     const [, fm, body] = note.split('---\n');
-    expect(fm).toContain('domain:\n  - finance/investments');
+    expect(fm).toContain('domain:\n  - finance/investissement/audits');
+    expect(fm).not.toContain('- audits\n'); // the slug no longer leaks into the tags
     expect(fm).toContain('agent-generated: true');
     expect(fm).toContain('type: report');
     expect(fm).toContain('- finance');
