@@ -23,6 +23,19 @@ import type { RunnerConfig } from '../config.js';
  * because the server's listFolder is non-recursive.
  */
 
+/**
+ * Fill the summarize template. Caption and transcript are untrusted reel text, wrapped in
+ * <caption>/<transcript> by the template: strip those tags from the data so it cannot close its
+ * own wrapper. One pass with a function replacer — `$&` in a caption stays literal, and a caption
+ * that contains `{{transcript}}` is not filled in turn.
+ */
+export function fillSummaryPrompt(template: string, caption: string, transcript: string): string {
+  const data = (s: string): string => s.replace(/<\/?(caption|transcript)>/gi, '');
+  return template.replace(/\{\{(caption|transcript)\}\}/g, (_m, key: string) =>
+    key === 'caption' ? data(caption) || '(none)' : data(transcript) || '(no speech detected)',
+  );
+}
+
 export function instagramBookmarksJob(cfg: RunnerConfig, vault: VaultClient, auth: ClaudeAuth): Job {
   const processedFile = path.join(cfg.STATE_DIR, 'processed.json');
   const stagingDir = path.join(cfg.STATE_DIR, 'staging');
@@ -49,10 +62,7 @@ export function instagramBookmarksJob(cfg: RunnerConfig, vault: VaultClient, aut
 
   async function processReel(reel: Reel, template: string): Promise<string> {
     const transcript = await transcribeVideo(reel.file, stagingDir, cfg.MODELS_DIR, cfg.WHISPER_MODEL);
-    const prompt = template
-      .replace('{{caption}}', reel.caption || '(none)')
-      .replace('{{transcript}}', transcript || '(no speech detected)');
-    const summary = await runClaude(prompt, cfg, auth);
+    const summary = await runClaude(fillSummaryPrompt(template, reel.caption, transcript), cfg, auth);
     const title = await deriveTitle(summary);
     const { body, tags } = splitTags(summary);
 

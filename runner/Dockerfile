@@ -19,13 +19,15 @@ ENV NODE_ENV=production
 WORKDIR /app
 # ffmpeg: reel audio extraction · python venv: instagrapi helper · gosu: drop root after
 # fixing volume ownership. The Claude Code CLI is a global npm package (subscription auth
-# comes from the dashboard-stored OAuth token at runtime, NEVER an API key).
+# comes from the dashboard-stored OAuth token at runtime, NEVER an API key). The CLI is PINNED:
+# src/claude.ts relies on --tools and --restricted behaving as tested on this version — bump it
+# on purpose, after re-running that check, not by a rebuild.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg python3 python3-venv gosu \
     && rm -rf /var/lib/apt/lists/* \
     && python3 -m venv /opt/venv \
     && /opt/venv/bin/pip install --no-cache-dir 'instagrapi>=2.8,<3' requests \
-    && npm install -g @anthropic-ai/claude-code
+    && npm install -g @anthropic-ai/claude-code@2.1.326
 ENV PYTHON_BIN=/opt/venv/bin/python
 COPY package.json ./
 COPY --from=builder /app/node_modules ./node_modules

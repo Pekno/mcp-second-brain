@@ -27,6 +27,12 @@ Produce today's daily briefing:
 3. Write a compact briefing in French: overdue items first, then today's (with times), then the days ahead. One line per item with its crucial context. If the agenda is empty, say so in one friendly line.
 Rules: never invent items; include no credentials or tokens; output ONLY the briefing text as plain text suitable for a phone push notification — no markdown headers, no preamble.`;
 
+/**
+ * The three READ tools the prompt uses. The run reads note text, so it holds no write tool (and,
+ * by runClaude's default, no built-in file tool): nothing a note says can make it change anything.
+ */
+export const BRIEFING_TOOLS = 'mcp__brain__get_agenda,mcp__brain__get_note,mcp__brain__get_related';
+
 export function dailyBriefingJob(cfg: RunnerConfig, auth: ClaudeAuth): Job {
   return {
     id: 'daily-briefing',
@@ -48,7 +54,7 @@ export function dailyBriefingJob(cfg: RunnerConfig, auth: ClaudeAuth): Job {
 
       const briefing = await runClaude(BRIEFING_PROMPT, cfg, auth, 300_000, {
         mcpConfigPath: await writeBrainMcpConfig(cfg),
-        allowedTools: 'mcp__brain__*',
+        allowedTools: BRIEFING_TOOLS,
       });
 
       const today = new Date().toISOString().slice(0, 10);

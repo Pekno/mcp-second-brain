@@ -3,7 +3,7 @@ import path from 'node:path';
 import { stringify as yamlStringify } from 'yaml';
 import type { Job, JobResult } from './types.js';
 import { hasBrainMcp, runClaude, writeBrainMcpConfig } from '../claude.js';
-import type { ClaudeAuth } from '../claude.js';
+import type { ClaudeAuth, RunClaudeOptions } from '../claude.js';
 import { normalizeTag } from '../note.js';
 import { notify } from '../scheduler.js';
 import { composePortfolioJson } from '../portfolio.js';
@@ -82,6 +82,24 @@ export function composeReportNote(report: string, date: string, topicSlug: strin
   return `---\n${frontmatter}\n---\n\n${report.trim()}\n`;
 }
 
+const AUDIT_TOOLS = 'Read,Write,Glob,WebSearch,WebFetch';
+
+/**
+ * The audit run's tool surface. It reads the open web, so its file tools are confined to the work
+ * dir (`restricted`): nothing it fetches can make it read the Claude/Instagram/brain token files
+ * that sit one level up on the state volume. Brain tools: lookup + watchlist upsert only.
+ */
+export function auditClaudeOptions(workDir: string, brainMcp?: string): RunClaudeOptions {
+  return {
+    cwd: workDir,
+    restricted: true,
+    tools: AUDIT_TOOLS,
+    mcpConfigPath: brainMcp,
+    allowedTools:
+      AUDIT_TOOLS + (brainMcp ? ',mcp__brain__lookup_instrument,mcp__brain__upsert_instrument' : ''),
+  };
+}
+
 export function investmentAuditJob(
   cfg: RunnerConfig,
   vault: VaultClient,
@@ -140,13 +158,7 @@ export function investmentAuditJob(
         log.warn('audit running without /mcp — set BRAIN_MCP_CLIENT_ID/SECRET/ISSUER to register pistes and keep watch notes');
       }
       // 30 min: agent-side web collection + analysis is by far the runner's longest run.
-      await runClaude(prompt, cfg, auth, 1_800_000, {
-        cwd: workDir,
-        mcpConfigPath: brainMcp,
-        allowedTools:
-          'Read,Write,Glob,WebSearch,WebFetch' +
-          (brainMcp ? ',mcp__brain__lookup_instrument,mcp__brain__upsert_instrument' : ''),
-      });
+      await runClaude(prompt, cfg, auth, 1_800_000, auditClaudeOptions(workDir, brainMcp));
 
       const today = now.toISOString().slice(0, 10);
       const dataRaw = await fs
