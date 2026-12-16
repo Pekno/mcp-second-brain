@@ -177,7 +177,7 @@ fallback collector.
 writes new files into the vault. For every `media/{code}.mp4` without a `media/{code}.jpg` it
 downloads the video, cuts one 480 px-wide still a third of the way in (ffmpeg/ffprobe), and
 uploads it. One file at a time, at most 60 per run (press again for the rest), idempotent
-(existing jpgs are skipped), per-file failures are reported as job items without stopping the run.
+(existing jpgs are skipped; codes that failed once are remembered in `STATE_DIR/stills-failed.json` and skipped on later runs, delete the file to retry), per-file failures are reported as job items without stopping the run.
 New reels get their still at import time (a failed still never fails the reel); this job backfills
 the reels imported before. The veille view of the web dashboard shows the stills.
 

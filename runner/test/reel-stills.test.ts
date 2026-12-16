@@ -48,6 +48,18 @@ describe('reel-stills (manual backfill)', () => {
     expect(r.message).toContain('1 left');
   });
 
+  it('remembers failed codes across runs so they stop blocking the rest, and ignores unsafe names', async () => {
+    const files = ['bad.mp4', 'ok1.mp4', 'ok2.mp4', '../evil.mp4', 'a b.mp4'];
+    const { job, put, got } = await setup(files, 2, 'still-bad');
+    const first = await job.run();
+    expect(first).toMatchObject({ ok: false, items: 1 }); // bad failed, ok1 written (cap 2)
+    expect(got.some((p) => p.includes('evil') || p.includes('a b'))).toBe(false);
+    const again = await job.run(); // same state dir: bad is skipped (the fake listing never shows new jpgs, so ok1 reruns)
+    expect(again).toMatchObject({ ok: true, items: 2 });
+    expect(again.message).toContain('1 skipped');
+    expect(put.at(-1)).toBe('Bookmarks/Instagram/media/ok2.jpg');
+  });
+
   it('is never armed by the scheduler, only by hand', async () => {
     const { job } = await setup([]);
     expect(job.manual).toBe(true);

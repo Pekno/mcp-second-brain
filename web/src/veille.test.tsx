@@ -44,6 +44,29 @@ describe('veille screen', () => {
     expect(screen.getByText('résumé tiré de la légende')).toBeTruthy();
   });
 
+  it('renders **bold** in the card description as <strong>, without asterisks', async () => {
+    stub([card({ description: 'Gagner du **temps** ici' })]);
+    const { container } = render(<VeilleScreen />);
+    await waitFor(() => screen.getByText('Titre A'));
+    const tile = screen.getByRole('button', { name: 'Titre A' });
+    expect(tile.querySelector('strong')?.textContent).toBe('temps');
+    expect(tile.textContent).not.toContain('*');
+    expect(container).toBeTruthy();
+  });
+
+  it('keeps paging when a filtered page is empty but has a next cursor', async () => {
+    const urls: string[] = [];
+    vi.stubGlobal('fetch', async (url: string) => {
+      urls.push(url);
+      if (url.includes('/counts')) return new Response(JSON.stringify({ total: 1, categories: { 'dev-tools': 1 } }));
+      const page = url.includes('cursor=c1') ? { cards: [card()], nextCursor: null } : { cards: [], nextCursor: 'c1' };
+      return new Response(JSON.stringify(page));
+    });
+    render(<VeilleScreen />);
+    await waitFor(() => expect(screen.getByText('Titre A')).toBeTruthy());
+    expect(urls.filter((u) => u.includes('/ui/api/veille?'))).toHaveLength(2);
+  });
+
   it('requests the video only when the detail opens, and never links a javascript: source', async () => {
     stub([card({ source: 'javascript:alert(1)', ideas: ['lien [x](javascript:alert(1)) et <script>y</script>'] })]);
     const { container } = render(<VeilleScreen />);

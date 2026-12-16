@@ -7,6 +7,7 @@ import {
   safeHttpUrl,
   useApi,
   type VeilleCard,
+  type VeillePage,
   type VeilleCategory,
   type VeilleCounts,
 } from '../api';
@@ -186,6 +187,13 @@ function Detail({ card, layoutId, onClose }: { card: VeilleCard; layoutId?: stri
   );
 }
 
+/** A filtered page can come back empty with more to read (the server's read budget ran out): keep paging until cards appear or the end. */
+async function pageWithCards(cursor: string | null, category: string | null): Promise<VeillePage> {
+  let page = await fetchVeille(cursor, category);
+  while (page.cards.length === 0 && page.nextCursor) page = await fetchVeille(page.nextCursor, category);
+  return page;
+}
+
 export function VeilleScreen() {
   const reduce = useReducedMotion();
   const { data: counts } = useApi<VeilleCounts>('/ui/api/veille/counts');
@@ -203,7 +211,7 @@ export function VeilleScreen() {
     let live = true;
     setLoading(true);
     setError(null);
-    fetchVeille(null, category).then(
+    pageWithCards(null, category).then(
       (p) => {
         if (!live) return;
         setCards(p.cards);
@@ -220,7 +228,7 @@ export function VeilleScreen() {
   const more = useCallback(() => {
     if (!cursor || loading) return;
     setLoading(true);
-    fetchVeille(cursor, category).then(
+    pageWithCards(cursor, category).then(
       (p) => {
         setCards((c) => [...c, ...p.cards]);
         setCursor(p.nextCursor);
