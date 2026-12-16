@@ -11,8 +11,7 @@
     "start": "node dist/src/index.js",
     "test": "vitest run",
     "test:watch": "vitest",
-    "migrate": "tsx scripts/migrate-flat-layout.ts",
-    "clean-reels": "tsx scripts/clean-reels.ts"
+    "migrate": "tsx scripts/migrate-flat-layout.ts"
   },
   "dependencies": {
     "@fugood/whisper.node": "^1.0.22",
