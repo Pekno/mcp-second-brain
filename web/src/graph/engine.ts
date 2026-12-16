@@ -167,6 +167,12 @@ export function matchNode(n: SimNode, q: string): boolean {
 }
 
 // Theme: deep green topics, mint local sources, peach external ones, terracotta for the locked.
+/** First visible node matching the query (Enter in the search box). */
+export function firstMatch(model: GraphModel, query: string, f: Filters): SimNode | null {
+  const q = query.trim().toLowerCase();
+  return q ? (model.nodes.find((n) => visible(n, f) && matchNode(n, q)) ?? null) : null;
+}
+
 export const COLORS = { topic: '#1d5a45', high: '#c8553d', local: '#4fbf86', external: '#f4a77c', tag: '#7f9a8d' } as const;
 export function colorFor(n: SimNode): string {
   if (n.type === 'topic') return n.high ? COLORS.high : COLORS.topic;
@@ -235,13 +241,14 @@ export class GraphEngine {
       this.cam.y += before.y - after.y;
     }, { passive: false });
     let down = false, moved = 0, last = { x: 0, y: 0 };
-    on(c, 'mousedown', (e: MouseEvent) => {
+    on(c, 'pointerdown', (e: PointerEvent) => {
+      c.setPointerCapture?.(e.pointerId);
       down = true;
       moved = 0;
       const r = c.getBoundingClientRect();
       last = { x: e.clientX - r.left, y: e.clientY - r.top };
     });
-    on(window, 'mousemove', (e: MouseEvent) => {
+    on(c, 'pointermove', (e: PointerEvent) => {
       const r = c.getBoundingClientRect();
       const ox = e.clientX - r.left, oy = e.clientY - r.top;
       if (down) {
@@ -258,7 +265,13 @@ export class GraphEngine {
         c.style.cursor = n ? 'pointer' : 'grab';
       }
     });
-    on(window, 'mouseup', (e: MouseEvent) => {
+    on(c, 'pointerleave', () => {
+      this.hover = null;
+    });
+    on(c, 'pointercancel', () => {
+      down = false;
+    });
+    on(c, 'pointerup', (e: PointerEvent) => {
       if (down && moved < 5) {
         const r = c.getBoundingClientRect();
         this.onSelect(this.hit(e.clientX - r.left, e.clientY - r.top)?.id ?? null);
@@ -373,7 +386,7 @@ export class GraphEngine {
       if (q && !(matchNode(a, q) && matchNode(b, q))) alpha *= 0.16;
       ctx.strokeStyle = `rgba(${col},${alpha})`;
       ctx.lineWidth = inc ? 2 : e.kind === 'parent' ? 1.4 : 1;
-      if (e.gated || !e.present) { ctx.setLineDash([5, 5]); ctx.lineDashOffset = -t * 18; }
+      if (e.gated || !e.present) { ctx.setLineDash([5, 5]); ctx.lineDashOffset = this.pulses ? -t * 18 : 0; }
       ctx.beginPath(); ctx.moveTo(sa.x, sa.y); ctx.lineTo(sb.x, sb.y); ctx.stroke(); ctx.setLineDash([]);
       if (this.pulses && e.kind !== 'tag' && !e.gated && e.present && alpha > 0.18) {
         const ph = (t * 0.26 + e.seed) % 1;

@@ -206,10 +206,12 @@ export function VeilleScreen() {
   const [selected, setSelected] = useState<string | null>(null);
   const [seen, setSeen] = useState(loadSeen);
   const opened = useRef(false);
+  const epoch = useRef(0); // bumps on every category change/unmount: older requests are abandoned
 
   // A new filter restarts the list; a response for a stale filter is dropped.
   useEffect(() => {
     let live = true;
+    epoch.current++;
     setLoading(true);
     setError(null);
     pageWithCards(null, category, () => live).then(
@@ -223,19 +225,23 @@ export function VeilleScreen() {
     );
     return () => {
       live = false;
+      epoch.current++;
     };
   }, [category]);
 
   const more = useCallback(() => {
     if (!cursor || loading) return;
     setLoading(true);
-    pageWithCards(cursor, category).then(
+    const mine = epoch.current;
+    const live = () => epoch.current === mine;
+    pageWithCards(cursor, category, live).then(
       (p) => {
+        if (!live()) return;
         setCards((c) => [...c, ...p.cards]);
         setCursor(p.nextCursor);
         setLoading(false);
       },
-      (e: Error) => (setError(e.message), setLoading(false)),
+      (e: Error) => live() && (setError(e.message), setLoading(false)),
     );
   }, [cursor, loading, category]);
 
@@ -284,7 +290,7 @@ export function VeilleScreen() {
       {error && <p role="alert">Veille indisponible ({error}).</p>}
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_14rem]">
         <div>
-          {!loading && !error && cards.length === 0 && <p className="glass-card p-6">Aucun reel à afficher.</p>}
+          {!loading && !error && !cursor && cards.length === 0 && <p className="glass-card p-6">Aucun reel à afficher.</p>}
           <Stagger className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-4">
             {cards.map((c) => (
               <Tile key={c.path} card={c} seen={seen.has(c.path)} hidden={selected === c.path} layoutId={selected === c.path ? undefined : id(c)} onOpen={() => open(c)} />

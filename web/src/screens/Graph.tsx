@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useReducedMotion } from 'motion/react';
 import { useApi, withScope, type AgendaView } from '../api';
-import { COLORS, DEFAULT_FILTERS, GraphEngine, buildModel, type Filters, type GraphJson, type Mode } from '../graph/engine';
+import { COLORS, DEFAULT_FILTERS, GraphEngine, buildModel, firstMatch, type Filters, type GraphJson, type Mode } from '../graph/engine';
 import { Panel } from '../graph/Panel';
 import { Card, Stagger, Title } from '../motion-kit';
 
@@ -18,7 +18,7 @@ function Dot({ color }: { color: string }) {
   return <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: color }} />;
 }
 
-function GraphView({ graph, agenda }: { graph: GraphJson; agenda: AgendaView | null }) {
+function GraphView({ graph, agenda, agendaError }: { graph: GraphJson; agenda: AgendaView | null; agendaError: string | null }) {
   const reduce = useReducedMotion();
   const model = useMemo(() => buildModel(graph), [graph]);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -51,12 +51,15 @@ function GraphView({ graph, agenda }: { graph: GraphJson; agenda: AgendaView | n
     <div className="grid gap-5 lg:grid-cols-[1fr_24rem]">
       <Card className="relative overflow-hidden">
         <div ref={wrap} className="relative h-[68vh] min-h-[480px]">
-          <canvas ref={canvas} aria-label="Graphe des sujets, sources et tags" className="absolute inset-0 block h-full w-full cursor-grab" />
+          <canvas ref={canvas} role="img" aria-label="Graphe des sujets, sources et tags" className="absolute inset-0 block h-full w-full cursor-grab touch-none" />
           <div className="absolute left-4 top-4 flex flex-col items-start gap-2">
             <input
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') setSelected(firstMatch(model, query, filters)?.id ?? null);
+              }}
               placeholder="Chercher un sujet, tag, source…"
               aria-label="Chercher dans le graphe"
               className="w-64 rounded-full border border-forest-900/15 bg-white/90 px-4 py-1.5 text-sm outline-none focus:border-forest-700"
@@ -86,7 +89,7 @@ function GraphView({ graph, agenda }: { graph: GraphJson; agenda: AgendaView | n
         </div>
       </Card>
       <Card className="max-h-[68vh] min-h-[480px] overflow-y-auto p-5">
-        <Panel model={model} selectedId={selected} agenda={agenda} onSelect={setSelected} />
+        <Panel model={model} selectedId={selected} agenda={agenda} agendaError={agendaError} onSelect={setSelected} />
       </Card>
     </div>
   );
@@ -94,7 +97,7 @@ function GraphView({ graph, agenda }: { graph: GraphJson; agenda: AgendaView | n
 
 export function GraphScreen() {
   const { data: graph, error } = useApi<GraphJson>(withScope('/ui/api/graph'));
-  const { data: agenda } = useApi<AgendaView>(withScope('/ui/api/agenda')); // the empty panel's default view; optional
+  const { data: agenda, error: agendaError } = useApi<AgendaView>(withScope('/ui/api/agenda')); // the empty panel's default view; optional
   return (
     <div className="space-y-6">
       <Title text="Le" accent="graph" />
@@ -102,7 +105,7 @@ export function GraphScreen() {
       {!graph && !error && <p className="text-forest-700">Chargement…</p>}
       {graph && (
         <Stagger>
-          <GraphView graph={graph} agenda={agenda} />
+          <GraphView graph={graph} agenda={agenda} agendaError={agendaError} />
         </Stagger>
       )}
     </div>

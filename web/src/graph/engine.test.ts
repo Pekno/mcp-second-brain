@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildModel, matchNode, visible, DEFAULT_FILTERS, type GraphJson } from './engine';
+import { buildModel, firstMatch, matchNode, visible, DEFAULT_FILTERS, type GraphJson } from './engine';
 
 const G: GraphJson = {
   nodes: [
@@ -61,5 +61,11 @@ describe('graph engine (pure parts)', () => {
     expect(lin['topic:a/b']!.x).toBe(-150);
     expect(lin['adapter:obsidian']!.x).toBe(150);
     expect(lin['tag:x-y']!.x).toBe(420);
+  });
+
+  it('firstMatch picks the first visible match; empty query or no match gives null', () => {
+    expect(firstMatch(m, 'beta', DEFAULT_FILTERS)?.id).toBe('topic:a/b');
+    expect(firstMatch(m, 'beta', { ...DEFAULT_FILTERS, high: false })).toBeNull();
+    expect(firstMatch(m, '  ', DEFAULT_FILTERS)).toBeNull();
   });
 });

@@ -215,7 +215,7 @@ Requirements: Node.js ≥ 20 (developed on 24). Native module `better-sqlite3` b
 ```bash
 cp .env.example .env      # fill in the adapters you have credentials for
 npm install
-npm test                  # 188 tests
+npm test                  # vitest run
 npm run build
 npm start                 # stdio transport (default)
 ```

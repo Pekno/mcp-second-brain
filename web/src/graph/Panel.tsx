@@ -51,6 +51,7 @@ function AgendaList({ items, model, onSelect }: { items: AgendaItem[]; model: Gr
       {items.map((it, i) => {
         const slug = it.domain[0];
         const target = slug && model.topicSlug[slug] ? model.topicSlug[slug] : null;
+        const label = ['due', 'remind', 'review'].includes(it.kind) ? it.text : `${it.text} — ${it.title}`;
         const when = (it.daysUntil < 0 ? `J+${-it.daysUntil}` : it.daysUntil === 0 ? 'aujourd’hui' : `dans ${it.daysUntil} j`) + (it.time ? ` · ${it.time}` : '');
         const external = model.byId[`adapter:${it.source}`]?.external ?? true;
         return (
@@ -59,10 +60,10 @@ function AgendaList({ items, model, onSelect }: { items: AgendaItem[]; model: Gr
             <div className="min-w-0 flex-1">
               {target ? (
                 <button type="button" onClick={() => onSelect(target.id)} className="text-left font-medium hover:underline">
-                  {it.text}{it.high ? ' 🔒' : ''}
+                  {label}{it.high ? ' 🔒' : ''}
                 </button>
               ) : (
-                <p className="font-medium">{it.text}{it.high ? ' 🔒' : ''}</p>
+                <p className="font-medium">{label}{it.high ? ' 🔒' : ''}</p>
               )}
               <Uri uri={it.uri} className="block text-xs" />
             </div>
@@ -224,7 +225,7 @@ function TagPanel({ node, model, onSelect }: { node: SimNode; model: GraphModel;
   );
 }
 
-function EmptyPanel({ agenda, model, onSelect }: { agenda: AgendaView | null; model: GraphModel; onSelect: (id: string) => void }) {
+export function EmptyPanel({ agenda, agendaError, model, onSelect }: { agenda: AgendaView | null; agendaError?: string | null; model: GraphModel; onSelect: (id: string) => void }) {
   const groups: Array<[string, AgendaItem[]]> = agenda
     ? [
         ['En retard', agenda.items.filter((i) => i.daysUntil < 0)],
@@ -235,13 +236,18 @@ function EmptyPanel({ agenda, model, onSelect }: { agenda: AgendaView | null; mo
   return (
     <div>
       <h2 className="text-2xl font-semibold">À suivre</h2>
-      {!agenda && <p className="mt-3 text-sm text-forest-700">Chargement de l’agenda…</p>}
+      {agendaError && <p role="alert" className="mt-3 text-sm">Agenda indisponible ({agendaError}).</p>}
+      {!agenda && !agendaError && <p className="mt-3 text-sm text-forest-700">Chargement de l’agenda…</p>}
+      {agenda && <p className={`${label} mt-2`}>Agenda · {agenda.horizonDays} prochains jours</p>}
       {groups.filter(([, v]) => v.length).map(([title, v]) => (
         <Section key={title} title={`${title} · ${v.length}`}>
           <AgendaList items={v} model={model} onSelect={onSelect} />
         </Section>
       ))}
       {agenda && agenda.items.length === 0 && <p className="mt-3 text-sm text-forest-950/70">Rien de prévu.</p>}
+      {agenda?.warnings.map((w) => (
+        <p key={w} className="mt-3 text-xs text-forest-950/60">⚠ {w}</p>
+      ))}
       <p className="mt-6 border-t border-forest-900/10 pt-3 text-sm text-forest-950/60">
         Cliquez sur un nœud pour l’ouvrir. Un sujet révèle sa persona, son routage, ses tags, ses sous-sujets et les fichiers de chaque source.
       </p>
@@ -249,9 +255,9 @@ function EmptyPanel({ agenda, model, onSelect }: { agenda: AgendaView | null; mo
   );
 }
 
-export function Panel({ model, selectedId, agenda, onSelect }: { model: GraphModel; selectedId: string | null; agenda: AgendaView | null; onSelect: (id: string) => void }) {
+export function Panel({ model, selectedId, agenda, agendaError = null, onSelect }: { model: GraphModel; selectedId: string | null; agenda: AgendaView | null; agendaError?: string | null; onSelect: (id: string) => void }) {
   const node = selectedId ? model.byId[selectedId] : undefined;
-  if (!node) return <EmptyPanel agenda={agenda} model={model} onSelect={onSelect} />;
+  if (!node) return <EmptyPanel agenda={agenda} agendaError={agendaError} model={model} onSelect={onSelect} />;
   if (node.type === 'topic') return <TopicPanel key={node.id} node={node} model={model} agenda={agenda?.items ?? []} onSelect={onSelect} />;
   if (node.type === 'adapter') return <AdapterPanel node={node} model={model} onSelect={onSelect} />;
   return <TagPanel node={node} model={model} onSelect={onSelect} />;

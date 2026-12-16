@@ -1,8 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
-import { TopicPanel, agendaItemsFor } from './Panel';
+import { EmptyPanel, TopicPanel, agendaItemsFor } from './Panel';
 import { buildModel } from './engine';
-import type { AgendaItem } from '../api';
+import type { AgendaItem, AgendaView } from '../api';
 
 const model = buildModel({ nodes: [{ id: 'topic:a', type: 'topic', label: 'Alpha', slug: 'a' }], edges: [] }, () => 0.5);
 const topic = {
@@ -32,5 +32,22 @@ describe('graph drill-down', () => {
     const items = [it(['a']), it(['a/b']), it(['ab']), it([])];
     expect(agendaItemsFor(items, 'a')).toHaveLength(2);
     expect(agendaItemsFor(items, null)).toHaveLength(4);
+  });
+});
+
+describe('empty panel', () => {
+  const view = (o: Partial<AgendaView> = {}): AgendaView => ({ today: '2026-06-13', horizonDays: 7, warnings: ['github off'], items: [], ...o });
+  it('shows an agenda error instead of loading forever', () => {
+    render(<EmptyPanel agenda={null} agendaError="/ui/api/agenda: 500" model={model} onSelect={() => {}} />);
+    expect(screen.getByRole('alert').textContent).toContain('500');
+    expect(screen.queryByText(/Chargement/)).toBeNull();
+  });
+  it('shows the horizon caption, warnings and "text — title" for task kinds', () => {
+    const item = (kind: AgendaItem['kind']) => ({ title: 'Note T', text: `Texte ${kind}`, kind, date: '2026-06-13', uri: 'n.md', domain: [], source: 'obsidian', daysUntil: 0, high: false }) as AgendaItem;
+    render(<EmptyPanel agenda={view({ items: [item('task'), item('due')] })} model={model} onSelect={() => {}} />);
+    expect(screen.getByText(/7 prochains jours/)).toBeTruthy();
+    expect(screen.getByText('⚠ github off')).toBeTruthy();
+    expect(screen.getByText('Texte task — Note T')).toBeTruthy();
+    expect(screen.getByText('Texte due')).toBeTruthy();
   });
 });

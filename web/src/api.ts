@@ -26,8 +26,17 @@ export interface AgendaView {
   warnings: string[];
 }
 
+/** Session expired: reload so the shell bounces through the IdP. At most once per 10 s, or a dead IdP would loop. */
+export function reloadForSignIn(): void {
+  const last = Number(sessionStorage.getItem('sb-reload') ?? 0);
+  if (Date.now() - last < 10_000) return;
+  sessionStorage.setItem('sb-reload', String(Date.now()));
+  window.location.reload();
+}
+
 async function getJson<T>(path: string): Promise<T> {
   const res = await fetch(path, { credentials: 'same-origin' });
+  if (res.status === 401) reloadForSignIn();
   if (!res.ok) throw new Error(`${path}: ${res.status}`);
   return (await res.json()) as T;
 }
