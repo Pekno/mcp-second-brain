@@ -172,8 +172,11 @@ export interface Agendable extends Adapter {
  * pretending a video is a note.
  */
 export interface MediaReadable extends Adapter {
-  /** The raw bytes of the file at `path`; throws an Error whose message contains 'not found' when absent. */
-  readMedia(path: string): Promise<Uint8Array>;
+  /**
+   * The file at `path`, as bytes or a stream (a stream keeps big videos out of memory); throws an Error
+   * whose message contains 'not found' when absent.
+   */
+  readMedia(path: string): Promise<ReadableStream<Uint8Array> | Uint8Array>;
 }
 
 // ── Structural capability guards — branch on capability, never on id ──────────

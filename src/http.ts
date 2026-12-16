@@ -257,15 +257,23 @@ async function handle(
       }
       res.caller = 'ui-session';
       res.scope = scopeLabel(session.roots);
+      let vaultPath: string;
+      try {
+        vaultPath = decodeURIComponent(rawPath.slice('/ui/media/'.length));
+      } catch {
+        sendJson(res, 400, { error: 'bad_request' });
+        return;
+      }
       try {
         const mctx = scopeContext(ctx, session.roots);
-        const target = mediaTarget(mctx, decodeURIComponent(rawPath.slice('/ui/media/'.length)));
+        const target = mediaTarget(mctx, vaultPath);
         const cached = await mediaCache.ensure(target.path, () => readVaultMedia(mctx, target.path));
         sendMedia(res, cached.file, cached.size, target.type, req.headers.range);
       } catch (e) {
-        const code = e instanceof BrainError ? e.code : 'bad_request';
+        const code = e instanceof BrainError ? e.code : 'upstream_error'; // not a refusal: the vault failed
+        if (!(e instanceof BrainError)) log.warn('media fetch failed', { error: (e as Error).message });
         if (res.headersSent) res.end();
-        else sendJson(res, code === 'not_found' ? 404 : code === 'adapter_unavailable' ? 503 : 400, { error: code });
+        else sendJson(res, !(e instanceof BrainError) ? 502 : code === 'not_found' ? 404 : code === 'adapter_unavailable' ? 503 : 400, { error: code });
       }
       return;
     }

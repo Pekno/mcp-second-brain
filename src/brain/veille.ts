@@ -191,13 +191,25 @@ export interface VeilleCounts {
 }
 
 const COUNTS_TTL_MS = 10 * 60_000;
-// Keyed by store like healthView: a scoped view builds a fresh store per request, so only unscoped hits.
-const countsCache = new WeakMap<object, { at: number; counts: VeilleCounts }>();
+// Per effective scope (a scoped view builds a fresh store per request, so the store can't be the key).
+// Hung off the shared config object so independent contexts (tests) never share entries. The
+// in-flight promise is cached too: concurrent cold calls do one read pass.
+const countsCache = new WeakMap<object, Map<string, { at: number; counts: Promise<VeilleCounts> }>>();
 
-export async function veilleCounts(ctx: ServerContext): Promise<VeilleCounts> {
+export function veilleCounts(ctx: ServerContext): Promise<VeilleCounts> {
   const at = Date.parse(ctx.now());
-  const hit = countsCache.get(ctx.store);
+  const byScope = countsCache.get(ctx.config) ?? new Map();
+  countsCache.set(ctx.config, byScope);
+  const key = ctx.scope?.join(',') ?? '*';
+  const hit = byScope.get(key);
   if (hit && at - hit.at < COUNTS_TTL_MS) return hit.counts;
+  const counts = countAll(ctx);
+  byScope.set(key, { at, counts });
+  counts.catch(() => byScope.delete(key)); // a failed pass is not cached
+  return counts;
+}
+
+async function countAll(ctx: ServerContext): Promise<VeilleCounts> {
   const counts: VeilleCounts = { total: 0, categories: Object.fromEntries(VEILLE_CATEGORIES.map((c) => [c, 0])) };
   const listing = await listFiles(ctx);
   if (listing) {
@@ -209,7 +221,6 @@ export async function veilleCounts(ctx: ServerContext): Promise<VeilleCounts> {
       counts.categories[p.category]!++;
     }
   }
-  countsCache.set(ctx.store, { at, counts });
   return counts;
 }
 
@@ -227,6 +238,13 @@ export function mediaTarget(
   } catch (e) {
     throw e instanceof BrainError ? e : new BrainError('invalid_path', (e as Error).message);
   }
+  // Only the veille topic's own media folder, flat: never the rest of the vault. The scoped store
+  // has no such topic for a session scoped away from it, so that session misses.
+  const folder = ctx.store.getTopic(VEILLE_TOPIC) ? ctx.store.folderForTopic(VEILLE_TOPIC) : undefined;
+  const prefix = folder ? `${folder.replace(/\/+$/, '')}/media/` : undefined;
+  if (!prefix || !path.startsWith(prefix) || path.slice(prefix.length).includes('/')) {
+    throw new BrainError('invalid_path', 'Only reel media is served');
+  }
   const ext = path.slice(path.lastIndexOf('.')); // case-sensitive on purpose: .JPG/.MD are refused
   const type = ext === '.jpg' ? 'image/jpeg' : ext === '.mp4' ? 'video/mp4' : null;
   if (!type) throw new BrainError('unsupported_media', 'Only .jpg and .mp4 are served');
@@ -234,7 +252,7 @@ export function mediaTarget(
 }
 
 /** The bytes of an already authorised media path (`mediaTarget`), via the `MediaReadable` capability. */
-export async function readVaultMedia(ctx: ServerContext, path: string): Promise<Uint8Array> {
+export async function readVaultMedia(ctx: ServerContext, path: string): Promise<ReadableStream<Uint8Array> | Uint8Array> {
   const media = ctx.registry.mediaReadable('obsidian');
   if (!media) throw new BrainError('adapter_unavailable', 'No media source configured');
   try {

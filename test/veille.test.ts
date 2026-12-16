@@ -27,6 +27,7 @@ class MediaVault extends FakeVault {
   }
   async readMedia(p: string): Promise<Uint8Array> {
     this.mediaReads++;
+    if (p.endsWith('boom.jpg')) throw new Error('Obsidian media read failed (500)');
     const f = this.files.get(p);
     if (!f) throw new Error(`Media not found: ${p}`);
     return f;
@@ -92,6 +93,21 @@ describe('veillePage', () => {
     expect(fin.cards.map((c) => c.title)).toEqual(['N5', 'N3', 'N1']);
   });
 
+  it('concurrent cold counts share one read pass; a scoped key is cached apart', async () => {
+    const { ctx, base, vault } = setup({
+      [`${FOLDER}/2026-12-02_a.md`]: reel({ source: 'https://i/a' }),
+      [`${FOLDER}/2026-12-03_b.md`]: reel({ source: 'https://i/b' }),
+    });
+    const [a, b] = await Promise.all([veilleCounts(ctx), veilleCounts(ctx)]);
+    expect(a).toBe(b);
+    expect(vault.reads).toBe(2);
+    const scoped = scopeContext(base, ['projects']);
+    await veilleCounts(scoped);
+    expect(vault.reads).toBe(4); // its own key
+    await veilleCounts(scopeContext(base, ['projects'])); // a fresh scoped view per request still hits
+    expect(vault.reads).toBe(4);
+  });
+
   it('a scoped-out topic returns an empty page without reading anything', async () => {
     const { ctx, vault } = setup({ [`${FOLDER}/2026-12-01_a.md`]: reel() }, true);
     expect(await veillePage(ctx)).toEqual({ cards: [], nextCursor: null });
@@ -136,6 +152,18 @@ describe('media cache', () => {
     clock += 5000;
     await get('b.mp4');
     expect(fetched).toBe(3); // stale → refetch
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('streams a web body to disk and removes the .part file when the stream fails', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mcache-'));
+    const cache = createMediaCache({ dir });
+    const ok = new ReadableStream<Uint8Array>({ start(c) { c.enqueue(new Uint8Array(10)); c.close(); } });
+    expect((await cache.ensure('s.mp4', async () => ok)).size).toBe(10);
+    const bad = new ReadableStream<Uint8Array>({ start(c) { c.enqueue(new Uint8Array(5)); c.error(new Error('boom')); } });
+    await expect(cache.ensure('t.mp4', async () => bad)).rejects.toThrow('boom');
+    expect(readdirSync(dir).filter((f) => f.endsWith('.part'))).toEqual([]);
+    expect(readdirSync(dir)).toHaveLength(1);
     rmSync(dir, { recursive: true, force: true });
   });
 });
@@ -192,7 +220,7 @@ describe('/ui/media and /ui/api/veille over http', () => {
     const bad = [
       `/ui/media/${FOLDER}/../../_Private/secret.jpg`, `/ui/media/%2e%2e/etc/x.jpg`, `/ui/media/Bookmarks%2F..%2F_Private%2Fsecret.jpg`,
       '/ui/media/_Private/secret.jpg', `/ui/media/${FOLDER}/media/abc.mp4.md`, '/ui/media/Other/x.md', '/ui/media/Other/X.MD',
-      `/ui/media/${FOLDER}/media/up.JPG`, '/ui/media/%00.jpg',
+      `/ui/media/${FOLDER}/media/up.JPG`, '/ui/media/%00.jpg', '/ui/media/Other/pic.jpg', `/ui/media/${FOLDER}/other/x.jpg`, `/ui/media/${FOLDER}/media/sub/x.jpg`,
     ];
     for (const p of bad) {
       const r = await raw(p, { cookie });
@@ -225,6 +253,7 @@ describe('/ui/media and /ui/api/veille over http', () => {
     expect(bad.headers['content-range']).toBe('bytes */100');
     expect(vault.mediaReads).toBe(1);
     expect((await raw(`/ui/media/${FOLDER}/media/nope.jpg`, { cookie })).status).toBe(404);
+    expect((await raw(`/ui/media/${FOLDER}/media/boom.jpg`, { cookie })).status).toBe(502); // vault failure, not a refusal
     expect((await raw(`/ui/media/${FOLDER}/media/abc.jpg`, { cookie })).headers['content-type']).toBe('image/jpeg');
   });
 

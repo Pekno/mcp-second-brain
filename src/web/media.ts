@@ -1,8 +1,10 @@
-import { createReadStream } from 'node:fs';
+import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdir, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream';
+import { pipeline as pipelineP } from 'node:stream/promises';
+import { Readable } from 'node:stream';
 import type { ServerResponse } from 'node:http';
 
 /**
@@ -20,7 +22,7 @@ export interface MediaCacheOptions {
 
 export interface MediaCache {
   /** Path of the cached file for `vaultPath`, fetching through `fetch` when missing or stale. */
-  ensure(vaultPath: string, fetch: () => Promise<Uint8Array>): Promise<{ file: string; size: number }>;
+  ensure(vaultPath: string, fetch: () => Promise<ReadableStream<Uint8Array> | Uint8Array>): Promise<{ file: string; size: number }>;
 }
 
 export function createMediaCache(opts: MediaCacheOptions): MediaCache {
@@ -49,7 +51,7 @@ export function createMediaCache(opts: MediaCacheOptions): MediaCache {
     }
   }
 
-  async function load(vaultPath: string, fetch: () => Promise<Uint8Array>) {
+  async function load(vaultPath: string, fetch: () => Promise<ReadableStream<Uint8Array> | Uint8Array>) {
     const file = join(opts.dir, createHash('sha256').update(vaultPath).digest('hex') + vaultPath.slice(vaultPath.lastIndexOf('.')));
     const s = await stat(file).catch(() => null);
     if (s) {
@@ -57,14 +59,21 @@ export function createMediaCache(opts: MediaCacheOptions): MediaCache {
       const age = at !== undefined ? now() - at : Date.now() - s.mtimeMs;
       if (age < ttlMs) return { file, size: s.size };
     }
-    const bytes = await fetch();
+    const body = await fetch();
     await mkdir(opts.dir, { recursive: true });
     const part = `${file}.part`;
-    await writeFile(part, bytes);
-    await rename(part, file);
+    try {
+      // A stream goes to disk as it arrives (a 40 MB video is never held whole in memory).
+      if (body instanceof Uint8Array) await writeFile(part, body);
+      else await pipelineP(Readable.fromWeb(body as import('node:stream/web').ReadableStream), createWriteStream(part));
+      await rename(part, file);
+    } catch (e) {
+      await rm(part, { force: true });
+      throw e;
+    }
     fetchedAt.set(file, now());
     await evict(file).catch(() => undefined);
-    return { file, size: bytes.byteLength };
+    return { file, size: (await stat(file)).size };
   }
 
   return {
