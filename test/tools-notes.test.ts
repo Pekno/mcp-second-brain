@@ -231,7 +231,7 @@ describe('splitter edge cases', () => {
   it('handles CRLF notes and keeps the original text', () => {
     const crlf = '# A\r\nx\r\n## B ##\r\ny\r\n# C\r\nz';
     expect(noteOutline(crlf).map((e) => e.heading)).toEqual(['A', 'B', 'C']);
-    expect(noteSection(crlf, 'b')).toBe('## B ##\r\ny\r');
+    expect(noteSection(crlf, 'b')).toBe('## B ##\r\ny');
     expect(noteSection('```\r\n# no\r\n```\r\n# yes\r\n', 'yes')).toBe('# yes\r\n');
   });
   it('empty wanted heading is not found', () => {

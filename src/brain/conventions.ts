@@ -183,7 +183,7 @@ function splitSections(body: string): Section[] {
   });
   // chars overlap: a parent's size includes its children
   const mk = (level: number, heading: string, from: number, to: number): Section => {
-    const text = lines.slice(from, to).join('\n');
+    const text = lines.slice(from, to).join('\n').replace(/\r$/, ''); // a CRLF block must not end on a lone \r
     return { level, heading, chars: text.length, text };
   };
   const out: Section[] = [];
