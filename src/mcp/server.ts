@@ -18,6 +18,9 @@ import { portfolioTools } from './tools/portfolio.js';
 import { registerPrompts } from './prompts.js';
 import type { ToolFactory } from './tools/types.js';
 import { log } from '../brain/logging.js';
+import { MemoryIndex } from '../brain/memory/index.js';
+import { TransformersEmbedder } from '../brain/memory/embedder.js';
+import { rebuildIndex } from '../brain/memory/sync.js';
 
 /** All tool factories the server exposes. Milestones append here. */
 export const TOOL_FACTORIES: ToolFactory[] = [
@@ -34,9 +37,20 @@ export function buildContext(loaded: LoadedConfig): ServerContext {
   const { config, available } = loaded;
   const registry = new AdapterRegistry();
 
+  // Opened once here (the http transport builds a server per request, but one context): the index
+  // and the lazily loaded model must outlive every request.
+  const memory =
+    config.MEMORY_SEARCH && available.obsidian
+      ? { index: new MemoryIndex(join(config.DATA_DIR, 'memory.db')), embedder: new TransformersEmbedder() }
+      : undefined;
   if (available.obsidian) {
     registry.register(
-      new ObsidianAdapter({ baseUrl: config.OBSIDIAN_API_URL!, apiKey: config.OBSIDIAN_API_KEY!, now: isoNow }),
+      new ObsidianAdapter({
+        baseUrl: config.OBSIDIAN_API_URL!,
+        apiKey: config.OBSIDIAN_API_KEY!,
+        now: isoNow,
+        ...memory,
+      }),
     );
   }
   if (available.paperless) {
@@ -65,7 +79,12 @@ export function buildContext(loaded: LoadedConfig): ServerContext {
   }
 
   const store = new TopicStore(join(config.DATA_DIR, 'topics.db'), registry);
-  return { config, registry, store, now: isoNow };
+  const ctx: ServerContext = { config, registry, store, now: isoNow, ...(memory ? { memory } : {}) };
+  // First run (empty index): fill it in the background; search degrades to the plugin until it is done.
+  if (memory && memory.index.count() === 0) {
+    void rebuildIndex(ctx).catch((e: unknown) => log.error('vault index build failed', { error: (e as Error).message }));
+  }
+  return ctx;
 }
 
 const ROUTES_WHEN_MAX = 120;

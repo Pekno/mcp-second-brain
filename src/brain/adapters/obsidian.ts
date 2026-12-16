@@ -15,7 +15,10 @@ import {
   type AgendaEntry,
   type AgendaScope,
 } from './types.js';
-import { parseNote, serializeNote, extractAgendaItems, isStale, WIKILINK, linkKey } from '../conventions.js';
+import { parseNote, serializeNote, extractAgendaItems, isStale, noteSection, WIKILINK, linkKey } from '../conventions.js';
+import type { MemoryIndex } from '../memory/index.js';
+import type { Embedder } from '../memory/embedder.js';
+import { hybridSearch } from '../memory/search.js';
 import { isSafeVaultPath } from '../security.js';
 import { redact } from '../gates.js';
 
@@ -54,6 +57,12 @@ export interface ObsidianAdapterOptions {
   fetchImpl?: FetchLike;
   /** ISO clock used to date-stamp staleness (`valid_until`) on search hits. Defaults to the wall clock. */
   now?: () => string;
+  /**
+   * Optional keyword + semantic index of the vault, used as search backend (never a separate source):
+   * hits are still vault notes, verified against the vault on read. Absent or empty = plugin search only.
+   */
+  index?: MemoryIndex;
+  embedder?: Embedder;
 }
 
 interface SimpleSearchMatch {
@@ -79,8 +88,12 @@ export class ObsidianAdapter
   private readonly dispatcher?: Agent;
   private readonly fetchImpl: FetchLike;
   private readonly now: () => string;
+  private readonly index?: MemoryIndex;
+  private readonly embedder?: Embedder;
 
   constructor(opts: ObsidianAdapterOptions) {
+    this.index = opts.index;
+    this.embedder = opts.embedder;
     this.baseUrl = opts.baseUrl.replace(/\/+$/, '');
     this.apiKey = opts.apiKey;
     this.now = opts.now ?? (() => new Date().toISOString());
@@ -255,15 +268,42 @@ export class ObsidianAdapter
       return tag ? noteTags((await readOnce(filename))?.frontmatter ?? {}).includes(tag) : false;
     };
 
+    // With a populated index, candidates come from the hybrid recall (plugin list fused in) and each
+    // is verified against the vault below; otherwise the plugin's results go through untouched.
+    const indexed = this.index && this.index.count() > 0 ? this.index : undefined;
+    const headings = new Map<string, string>();
+    let candidates = results;
+    if (indexed) {
+      const fused = await hybridSearch({
+        index: indexed,
+        embedder: this.embedder,
+        query,
+        filter: { folder, tag },
+        plugin: results.map((r) => r.filename),
+        limit,
+      });
+      const byName = new Map(results.map((r) => [r.filename, r]));
+      candidates = fused.map((c) => {
+        headings.set(c.path, c.heading);
+        return { ...byName.get(c.path), filename: c.path, score: c.score };
+      });
+    }
+
     const scoped = (
-      await Promise.all(results.map(async (r) => ((await inScope(r.filename)) ? r : null)))
+      await Promise.all(candidates.map(async (r) => ((await inScope(r.filename)) ? r : null)))
     ).filter((r): r is SimpleSearchMatch => r !== null);
 
     // Mark stale hits (retired status, expired valid_until, superseded). At most `limit` reads, minus
     // those already made for the tag check; an unreadable note simply isn't marked.
     const today = new Date(this.now()).toLocaleDateString('en-CA');
-    const page = scoped.slice(0, limit);
-    const notes = await Promise.all(page.map((r) => readOnce(r.filename)));
+    let page = scoped.slice(0, limit);
+    let notes = await Promise.all(page.map((r) => readOnce(r.filename)));
+    if (indexed) {
+      // verify on read: a note that vanished since indexing is dropped
+      const alive = page.map((_, i) => notes[i] != null);
+      page = page.filter((_, i) => alive[i]);
+      notes = notes.filter((_, i) => alive[i]);
+    }
 
     return page.map((r, i) => {
       const fm = notes[i]?.frontmatter;
@@ -271,10 +311,15 @@ export class ObsidianAdapter
       const raw: unknown = stale ? fm.superseded_by : undefined;
       const first = Array.isArray(raw) ? raw[0] : raw;
       const by = typeof first === 'string' || typeof first === 'number' ? redact(String(first).trim()) : '';
-      const excerpt = (r.matches ?? [])
-        .map((m) => m.context?.trim())
-        .filter(Boolean)
-        .join(' … ');
+      const note = notes[i];
+      // Indexed hits quote the vault's CURRENT text (the matched section), never the index's copy.
+      const section = note && indexed ? (noteSection(note.body, headings.get(r.filename) ?? '') ?? note.body) : '';
+      const excerpt = indexed
+        ? section.replace(/\s+/g, ' ').trim().slice(0, 200)
+        : (r.matches ?? [])
+            .map((m) => m.context?.trim())
+            .filter(Boolean)
+            .join(' … ');
       return {
         source: this.id,
         title: r.filename.replace(/\.md$/, '').split('/').pop() ?? r.filename,
