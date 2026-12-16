@@ -28,7 +28,8 @@ export class VaultClient {
       .filter((s) => s !== '')
       .map(encodeURIComponent)
       .join('/');
-    return `${this.baseUrl.replace(/\/$/, '')}/vault/${encoded}${trailingSlash ? '/' : ''}`;
+    // The root folder is `/vault/` itself: a second slash makes the plugin answer 400.
+    return `${this.baseUrl.replace(/\/$/, '')}/vault/${encoded}${trailingSlash && encoded ? '/' : ''}`;
   }
 
   private headers(extra?: Record<string, string>): Record<string, string> {
