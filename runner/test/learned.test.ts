@@ -94,7 +94,8 @@ describe('applyOps rules', () => {
       m,
     );
     expect(r.counts).toMatchObject({ created: 1, dropped: 1 });
-    expect(r.dropped[0]!.reason).toMatch(/quote not found/);
+    expect(r.dropped[0]!.reason).toBe('no verified evidence');
+    expect(r.evidenceDropped).toEqual(['quote not found in Cuisine/new.md']);
   });
 
   it('drops an op citing a path outside this run, an unknown id, or an unusable quote', () => {
@@ -166,6 +167,38 @@ describe('applyOps rules', () => {
       today: TODAY, material: new Map(Object.entries(m)), notes,
     });
     expect(r2.learned.observations.at(-1)!.id).toBe('O4');
+  });
+});
+
+describe('evidence-level drops', () => {
+  const m = { 'Cuisine/new.md': 'vraiment pas de coriandre', 'We[ird].md': 'vraiment pas de coriandre' };
+  it('keeps an op when one entry verifies and discards only the failing entries', () => {
+    const r = run(
+      [{ op: 'reinforce', id: 'O3', evidence: [{ path: 'Cuisine/new.md', quote: 'vraiment pas' }, { path: 'Cuisine/new.md', quote: 'jamais écrit' }] }],
+      m,
+    );
+    expect(r.counts).toMatchObject({ reinforced: 1, dropped: 0 });
+    expect(r.evidenceDropped).toHaveLength(1);
+    expect(r.learned.observations.find((o) => o.id === 'O3')!.evidence).toHaveLength(2);
+  });
+  it('a create or refine with no verified entry is dropped', () => {
+    const bad = [{ path: 'Cuisine/new.md', quote: 'nope' }];
+    const r = run([{ op: 'create', text: 'x', evidence: bad }, { op: 'refine', id: 'O3', text: 'y', evidence: bad }], m);
+    expect(r.counts.dropped).toBe(2);
+  });
+  it('rejects a path with [, ] or | as a dropped entry', () => {
+    const r = run([{ op: 'create', text: 'x', evidence: [{ path: 'We[ird].md', quote: 'vraiment pas' }] }], m);
+    expect(r.counts.dropped).toBe(1);
+    expect(r.evidenceDropped[0]).toMatch(/cannot be linked/);
+    const ok = run([{ op: 'create', text: 'x', evidence: [{ path: 'We[ird].md', quote: 'vraiment pas' }, { path: 'Cuisine/new.md', quote: 'vraiment pas' }] }], m);
+    expect(renderLearned(ok.learned)).not.toContain('We[ird]');
+    expect(parseLearned(renderLearned(ok.learned)).observations).toHaveLength(3);
+  });
+  it('cuts long observation text without splitting a surrogate pair', () => {
+    const r = run([{ op: 'create', text: `${'a'.repeat(399)}😀tail`, evidence: [{ path: 'Cuisine/new.md', quote: 'vraiment pas' }] }], m);
+    const text = r.learned.observations.at(-1)!.text;
+    expect(text.endsWith('😀')).toBe(true);
+    expect(Array.from(text)).toHaveLength(400);
   });
 });
 

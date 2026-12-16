@@ -6,7 +6,7 @@ import { consolidate, firstJsonObject, memoryConsolidateJobs } from '../src/jobs
 import { BrainToolError } from '../src/brain-client.js';
 import { loadConfig } from '../src/config.js';
 import { ClaudeAuth } from '../src/claude.js';
-import { parseLearned } from '../src/learned.js';
+import { parseLearned, renderLearned } from '../src/learned.js';
 
 interface FakeNote {
   frontmatter: Record<string, unknown>;
@@ -152,20 +152,75 @@ describe('memory-consolidate', () => {
     expect(parseLearned(notes.get('Cuisine/Cuisine — learned.md')!.body).observations[0]!.evidence).toHaveLength(2);
   });
 
-  it('create_note raising target_exists (note not yet listed) falls back to update_note', async () => {
-    const notes = new Map([['Cuisine/l1.md', lesson('preference', 'pas de coriandre')]]);
+  it('target_exists on an unlisted learned note merges into it: earlier and hand-edited observations survive', async () => {
+    const existing = renderLearned({
+      label: 'Cuisine',
+      observations: [{ id: 'O1', text: 'Réécrit à la main', reviewBy: '2027-01-01', evidence: [{ date: '2026-12-01', quote: 'trop chaud', path: 'Cuisine/old.md' }], contradicted: [] }],
+      retired: [],
+    });
+    const notes = new Map<string, FakeNote>([
+      ['Cuisine/l1.md', lesson('preference', 'pas de coriandre')],
+      ['Cuisine/old.md', { frontmatter: {}, body: 'il fait trop chaud' }],
+      ['Cuisine/Cuisine — learned.md', { frontmatter: { source: 'memory' }, body: existing }],
+    ]);
     const { brain, calls } = fakeBrain(notes);
     const real = brain.call.bind(brain);
-    // The listing misses the learned note (stale listing) while create_note still refuses the path.
-    notes.set('Cuisine/Cuisine — learned.md', { frontmatter: {}, body: '' });
-    const hidden = { call: async <T>(n: string, a: Record<string, unknown>): Promise<T> => {
-      const r = await real<T>(n, a);
-      if (n === 'list_notes') return { notes: [{ path: 'Cuisine/l1.md' }] } as T;
-      return r;
-    } };
+    // The listing lags: it does not show the learned note, while create_note still refuses the path.
+    const lagging = { call: async <T>(n: string, a: Record<string, unknown>): Promise<T> =>
+      n === 'list_notes' ? ({ notes: [{ path: 'Cuisine/l1.md' }, { path: 'Cuisine/old.md' }] } as T) : real<T>(n, a) };
     const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), 'consolidate-'));
-    await consolidate({ brain: hidden, stateDir, today: '2026-12-16', apply: true, claude: async () => answer([createOp]) });
+    await consolidate({ brain: lagging, stateDir, today: '2026-12-16', apply: true, claude: async () => answer([createOp]) });
     expect(calls.map((c) => c.name)).toEqual(expect.arrayContaining(['create_note', 'update_note']));
+    const merged = parseLearned(notes.get('Cuisine/Cuisine — learned.md')!.body);
+    expect(merged.observations.map((o) => [o.id, o.text])).toEqual([['O1', 'Réécrit à la main'], ['O2', 'Évite la coriandre']]);
+  });
+
+  it('an unparseable note found through target_exists is not overwritten and the material stays unconsumed', async () => {
+    const notes = new Map<string, FakeNote>([
+      ['Cuisine/l1.md', lesson('preference', 'pas de coriandre')],
+      ['Cuisine/Cuisine — learned.md', { frontmatter: {}, body: 'garbage' }],
+    ]);
+    const { brain, calls } = fakeBrain(notes);
+    const real = brain.call.bind(brain);
+    const lagging = { call: async <T>(n: string, a: Record<string, unknown>): Promise<T> =>
+      n === 'list_notes' ? ({ notes: [{ path: 'Cuisine/l1.md' }] } as T) : real<T>(n, a) };
+    const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), 'consolidate-'));
+    const r = await consolidate({ brain: lagging, stateDir, today: '2026-12-16', apply: true, claude: async () => answer([createOp]) });
+    expect(r.warnings?.[0]).toMatch(/cannot be parsed/);
+    expect(calls.some((c) => c.name === 'update_note')).toBe(false);
+    expect(notes.get('Cuisine/Cuisine — learned.md')!.body).toBe('garbage');
+    expect(await fs.stat(path.join(stateDir, 'consolidate.json')).catch(() => null)).toBeNull();
+  });
+
+  it('all ops dropped: warn and keep the material; an empty ops answer still consumes it', async () => {
+    const notes = new Map([['Cuisine/l1.md', lesson('preference', 'pas de coriandre')]]);
+    const bad = { op: 'create', text: 'x', evidence: [{ path: 'Cuisine/l1.md', quote: 'inventé' }] };
+    const dropped = await setup(notes, answer([bad, bad]));
+    const r = await dropped.run(true);
+    expect(r.warnings).toContain('cuisine: all 2 ops dropped');
+    expect(await fs.stat(path.join(dropped.stateDir, 'consolidate.json')).catch(() => null)).toBeNull();
+    const empty = await setup(notes, answer([]));
+    await empty.run(true);
+    expect(JSON.parse(await fs.readFile(path.join(empty.stateDir, 'consolidate.json'), 'utf8'))).toHaveProperty('cuisine');
+  });
+
+  it('caps the material per run, oldest paths first, and leaves the rest for the next run', async () => {
+    const big = 'x'.repeat(40_000);
+    const notes = new Map<string, FakeNote>([
+      ['Cuisine/a.md', lesson('preference', `a ${big}`)],
+      ['Cuisine/b.md', lesson('preference', `b ${big}`)],
+      ['Cuisine/c.md', lesson('preference', `c ${big}`)],
+    ]);
+    const { run, prompts, stateDir } = await setup(notes);
+    const r1 = await run(true);
+    expect(prompts[0]).toContain('path="Cuisine/a.md"');
+    expect(prompts[0]).not.toContain('path="Cuisine/b.md"');
+    expect(prompts[0]!.length).toBeLessThan(120_000);
+    expect(r1.message).toContain('2 items left for the next run');
+    expect(Object.keys(JSON.parse(await fs.readFile(path.join(stateDir, 'consolidate.json'), 'utf8')).cuisine)).toEqual(['Cuisine/a.md']);
+    await run(true);
+    expect(prompts[1]).toContain('path="Cuisine/b.md"');
+    expect(prompts[1]).not.toContain('path="Cuisine/a.md"');
   });
 
   it('no new material means no Claude call; a repeat run after apply is a no-op', async () => {
@@ -209,8 +264,14 @@ describe('memory-consolidate', () => {
     const { run } = await setup(notes, 'I could not do that');
     const r = await run(true);
     expect(r.warnings?.[0]).toMatch(/not valid operations JSON/);
-    const tooMany = await setup(notes, answer(Array.from({ length: 21 }, () => createOp)));
-    expect((await tooMany.run(true)).warnings?.[0]).toMatch(/not valid/);
+  });
+
+  it('more than 20 operations are cut to 20 with a warning', async () => {
+    const notes = new Map([['Cuisine/l1.md', lesson('preference', 'pas de coriandre')]]);
+    const tooMany = await setup(notes, answer(Array.from({ length: 21 }, (_, i) => ({ ...createOp, text: `obs ${i}` }))));
+    const r = await tooMany.run(true);
+    expect(r.warnings).toContain('cuisine: truncated 21→20');
+    expect(r.message).toContain('+20');
   });
 });
 

@@ -35,6 +35,8 @@ import {
 
 const itemHash = (s: string): string => crypto.createHash('sha256').update(s).digest('hex');
 const MAX_OPS = 20;
+/** Characters of material per topic per run (the prompt is one argv entry). */
+export const MAX_MATERIAL = 60_000;
 
 const evidence = z.array(z.object({ path: z.string(), quote: z.string() })).max(10);
 const opsSchema = z.object({
@@ -47,7 +49,7 @@ const opsSchema = z.object({
         z.object({ op: z.literal('contradict'), id: z.string(), evidence }),
       ]),
     )
-    .max(MAX_OPS),
+    ,
 });
 
 /** The first top-level `{…}` object in the text (string- and escape-aware), parsed, or undefined. */
@@ -151,6 +153,7 @@ export async function consolidate(deps: ConsolidateDeps): Promise<JobResult> {
   }>('list_topics', {});
 
   let changedTopics = 0;
+  let deferred = 0;
   for (const t of topics) {
     if (t.sensitivity === 'high' || !t.sources.includes('obsidian')) continue;
     try {
@@ -180,11 +183,25 @@ export async function consolidate(deps: ConsolidateDeps): Promise<JobResult> {
         }
       }
       const seen = state[t.slug] ?? {};
-      const fresh = items.filter((i) => seen[i.path] !== itemHash(`${i.kind ?? ''}\0${i.text}`));
-      if (fresh.length === 0) continue; // nothing new: no Claude call
+      const hashOf = (i: Item): string => itemHash(`${i.kind ?? ''}\0${i.text}`);
+      const pending = items.filter((i) => seen[i.path] !== hashOf(i)).sort((x, y) => x.path.localeCompare(y.path));
+      if (pending.length === 0) continue; // nothing new: no Claude call
+
+      // The prompt rides in argv (≈128 KB per argument on Linux): cap the material, oldest paths first,
+      // and leave the rest unconsumed for the next run. One oversize item is cut, never skipped forever.
+      const fresh: (Item & { hash: string })[] = [];
+      let size = 0;
+      for (const i of pending) {
+        if (fresh.length > 0 && size + i.text.length > MAX_MATERIAL) break;
+        const text = i.text.length > MAX_MATERIAL ? i.text.slice(0, MAX_MATERIAL).replace(/[\uD800-\uDBFF]$/, '') : i.text;
+        fresh.push({ ...i, text, hash: hashOf(i) });
+        size += text.length;
+      }
+      deferred += pending.length - fresh.length;
 
       let learned: Learned = { label: t.label, observations: [], retired: [] };
-      if (listed.includes(learnedPath)) {
+      const wasListed = listed.includes(learnedPath);
+      if (wasListed) {
         try {
           learned = parseLearned((await brain.call<{ body?: string }>('get_note', { path: learnedPath })).body ?? '');
         } catch (e) {
@@ -200,21 +217,25 @@ export async function consolidate(deps: ConsolidateDeps): Promise<JobResult> {
         warnings.push(`${t.slug}: Claude's answer was not valid operations JSON, skipped`);
         continue;
       }
+      const answered = parsed.data.ops as Op[];
+      if (answered.length > MAX_OPS) warnings.push(`${t.slug}: truncated ${answered.length}→${MAX_OPS}`);
+      const ops = answered.slice(0, MAX_OPS);
 
       const material = new Map(fresh.map((i) => [i.path, i.text]));
-      const cited = new Set(learned.observations.flatMap((o) => o.evidence.map((e) => e.path)));
-      const known = new Map<string, string | null>();
-      for (const p of cited) known.set(p, await noteText(p));
-      const result = applyOps(learned, parsed.data.ops as Op[], { today, material, notes: known });
-      const body = renderLearned(result.learned);
-      const c = result.counts;
-      const changed = body !== renderLearned(learned);
+      /** Apply the operations to a base note, re-checking the evidence it already cites. */
+      const compute = async (base: Learned) => {
+        const known = new Map<string, string | null>();
+        for (const p of new Set(base.observations.flatMap((o) => o.evidence.map((e) => e.path)))) known.set(p, await noteText(p));
+        const result = applyOps(base, ops, { today, material, notes: known });
+        return { result, body: renderLearned(result.learned), changed: renderLearned(result.learned) !== renderLearned(base) };
+      };
+      let { result, body, changed } = await compute(learned);
 
       if (!apply) {
         const dir = path.join(stateDir, 'consolidate-dry');
         await fs.mkdir(dir, { recursive: true });
         const report = [
-          `<!-- dry run ${today} · ${line(t.slug, c)} · evidence removed ${result.evidenceRemoved} -->`,
+          `<!-- dry run ${today} · ${line(t.slug, result.counts)} · evidence removed ${result.evidenceRemoved} · evidence dropped ${result.evidenceDropped.length} -->`,
           '',
           '## Accepted operations',
           ...result.accepted.map((o) => `- ${JSON.stringify(o)}`),
@@ -222,12 +243,15 @@ export async function consolidate(deps: ConsolidateDeps): Promise<JobResult> {
           '## Dropped operations',
           ...result.dropped.map((d) => `- ${d.reason}: ${JSON.stringify(d.op)}`),
           '',
+          '## Dropped evidence',
+          ...result.evidenceDropped.map((r) => `- ${r}`),
+          '',
           '---',
           '',
           body,
         ].join('\n');
         await fs.writeFile(path.join(dir, `${t.slug.replace(/\//g, '__')}.md`), report, 'utf8');
-        summary.push(line(t.slug, c));
+        summary.push(line(t.slug, result.counts));
         continue;
       }
 
@@ -244,14 +268,33 @@ export async function consolidate(deps: ConsolidateDeps): Promise<JobResult> {
           written = created.path ?? learnedPath;
         } catch (e) {
           if (!(e instanceof BrainToolError && e.code === 'target_exists')) throw e;
+          if (!wasListed) {
+            // The note exists but the listing missed it: never replace it with only this run's operations.
+            // Merge into what is really there, and stop (state unconsumed) if that cannot be parsed.
+            let existing: Learned;
+            try {
+              existing = parseLearned((await brain.call<{ body?: string }>('get_note', { path: learnedPath })).body ?? '');
+            } catch (pe) {
+              if (!(pe instanceof LearnedParseError)) throw pe;
+              warnings.push(`${t.slug}: the existing learned note cannot be parsed (${pe.message}) — fix it, nothing written`);
+              continue;
+            }
+            ({ result, body, changed } = await compute(existing));
+          }
           await brain.call('update_note', { path: learnedPath, body, frontmatter_patch: { consolidated_through: today } });
         }
         notes.push(written);
         changedTopics++;
       }
-      // Only after the write went through: these items are now consumed.
-      state[t.slug] = { ...seen, ...Object.fromEntries(fresh.map((i) => [i.path, itemHash(`${i.kind ?? ''}\0${i.text}`)])) };
-      await saveJson(stateFile, state);
+      const c = result.counts;
+      if (ops.length > 0 && result.accepted.length === 0) {
+        // Everything Claude proposed failed its checks: keep the material for another try.
+        warnings.push(`${t.slug}: all ${ops.length} ops dropped`);
+      } else {
+        // Only after the write went through: these items are now consumed.
+        state[t.slug] = { ...seen, ...Object.fromEntries(fresh.map((i) => [i.path, i.hash])) };
+        await saveJson(stateFile, state);
+      }
       if (changed || c.dropped > 0) summary.push(line(t.label, c));
     } catch (e) {
       log.warn('memory consolidation failed for a topic', { topic: t.slug, error: (e as Error).message });
@@ -260,7 +303,8 @@ export async function consolidate(deps: ConsolidateDeps): Promise<JobResult> {
   }
 
   if (apply && changedTopics > 0 && deps.push) await deps.push(summary.join('\n'));
-  const message = summary.length ? summary.join(' | ') : 'nothing new';
+  const message =
+    (summary.length ? summary.join(' | ') : 'nothing new') + (deferred ? ` · ${deferred} items left for the next run (material cap)` : '');
   return { ok: true, items: apply ? notes.length : summary.length, message, ...(notes.length && { notes }), ...(warnings.length && { warnings }) };
 }
 

@@ -196,6 +196,8 @@ export interface ApplyResult {
   dropped: { op: Op; reason: string }[];
   /** Existing evidence lines removed because the note or quote is gone. */
   evidenceRemoved: number;
+  /** Evidence entries of kept operations that failed their check (the entry goes, the operation stays). */
+  evidenceDropped: string[];
   counts: { created: number; refined: number; reinforced: number; contradicted: number; retired: number; dropped: number };
 }
 
@@ -222,26 +224,33 @@ export function applyOps(before: Learned, ops: readonly Op[], input: ApplyInput)
   // 2. The LLM's operations, each checked against this run's material.
   const normMaterial = new Map([...material].map(([p, t]) => [p, norm(t)]));
   const byId = new Map(learned.observations.map((o) => [o.id, o]));
+  // Ids are max+1: deleting the highest observation by hand lets its id be reused (no tombstone) — accepted.
   let next = 1 + Math.max(0, ...[...learned.observations, ...learned.retired].map((o) => Number(o.id.slice(1))));
+  const evidenceDropped: string[] = [];
   const check = (op: Op): { ok: true; ev: Evidence[] } | { ok: false; reason: string } => {
     if (op.op !== 'create' && !byId.has(op.id)) return { ok: false, reason: `unknown id ${op.id}` };
     if ((op.op === 'create' || op.op === 'refine') && !norm(op.text)) return { ok: false, reason: 'empty text' };
-    if (op.evidence.length === 0) return { ok: false, reason: 'no evidence' };
+    // An operation stays when at least one evidence entry verifies; only the failing entries go.
     const ev: Evidence[] = [];
     for (const e of op.evidence) {
       const quote = norm(e.quote);
       const m = normMaterial.get(e.path);
-      if (m === undefined) return { ok: false, reason: `path not in this run's material: ${e.path}` };
-      if (!validQuote(quote)) return { ok: false, reason: 'quote does not fit (single line, ≤ 300 chars, no ")' };
-      if (!m.includes(quote)) return { ok: false, reason: `quote not found in ${e.path}` };
-      ev.push({ date: today, quote, path: e.path });
+      const why =
+        /[[\]|]/.test(e.path) ? `path cannot be linked: ${e.path}`
+        : m === undefined ? `path not in this run's material: ${e.path}`
+        : !validQuote(quote) ? 'quote does not fit (single line, ≤ 300 chars, no ")'
+        : !m.includes(quote) ? `quote not found in ${e.path}`
+        : '';
+      if (why) evidenceDropped.push(why);
+      else ev.push({ date: today, quote, path: e.path });
     }
-    return { ok: true, ev };
+    return ev.length ? { ok: true, ev } : { ok: false, reason: 'no verified evidence' };
   };
   const addEvidence = (list: Evidence[], ev: Evidence[]): void => {
     for (const e of ev) if (!list.some((x) => x.path === e.path && x.quote === e.quote)) list.push(e);
   };
-  const text1 = (t: string): string => norm(t).slice(0, MAX_TEXT);
+  // Cut by code point, never through a surrogate pair.
+  const text1 = (t: string): string => Array.from(norm(t)).slice(0, MAX_TEXT).join('');
 
   for (const op of ops) {
     const c = check(op);
@@ -287,7 +296,7 @@ export function applyOps(before: Learned, ops: readonly Op[], input: ApplyInput)
     kept.push(o);
   }
   learned.observations = kept;
-  return { learned, accepted, dropped, evidenceRemoved, counts };
+  return { learned, accepted, dropped, evidenceRemoved, evidenceDropped, counts };
 }
 
 // ── material ──────────────────────────────────────────────────────────────────
