@@ -121,7 +121,8 @@ export function lintVault(notes: LintNote[], topicSlugs: string[], today: string
 
     const fm = n.frontmatter;
     const src = typeof fm.source === 'string' ? fm.source.trim() : '';
-    if (src) sources.set(src, [...(sources.get(src) ?? []), n.path]);
+    // Learned notes (consolidation) all carry `source: memory`: one shared value, not a duplicate.
+    if (src && src !== 'memory') sources.set(src, [...(sources.get(src) ?? []), n.path]);
 
     const domain = Array.isArray(fm.domain) ? fm.domain.map(String).filter(Boolean) : [];
     if (domain.length === 0) add('no_domain', n.path);

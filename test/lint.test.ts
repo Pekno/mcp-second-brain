@@ -93,6 +93,23 @@ describe('lintVault', () => {
   });
 });
 
+describe('duplicate sources', () => {
+  it('ignores source: memory (learned notes), still flags a real repeated source', () => {
+    const r = lintVault(
+      [
+        note('A/one — learned.md', { source: 'memory' }),
+        note('B/two — learned.md', { source: 'memory' }),
+        note('A/x.md', { source: 'https://e.com/a' }),
+        note('A/y.md', { source: 'https://e.com/a' }),
+      ],
+      ['house'],
+      TODAY,
+    );
+    expect(r.counts.duplicate_sources).toBe(1);
+    expect(r.samples.duplicate_sources[0]).toContain('https://e.com/a');
+  });
+});
+
 describe('lesson notes', () => {
   it('counts a lesson without a valid kind as lesson_malformed', () => {
     const r = lintVault(
