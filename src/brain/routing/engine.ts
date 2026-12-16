@@ -153,8 +153,10 @@ export async function searchKnowledge(
     }
   });
 
-  // Sort by score desc (undefined scores last), truncate, then redact secrets.
-  merged.sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+  // Sort fresh before stale, then by score desc (undefined scores last), truncate, then redact secrets.
+  // Stale hits (meta.stale, set by the source) sink below fresh ones; Array.sort is stable.
+  const stale = (h: KnowledgeHit): number => (h.meta?.stale === true ? 1 : 0);
+  merged.sort((a, b) => stale(a) - stale(b) || (b.score ?? 0) - (a.score ?? 0));
   const hits = merged.slice(0, limit).map((h) => {
     const clean = redact(h.excerpt);
     return clean !== h.excerpt ? { ...h, excerpt: clean } : h;

@@ -34,6 +34,15 @@ describe('extractAgendaItems', () => {
     ]);
   });
 
+  it('turns review_by into a review item, and ignores retired notes (incl. the `archive` alias)', () => {
+    expect(extractAgendaItems({ review_by: '2026-07-20' }, '', 'Plan')).toEqual([
+      { kind: 'review', text: 'Plan', date: '2026-07-20' },
+    ]);
+    for (const status of ['archive', 'archived', 'obsolete', 'done']) {
+      expect(extractAgendaItems({ due: '2026-07-10', review_by: '2026-07-20', status }, '', 'n')).toEqual([]);
+    }
+  });
+
   it('coerces a YAML-parsed Date object', () => {
     const items = extractAgendaItems({ due: new Date('2026-07-10T00:00:00Z') }, '', 'n');
     expect(items[0]?.date).toBe('2026-07-10');
@@ -455,6 +464,14 @@ describe('agenda tools', () => {
       { slug: 'sante', label: 'Santé', tags: ['sante'], sources: { obsidian: { folder: 'Sante' } } },
       NOW,
     );
+  });
+
+  it('get_agenda and the digest carry review_by notes', async () => {
+    obs.notes.set('Sante/Plan.md', '---\ndomain:\n  - sante\nreview_by: 2026-07-06\n---\n\nx');
+    const res = await getAgenda(ctx).handler({});
+    const out = res.structuredContent as { due_today: AgendaItem[] };
+    expect(out.due_today[0]).toMatchObject({ kind: 'review', text: 'Plan' });
+    expect(formatDigest(out.due_today)).toContain('• Plan (à relire) [Sante/Plan.md]');
   });
 
   it('get_agenda groups items and redacts secrets', async () => {

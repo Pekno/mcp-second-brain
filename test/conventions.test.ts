@@ -4,6 +4,7 @@ import {
   serializeNote,
   parseNote,
   validateDomain,
+  isStale,
 } from '../src/brain/conventions.js';
 
 describe('buildFrontmatter', () => {
@@ -56,5 +57,24 @@ describe('validateDomain', () => {
   it('rejects empty/non-array', () => {
     expect(() => validateDomain([], known)).toThrow();
     expect(() => validateDomain('house', known)).toThrow();
+  });
+});
+
+describe('isStale', () => {
+  const TODAY = '2026-07-06';
+  it('is true for retired statuses, including the `archive` alias', () => {
+    for (const status of ['obsolete', 'archived', 'archive']) expect(isStale({ status }, TODAY)).toBe(true);
+    expect(isStale({ status: 'active' }, TODAY)).toBe(false);
+    expect(isStale({}, TODAY)).toBe(false);
+  });
+  it('compares valid_until to today (string or YAML-parsed Date); today itself is still valid', () => {
+    expect(isStale({ valid_until: '2026-07-05' }, TODAY)).toBe(true);
+    expect(isStale({ valid_until: new Date('2026-01-01T00:00:00Z') }, TODAY)).toBe(true);
+    expect(isStale({ valid_until: '2026-07-06' }, TODAY)).toBe(false);
+    expect(isStale({ valid_until: '2026-12-31' }, TODAY)).toBe(false);
+  });
+  it('is true when superseded_by is set', () => {
+    expect(isStale({ superseded_by: '[[New]]' }, TODAY)).toBe(true);
+    expect(isStale({ superseded_by: '' }, TODAY)).toBe(false);
   });
 });

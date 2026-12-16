@@ -92,7 +92,7 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
     "title": "Scan vault",
   },
   {
-    "description": "Create a note in a topic's folder. The server injects conventions frontmatter (domain, type, status, created, agent-generated, tags).",
+    "description": "Create a note in a topic's folder. The server injects conventions frontmatter (domain, type, status, created, agent-generated, tags). extra_frontmatter may set valid_until, review_by (on the agenda), supersedes/superseded_by.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false,

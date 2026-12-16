@@ -1,4 +1,4 @@
-import { WIKILINK, linkKey } from './conventions.js';
+import { WIKILINK, linkKey, isRetiredStatus, ymd } from './conventions.js';
 import { normalizeTag } from './tags.js';
 
 /**
@@ -22,6 +22,8 @@ export const LINT_KEYS = [
   'stray_tags',
   'singleton_tags',
   'noncanonical_status',
+  'expired',
+  'supersedes_unpaired',
 ] as const;
 export type LintKey = (typeof LINT_KEYS)[number];
 export type LintCounts = Record<LintKey, number>;
@@ -63,8 +65,15 @@ function linkTargets(body: string): string[] {
   return out;
 }
 
-export function lintVault(notes: LintNote[], topicSlugs: string[], _today: string): LintReport {
-  void _today; // reserved: date-based rules arrive with expiry fields
+/** Targets named by a `supersedes`/`superseded_by` value: a path, a `[[link]]`, or a list of either. */
+function refs(v: unknown): string[] {
+  return (Array.isArray(v) ? v : [v])
+    .map((x) => String(x ?? '').trim())
+    .map((x) => /\[\[([^\]|#]+)/.exec(x)?.[1]?.trim() ?? x)
+    .filter(Boolean);
+}
+
+export function lintVault(notes: LintNote[], topicSlugs: string[], today: string): LintReport {
   const counts = Object.fromEntries(LINT_KEYS.map((k) => [k, 0])) as LintCounts;
   const samples = Object.fromEntries(LINT_KEYS.map((k) => [k, [] as string[]])) as LintReport['samples'];
   const add = (k: LintKey, sample: string): void => {
@@ -109,6 +118,23 @@ export function lintVault(notes: LintNote[], topicSlugs: string[], _today: strin
 
     const status = fm.status === undefined ? '' : String(fm.status);
     if (status && !CANONICAL_STATUS.has(status)) add('noncanonical_status', `${n.path} (${status})`);
+
+    const until = ymd(fm.valid_until);
+    if (until && until.date < today && !isRetiredStatus(fm.status)) add('expired', `${n.path} (${until.date})`);
+  }
+
+  // supersedes / superseded_by must point at each other: X supersedes Y ⇒ Y carries superseded_by (and back).
+  const byPath = new Map(notes.map((n) => [n.path, n]));
+  for (const n of notes) {
+    const pairs: [string, string][] = [['supersedes', 'superseded_by'], ['superseded_by', 'supersedes']];
+    for (const [mine, theirs] of pairs) {
+      for (const target of refs(n.frontmatter[mine])) {
+        const t = byPath.get(byKey.get(linkKey(target)) ?? '');
+        if (t && refs(t.frontmatter[theirs]).length === 0) {
+          add('supersedes_unpaired', `${n.path} ${mine} ${t.path}`);
+        }
+      }
+    }
   }
 
   for (const n of notes) {

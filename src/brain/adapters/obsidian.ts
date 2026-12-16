@@ -14,7 +14,7 @@ import {
   type AgendaEntry,
   type AgendaScope,
 } from './types.js';
-import { parseNote, serializeNote, extractAgendaItems, WIKILINK, linkKey } from '../conventions.js';
+import { parseNote, serializeNote, extractAgendaItems, isStale, WIKILINK, linkKey } from '../conventions.js';
 import { isSafeVaultPath } from '../security.js';
 
 /** Frontmatter `tags` as a string array (the form the taxonomy/scaffold writes), or `[]`. */
@@ -50,6 +50,8 @@ export interface ObsidianAdapterOptions {
   allowSelfSigned?: boolean;
   /** Override the HTTP client (tests inject a mock). Defaults to undici fetch. */
   fetchImpl?: FetchLike;
+  /** ISO clock used to date-stamp staleness (`valid_until`) on search hits. Defaults to the wall clock. */
+  now?: () => string;
 }
 
 interface SimpleSearchMatch {
@@ -74,10 +76,12 @@ export class ObsidianAdapter
   private readonly apiKey: string;
   private readonly dispatcher?: Agent;
   private readonly fetchImpl: FetchLike;
+  private readonly now: () => string;
 
   constructor(opts: ObsidianAdapterOptions) {
     this.baseUrl = opts.baseUrl.replace(/\/+$/, '');
     this.apiKey = opts.apiKey;
+    this.now = opts.now ?? (() => new Date().toISOString());
     if (opts.allowSelfSigned ?? this.baseUrl.startsWith('https://')) {
       this.dispatcher = new Agent({ connect: { rejectUnauthorized: false } });
     }
@@ -227,17 +231,34 @@ export class ObsidianAdapter
     //           makes this slow, switch to the plugin's JsonLogic /search/ endpoint, which returns
     //           all tagged files (with metadata) in one request.
     const folderPrefix = folder ? `${folder.replace(/\/+$/, '')}/` : undefined;
+    // One read per path per search: the tag check and the stale marking below share it.
+    const reads = new Map<string, Promise<NoteContent | null>>();
+    const readOnce = (filename: string): Promise<NoteContent | null> => {
+      if (!filename.endsWith('.md')) return Promise.resolve(null);
+      let p = reads.get(filename);
+      if (!p) reads.set(filename, (p = this.readNote(filename).catch(() => null)));
+      return p;
+    };
     const inScope = async (filename: string): Promise<boolean> => {
       if (!folderPrefix && !tag) return true; // unconstrained route — keep everything
       if (folderPrefix && filename.startsWith(folderPrefix)) return true;
-      return tag ? this.hasTag(filename, tag) : false;
+      return tag ? noteTags((await readOnce(filename))?.frontmatter ?? {}).includes(tag) : false;
     };
 
     const scoped = (
       await Promise.all(results.map(async (r) => ((await inScope(r.filename)) ? r : null)))
     ).filter((r): r is SimpleSearchMatch => r !== null);
 
-    return scoped.slice(0, limit).map((r) => {
+    // Mark stale hits (retired status, expired valid_until, superseded). At most `limit` reads, minus
+    // those already made for the tag check; an unreadable note simply isn't marked.
+    const today = new Date(this.now()).toLocaleDateString('en-CA');
+    const page = scoped.slice(0, limit);
+    const notes = await Promise.all(page.map((r) => readOnce(r.filename)));
+
+    return page.map((r, i) => {
+      const fm = notes[i]?.frontmatter;
+      const stale = fm !== undefined && isStale(fm, today);
+      const by = stale ? fm.superseded_by : undefined;
       const excerpt = (r.matches ?? [])
         .map((m) => m.context?.trim())
         .filter(Boolean)
@@ -248,20 +269,13 @@ export class ObsidianAdapter
         excerpt: excerpt || '(match)',
         uri: r.filename,
         score: r.score,
-        meta: { path: r.filename },
+        meta: {
+          path: r.filename,
+          ...(stale ? { stale: true } : {}),
+          ...(by !== undefined && String(by).trim() !== '' ? { superseded_by: by } : {}),
+        },
       } satisfies KnowledgeHit;
     });
-  }
-
-  /** True if the note's frontmatter `tags` include `tag` — the form the taxonomy/scaffold writes. */
-  private async hasTag(filename: string, tag: string): Promise<boolean> {
-    if (!filename.endsWith('.md')) return false;
-    try {
-      const note = await this.readNote(filename);
-      return noteTags(note.frontmatter).includes(tag);
-    } catch {
-      return false; // unreadable/missing — out of scope rather than failing the whole search
-    }
   }
 
   // ── Relationship-traversal tier ───────────────────────────────────────────────

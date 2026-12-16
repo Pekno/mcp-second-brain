@@ -115,6 +115,43 @@ describe('ObsidianAdapter', () => {
     expect(uris).not.toContain('Inbox/c.md'); // neither folder nor tag
   });
 
+  it('marks stale hits (retired, expired, superseded), keeps unreadable ones, reads each returned hit once', async () => {
+    const results = ['Fresh', 'Old', 'Expired', 'Replaced', 'Broken'].map((n) => ({ filename: `House/${n}.md`, score: 0.5 }));
+    const fm: Record<string, string> = {
+      Fresh: 'status: active\nvalid_until: 2999-01-01',
+      Old: 'status: archive',
+      Expired: 'valid_until: 2000-01-01',
+      Replaced: 'superseded_by: "[[Fresh]]"',
+    };
+    const { adapter, calls } = harness((rec) => {
+      if (rec.url.includes('/search/simple/')) return new Response(JSON.stringify(results), { status: 200 });
+      const name = /House\/(\w+)\.md$/.exec(rec.url)?.[1] ?? '';
+      return fm[name] ? new Response(`---\n${fm[name]}\n---\nbody`, { status: 200 }) : new Response('', { status: 500 });
+    });
+    const hits = await adapter.search('x', { folder: 'House' }, 10);
+    expect(hits.map((h) => [h.title, h.meta?.stale === true])).toEqual([
+      ['Fresh', false],
+      ['Old', true],
+      ['Expired', true],
+      ['Replaced', true],
+      ['Broken', false],
+    ]);
+    expect(hits[3]?.meta?.superseded_by).toBe('[[Fresh]]');
+    expect(calls.filter((c) => c.method === 'GET')).toHaveLength(5); // one read per returned hit
+  });
+
+  it('reuses the tag-check read for staleness (no double read)', async () => {
+    const results = [{ filename: 'Inbox/b.md', score: 0.8 }];
+    const { adapter, calls } = harness((rec) =>
+      rec.url.includes('/search/simple/')
+        ? new Response(JSON.stringify(results), { status: 200 })
+        : new Response('---\ntags:\n  - t\nstatus: obsolete\n---\n', { status: 200 }),
+    );
+    const hits = await adapter.search('x', { folder: 'Finance', tag: 't' }, 10);
+    expect(hits[0]?.meta?.stale).toBe(true);
+    expect(calls.filter((c) => c.method === 'GET')).toHaveLength(1);
+  });
+
   it('walk recurses into subfolders and collects .md notes', async () => {
     const { adapter } = harness((rec) => {
       if (rec.url.endsWith('/vault/Sub/')) {

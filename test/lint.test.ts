@@ -49,6 +49,24 @@ describe('lintVault', () => {
     expect(r.samples.noncanonical_status).toEqual(['a.md (archive)']);
   });
 
+  it('flags expired notes (unless retired) and unpaired supersedes links', () => {
+    const r = lintVault(
+      [
+        note('old.md', { valid_until: new Date('2026-01-01T00:00:00Z') }),
+        note('gone.md', { valid_until: '2026-01-01', status: 'archive' }),
+        note('fresh.md', { valid_until: '2027-01-01' }),
+        note('new.md', { supersedes: '[[old]]' }),
+        note('paired-a.md', { supersedes: 'paired-b.md' }),
+        note('paired-b.md', { superseded_by: '[[paired-a]]' }),
+        note('orphan.md', { superseded_by: 'fresh.md' }),
+      ],
+      ['house'],
+      TODAY,
+    );
+    expect(r.samples.expired).toEqual(['old.md (2026-01-01)']);
+    expect(r.samples.supersedes_unpaired).toEqual(['new.md supersedes old.md', 'orphan.md superseded_by fresh.md']);
+  });
+
   it('bounds samples to 20 while counting everything', () => {
     const many = Array.from({ length: 30 }, (_, i) => note(`n${i}.md`));
     const r = lintVault(many, ['house'], TODAY);
@@ -58,7 +76,7 @@ describe('lintVault', () => {
 });
 
 describe('lintDeltaLine', () => {
-  const zero = { isolated: 0, dead_links: 0, duplicate_sources: 0, unknown_domain: 0, no_domain: 0, stray_tags: 0, singleton_tags: 0, noncanonical_status: 0 };
+  const zero = { isolated: 0, dead_links: 0, duplicate_sources: 0, unknown_domain: 0, no_domain: 0, stray_tags: 0, singleton_tags: 0, noncanonical_status: 0, expired: 0, supersedes_unpaired: 0 };
   it('lists only changed counts with deltas', () => {
     const prev = { ...zero, dead_links: 34, duplicate_sources: 101, isolated: 5 };
     const cur = { ...zero, dead_links: 31, duplicate_sources: 0, isolated: 5, no_domain: 2 };

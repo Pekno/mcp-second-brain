@@ -139,7 +139,7 @@ export interface AgendaEntry {
   title: string;
   /** the actionable text (task text, milestone name, or the note title for frontmatter items) */
   text: string;
-  kind: 'due' | 'remind' | 'task' | 'milestone';
+  kind: 'due' | 'remind' | 'task' | 'review' | 'milestone';
   /** YYYY-MM-DD */
   date: string;
   /** optional HH:MM, local time — the digest scheduler turns it into a delayed per-item push */

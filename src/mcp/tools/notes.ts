@@ -43,7 +43,8 @@ export const createNote: ToolFactory = (ctx: ServerContext): ToolDef => ({
     title: 'Create note',
     description:
       "Create a note in a topic's folder. The server injects conventions frontmatter " +
-      '(domain, type, status, created, agent-generated, tags).',
+      '(domain, type, status, created, agent-generated, tags). ' +
+      'extra_frontmatter may set valid_until, review_by (on the agenda), supersedes/superseded_by.',
     inputSchema: {
       topic: z.string().describe('Topic slug — determines folder and domain'),
       title: z.string().describe('Note title; becomes the filename'),

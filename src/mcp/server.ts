@@ -36,7 +36,7 @@ export function buildContext(loaded: LoadedConfig): ServerContext {
 
   if (available.obsidian) {
     registry.register(
-      new ObsidianAdapter({ baseUrl: config.OBSIDIAN_API_URL!, apiKey: config.OBSIDIAN_API_KEY! }),
+      new ObsidianAdapter({ baseUrl: config.OBSIDIAN_API_URL!, apiKey: config.OBSIDIAN_API_KEY!, now: isoNow }),
     );
   }
   if (available.paperless) {

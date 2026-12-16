@@ -462,7 +462,7 @@ export const UI_HTML = `<!doctype html>
     var external = adNode ? adNode.external : ameta(it.source).external;
     var dot = external ? '#f5b454' : '#4ade9a';
     var chip = agendaChip(it);
-    var label = (it.kind === 'due' || it.kind === 'remind') ? it.text : it.text + ' — ' + it.title;
+    var label = (it.kind === 'due' || it.kind === 'remind' || it.kind === 'review') ? it.text : it.text + ' — ' + it.title;
     var slug = (it.domain || [])[0];
     var sel = slug && topicSlug[slug] ? ' data-sel="topic:' + esc(slug) + '"' : '';
     var uri = /^https?:/.test(it.uri || '')

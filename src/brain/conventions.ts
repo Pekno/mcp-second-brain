@@ -86,7 +86,7 @@ export function linkKey(name: string): string {
 // testable without network and reusable by any Readable-shaped source.
 
 export interface ExtractedAgendaItem {
-  kind: 'due' | 'remind' | 'task';
+  kind: 'due' | 'remind' | 'task' | 'review';
   text: string;
   /** YYYY-MM-DD */
   date: string;
@@ -98,7 +98,7 @@ const TASK_LINE = /^\s*[-*]\s+\[([ xX])\]\s+(.*)$/;
 const TASK_DATE = /📅\s*(\d{4}-\d{2}-\d{2})(?:\s+(\d{2}:\d{2}))?/u;
 
 /** Coerce a frontmatter date value (string or YAML-parsed Date) to {date, time?}. */
-function ymd(v: unknown): { date: string; time?: string } | undefined {
+export function ymd(v: unknown): { date: string; time?: string } | undefined {
   // A YAML-parsed Date has been TZ-shifted already — keep the calendar date, drop the time.
   // Write times as plain strings (`remind: 2026-07-10 15:00`) to keep them local.
   if (v instanceof Date) return { date: v.toISOString().slice(0, 10) };
@@ -107,8 +107,26 @@ function ymd(v: unknown): { date: string; time?: string } | undefined {
   return { date: m[1], ...(m[2] ? { time: m[2] } : {}) };
 }
 
+/** `obsolete`/`archived` are retired; `archive` is the known misspelling, accepted on read everywhere. */
+export function isRetiredStatus(status: unknown): boolean {
+  const s = String(status ?? '');
+  return s === 'archived' || s === 'archive' || s === 'obsolete';
+}
+
 /**
- * Extract the agenda items of one note. A note with `status: done`/`archived` contributes
+ * Should a reader distrust this note? Retired status, a `valid_until` before `today` (YYYY-MM-DD),
+ * or a `superseded_by` pointer. Pure — the caller passes the date.
+ */
+export function isStale(frontmatter: Record<string, unknown>, today: string): boolean {
+  if (isRetiredStatus(frontmatter.status)) return true;
+  const until = ymd(frontmatter.valid_until);
+  if (until && until.date < today) return true;
+  const by = frontmatter.superseded_by;
+  return Array.isArray(by) ? by.length > 0 : String(by ?? '').trim() !== '';
+}
+
+/**
+ * Extract the agenda items of one note. A note with `status: done` or a retired status contributes
  * nothing; a checked box is a completed task. `text` is the task text, or the note title
  * for frontmatter items.
  */
@@ -118,13 +136,15 @@ export function extractAgendaItems(
   title: string,
 ): ExtractedAgendaItem[] {
   const status = String(frontmatter.status ?? '');
-  if (status === 'done' || status === 'archived') return [];
+  if (status === 'done' || isRetiredStatus(status)) return [];
 
   const items: ExtractedAgendaItem[] = [];
   const due = ymd(frontmatter.due);
   if (due) items.push({ kind: 'due', text: title, ...due });
   const remind = ymd(frontmatter.remind);
   if (remind) items.push({ kind: 'remind', text: title, ...remind });
+  const review = ymd(frontmatter.review_by);
+  if (review) items.push({ kind: 'review', text: title, ...review });
 
   for (const line of body.split('\n')) {
     const task = TASK_LINE.exec(line);

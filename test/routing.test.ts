@@ -58,6 +58,20 @@ describe('resolveTopics', () => {
   });
 });
 
+describe('searchKnowledge — stale hits', () => {
+  it('sorts hits flagged meta.stale after fresh ones, whatever their score, without dropping them', async () => {
+    const stale = new StubSource('obsidian', 'ok', { score: 0.99, meta: { stale: true } });
+    const fresh = new StubSource('github', 'ok', { score: 0.1 });
+    const { ctx, store } = ctxWith([stale, fresh]);
+    store.createTopic(
+      { slug: 'projects', label: 'Projects', sources: { obsidian: {}, github: { repos: ['x/y'] } } as never },
+      'now',
+    );
+    const res = await searchKnowledge(ctx, 'q', 'projects', 15);
+    expect(res.hits.map((h) => h.source)).toEqual(['github', 'obsidian']);
+  });
+});
+
 describe('searchKnowledge — fan-out and degradation', () => {
   it('merges hits from all sources of a topic, sorted by score', async () => {
     const obs = new StubSource('obsidian', 'ok', { score: 0.4 });
