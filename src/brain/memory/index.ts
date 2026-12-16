@@ -71,10 +71,13 @@ export class MemoryIndex {
     this.dirty.add(path);
   }
 
-  takeDirty(): string[] {
-    const out = [...this.dirty];
-    this.dirty.clear();
-    return out;
+  peekDirty(): string[] {
+    return [...this.dirty];
+  }
+
+  /** Drop paths a finished run handled (ones queued meanwhile stay). */
+  clearDirty(paths: string[]): void {
+    for (const p of paths) this.dirty.delete(p);
   }
 
   /** Search dropped a vanished note or found a moved heading: queue the path and count it for the drift report. */
@@ -83,10 +86,12 @@ export class MemoryIndex {
     this.stale++;
   }
 
-  takeStale(): number {
-    const n = this.stale;
-    this.stale = 0;
-    return n;
+  peekStale(): number {
+    return this.stale;
+  }
+
+  clearStale(n: number): void {
+    this.stale = Math.max(0, this.stale - n);
   }
 
   /** A note moved in the vault: rewrite its path, keep its chunks and vectors (no re-embedding). */

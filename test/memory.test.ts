@@ -10,7 +10,7 @@ import type { Embedder } from '../src/brain/memory/embedder.js';
 import { ObsidianAdapter, type FetchLike } from '../src/brain/adapters/obsidian.js';
 import { AdapterRegistry } from '../src/brain/adapters/registry.js';
 import { loadConfig } from '../src/brain/config.js';
-import { sendDriftAlert } from '../src/brain/scheduler.js';
+import { sendDriftAlert, startReconcileScheduler } from '../src/brain/scheduler.js';
 import { appendNote } from '../src/brain/core.js';
 import { FakeVault } from './fake-vault.js';
 import { buildContext } from '../src/mcp/server.js';
@@ -508,9 +508,10 @@ describe('stale queue and write hints', () => {
     const config = loadConfig({ OBSIDIAN_API_KEY: 'k' }).config;
     const ctx = { config, registry, now: () => 'now', memory: { index } } as unknown as ServerContext;
     await appendNote(ctx, { path: 'Notes/a.md', content: 'x' });
-    expect(index.takeDirty()).toEqual(['Notes/a.md']);
+    expect(index.peekDirty()).toEqual(['Notes/a.md']);
+    index.clearDirty(['Notes/a.md']);
     await appendNote({ ...ctx, memory: undefined } as ServerContext, { path: 'Notes/a.md', content: 'x' });
-    expect(index.takeDirty()).toEqual([]);
+    expect(index.peekDirty()).toEqual([]);
   });
 });
 
@@ -526,5 +527,108 @@ describe('sendDriftAlert', () => {
     expect(await sendDriftAlert(withNtfy(undefined), { ...rep, failed: 2 }, f)).toBe(false);
     expect(calls).toHaveLength(2);
     expect(calls[1]).toContain('prune-guard');
+  });
+});
+
+describe('reconcile review fixes', () => {
+  it('a note moved AND edited is an add plus a remove, not a move', async () => {
+    const f = vaultOf(30);
+    const { ctx, index } = setup(f);
+    await reconcileIndex(ctx);
+    f.set('Archive/n0.md', note('# T0\nedited while moving'));
+    f.delete('Notes/n0.md');
+    expect(await reconcileIndex(ctx)).toMatchObject({ added: 1, removed: 1, moved: 0 });
+    expect(index.count()).toBe(30);
+  });
+
+  it('two new notes sharing one vanished hash: only one claims the move', async () => {
+    const f = vaultOf(30);
+    const { ctx } = setup(f);
+    await reconcileIndex(ctx);
+    const content = f.get('Notes/n0.md')!;
+    f.delete('Notes/n0.md');
+    f.set('A/copy1.md', content);
+    f.set('B/copy2.md', content);
+    expect(await reconcileIndex(ctx)).toMatchObject({ moved: 1, added: 1, removed: 0 });
+  });
+
+  it('a concurrent call returns busy, and the flag is released after a throw', async () => {
+    const { ctx } = setup(vaultOf(3));
+    const [a, b] = await Promise.all([reconcileIndex(ctx), reconcileIndex(ctx)]);
+    expect([a.stopped, b.stopped].filter((x) => x === 'busy')).toHaveLength(1);
+    const boom = { ...ctx, memory: { index: ctx.memory!.index, embedder: { available: async () => { throw new Error('x'); }, embed: async () => [] } } } as ServerContext;
+    await expect(reconcileIndex(boom)).rejects.toThrow('x');
+    expect((await reconcileIndex(ctx)).stopped).toBeUndefined();
+  });
+
+  it('a dry run (or a guard stop) leaves the queues intact; a real run consumes them', async () => {
+    const f = vaultOf(10);
+    const { ctx, index } = setup(f);
+    await reconcileIndex(ctx);
+    index.noteStale('Notes/n1.md');
+    await reconcileIndex(ctx, { dryRun: true });
+    await reconcileIndex(ctx, { dryRun: true, queued: true });
+    expect(index.peekDirty()).toEqual(['Notes/n1.md']);
+    expect(index.peekStale()).toBe(1);
+    for (let i = 0; i < 7; i++) f.delete(`Notes/n${i}.md`);
+    expect((await reconcileIndex(ctx)).stopped).toBe('walk-short');
+    expect(index.peekDirty()).toEqual(['Notes/n1.md']);
+    for (let i = 0; i < 7; i++) f.set(`Notes/n${i}.md`, note(`# T${i}\ncontent number ${i} chaudière`));
+    const r = await reconcileIndex(ctx);
+    expect(r.stale).toBe(1);
+    expect(index.peekDirty()).toEqual([]);
+    expect(index.peekStale()).toBe(0);
+  });
+
+  it('private removals above the cap still happen without force', async () => {
+    const { ctx, index } = setup(vaultOf(40));
+    await reconcileIndex(ctx);
+    for (let i = 0; i < 6; i++) await index.put(doc(`_Private/old${i}.md`, `# X\nold ${i}`));
+    const r = await reconcileIndex(ctx);
+    expect(r.removed).toBe(6);
+    expect(r.stopped).toBeUndefined();
+    expect(index.count()).toBe(40);
+  });
+
+  it('startReconcileScheduler is a no-op without memory and fires at 03:30', async () => {
+    vi.useFakeTimers();
+    try {
+      startReconcileScheduler({ config: {} } as unknown as ServerContext);
+      expect(vi.getTimerCount()).toBe(0);
+      vi.setSystemTime(new Date(2026, 0, 5, 3, 0, 0));
+      const { ctx, index } = setup(vaultOf(3));
+      startReconcileScheduler(ctx);
+      await vi.advanceTimersByTimeAsync(29 * 60_000);
+      expect(index.count()).toBe(0);
+      await vi.advanceTimersByTimeAsync(2 * 60_000);
+      await vi.waitFor(() => expect(index.count()).toBe(3));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('several hints lead to one run', async () => {
+    vi.useFakeTimers();
+    try {
+      const { ctx, index } = setup(vaultOf(3));
+      await reconcileIndex(ctx);
+      const peek = vi.spyOn(index, 'peekDirty');
+      hintVaultWrite(ctx, 'Notes/n0.md');
+      hintVaultWrite(ctx, 'Notes/n1.md');
+      hintVaultWrite(ctx, 'Notes/n2.md');
+      await vi.advanceTimersByTimeAsync(HINT_DELAY_MS + 10);
+      await vi.waitFor(() => expect(peek).toHaveBeenCalledTimes(1));
+      expect(index.peekDirty()).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a failing hint never throws; no drift alert on busy', async () => {
+    const bad = { memory: { get index(): never { throw new Error('nope'); } } } as unknown as ServerContext;
+    expect(() => hintVaultWrite(bad, 'a.md')).not.toThrow();
+    const f = async () => new Response('', { status: 200 });
+    const rep = { mode: 'full', dryRun: false, vault: 0, documents: 0, added: 0, replaced: 0, moved: 0, removed: 0, unchanged: 0, skipped: 0, failed: 3, stale: 0, stopped: 'busy' } as const;
+    expect(await sendDriftAlert({ config: { NTFY_URL: 'http://n/t' } } as unknown as ServerContext, rep, f)).toBe(false);
   });
 });

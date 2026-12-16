@@ -170,6 +170,8 @@ In short:
   itself stays a separate service; the proxy is the only gate change. Tested in
   [`test/uiauth.test.ts`](test/uiauth.test.ts).
 
+- **Index and an emptied vault:** the vault index (`MEMORY_SEARCH`, [`src/brain/memory/`](src/brain/memory/)) is rebuilt from the vault by the nightly reconcile and only ever written by it; a deliberately emptied vault needs a manual wipe of `memory.db`, because `force` does not lift the `walk-short` guard.
+
 ## Security invariants (do not weaken)
 
 These are tested in [`test/security.test.ts`](test/security.test.ts) and

@@ -146,6 +146,10 @@ export async function sendDriftAlert(
   report: ReconcileReport,
   fetchImpl: FetchLike = fetch,
 ): Promise<boolean> {
+  if (report.stopped === 'busy') {
+    log.info('index reconcile skipped: another run is in progress');
+    return false;
+  }
   if (!ctx.config.NTFY_URL || (report.failed === 0 && !report.stopped)) return false;
   const body =
     `Index du vault: ${report.stopped ? `arrêt (${report.stopped}${report.held ? `, ${report.held} suppressions retenues` : ''})` : 'terminé'}` +

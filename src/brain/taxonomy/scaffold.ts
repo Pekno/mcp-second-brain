@@ -1,3 +1,4 @@
+import { hintVaultWrite } from '../memory/sync.js';
 import type { ServerContext } from '../context.js';
 import { serializeNote } from '../conventions.js';
 import { normalizeVaultPath } from '../security.js';
@@ -137,6 +138,7 @@ export async function unscaffoldTopic(ctx: ServerContext, topic: Topic): Promise
       delete fm['domain']; // moving out of the topic — drop the now-dangling domain reference
       await write.createNote(filename, serializeNote(fm, current.body));
       await write.deleteNote(note.path);
+      hintVaultWrite(ctx, filename, note.path);
       movedToRoot.push(`${note.path} -> ${filename}`);
     }
   } else {

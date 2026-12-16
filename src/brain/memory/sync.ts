@@ -76,7 +76,8 @@ async function pool<T>(items: T[], fn: (item: T) => Promise<void>): Promise<void
  * writes `memory.db`. Content-addressed: a changed note is re-put (only its changed chunks are
  * re-embedded), a vanished note whose exact content shows up at a new path is a MOVE (path rewritten,
  * nothing re-embedded), the rest of the vanished are removed. Idempotent: a second run changes nothing.
- * Guards: a failed or implausibly short walk stops the run; removals above 5% need `force`.
+ * Guards: a failed or implausibly short walk stops the run; removals above 5% need `force` (notes that
+ * became private/unsafe are always removed). A dry run, or a run stopped by a guard, keeps the queues.
  */
 export async function reconcileIndex(ctx: ServerContext, opts: ReconcileOptions = {}): Promise<ReconcileReport> {
   const { memory } = ctx;
@@ -94,7 +95,16 @@ export async function reconcileIndex(ctx: ServerContext, opts: ReconcileOptions 
     const prefix = ctx.config.VAULT_PRIVATE_PREFIX;
     const safe = (p: string): boolean => isSafeVaultPath(p, prefix);
     const syncedAt = ctx.now();
-    report.stale = index.takeStale();
+    // Queues are only consumed by a real run that gets through its guards (see `commit`).
+    const dirtySnap = index.peekDirty();
+    report.stale = index.peekStale();
+    const commit = (r: ReconcileReport): ReconcileReport => {
+      if (!dryRun && !r.stopped) {
+        index.clearDirty(dirtySnap);
+        index.clearStale(r.stale);
+      }
+      return finish(r);
+    };
 
     /** Read one note and bring its document in line. Returns the hash for the caller's bookkeeping. */
     const refresh = async (v: Readable, p: string, onNew?: (hash: string) => string | undefined): Promise<void> => {
@@ -121,7 +131,7 @@ export async function reconcileIndex(ctx: ServerContext, opts: ReconcileOptions 
 
     if (opts.queued) {
       // Mini-pass: only the queued paths. A path the vault no longer has is dropped from the index.
-      for (const p of index.takeDirty()) {
+      for (const p of dirtySnap) {
         report.skipped += safe(p) ? 0 : 1;
         try {
           if (!safe(p)) throw new GoneError();
@@ -136,7 +146,7 @@ export async function reconcileIndex(ctx: ServerContext, opts: ReconcileOptions 
         }
       }
       report.documents = index.count();
-      return finish(report);
+      return commit(report);
     }
 
     let refs;
@@ -153,7 +163,6 @@ export async function reconcileIndex(ctx: ServerContext, opts: ReconcileOptions 
       log.error('vault walk implausibly short; index left untouched', { vault: eligible.length, indexed: known.size });
       return finish({ ...report, stopped: 'walk-short', documents: index.count() });
     }
-    index.takeDirty(); // a full pass covers every queued path
 
     const live = new Set(eligible);
     // Vanished documents by content hash: the pool a new path can claim as its move source.
@@ -175,7 +184,14 @@ export async function reconcileIndex(ctx: ServerContext, opts: ReconcileOptions 
       }
     });
 
-    const gone = [...known.keys()].filter((p) => !live.has(p) && !claimed.has(p));
+    const goneAll = [...known.keys()].filter((p) => !live.has(p) && !claimed.has(p));
+    // A note that became private/unsafe leaves the index regardless of the cap; only the rest is capped.
+    const gone = goneAll.filter((p) => safe(p));
+    const forced = goneAll.filter((p) => !safe(p));
+    for (const p of forced) {
+      if (!dryRun) index.remove(p);
+      report.removed++;
+    }
     const cap = Math.max(1, Math.floor(known.size * MAX_REMOVE_RATIO));
     if (gone.length > cap && !opts.force) {
       report.stopped = 'prune-guard';
@@ -187,8 +203,8 @@ export async function reconcileIndex(ctx: ServerContext, opts: ReconcileOptions 
         report.removed++;
       }
     }
-    report.documents = dryRun ? known.size : index.count();
-    return finish(report);
+    report.documents = dryRun ? known.size - report.removed : index.count();
+    return commit(report);
   } finally {
     running.delete(index);
   }
@@ -206,16 +222,20 @@ function finish(report: ReconcileReport): ReconcileReport {
  * waiting for the nightly reconcile. A hint only shortens the delay; the nightly run is the guarantee.
  */
 export function hintVaultWrite(ctx: ServerContext, ...paths: string[]): void {
-  const index = ctx.memory?.index;
-  if (!index) return;
-  for (const p of paths) index.markDirty(p);
-  clearTimeout(timers.get(index));
-  const run = bound.get(index) ?? ctx;
-  const t = setTimeout(() => {
-    reconcileIndex(run, { queued: true }).catch((e: unknown) =>
-      log.warn('hinted index refresh failed', { error: (e as Error).message }),
-    );
-  }, HINT_DELAY_MS);
-  t.unref();
-  timers.set(index, t);
+  try {
+    const index = ctx.memory?.index;
+    if (!index) return;
+    for (const p of paths) index.markDirty(p);
+    clearTimeout(timers.get(index));
+    const run = bound.get(index) ?? ctx;
+    const t = setTimeout(() => {
+      reconcileIndex(run, { queued: true }).catch((e: unknown) =>
+        log.warn('hinted index refresh failed', { error: (e as Error).message }),
+      );
+    }, HINT_DELAY_MS);
+    t.unref();
+    timers.set(index, t);
+  } catch (e) {
+    log.warn('index write hint failed', { error: (e as Error).message }); // never fail a completed write
+  }
 }
