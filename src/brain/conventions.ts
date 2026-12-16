@@ -71,6 +71,14 @@ export function buildFrontmatter(input: BuildFrontmatterInput): Frontmatter {
   };
 }
 
+/** Wikilink target extractor: `[[Note]]`, `[[dir/Note|alias]]`, `[[Note#heading]]` → the target part. */
+export const WIKILINK = /\[\[([^\]|#]+)(?:[#|][^\]]*)?\]\]/g;
+
+/** Normalize a wikilink target or note path to a comparable key: drop `.md`, unify slashes, lowercase. */
+export function linkKey(name: string): string {
+  return name.trim().replace(/\.md$/i, '').replace(/\\/g, '/').toLowerCase();
+}
+
 // ── Agenda conventions ────────────────────────────────────────────────────────
 // Reminders live IN notes (the note is the reference, no separate store): frontmatter
 // `due:`/`remind:` (the whole note is the item) and unchecked Obsidian-Tasks lines

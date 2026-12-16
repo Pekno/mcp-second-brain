@@ -2,7 +2,7 @@ import type { ServerContext } from '../brain/context.js';
 import { isExternalAdapter } from '../brain/adapters/types.js';
 import { parentSlug } from '../brain/taxonomy/store.js';
 import { externalBlocked } from '../brain/gates.js';
-import { agendaItems } from '../brain/core.js';
+import { agendaItems, vaultHealth } from '../brain/core.js';
 import { DIGEST_HORIZON_DAYS, type AgendaItem } from '../brain/agenda.js';
 
 /**
@@ -104,6 +104,19 @@ export interface AgendaView {
   horizonDays: number;
   items: AgendaItem[];
   warnings: string[];
+}
+
+const HEALTH_TTL_MS = 10 * 60_000;
+const healthCache = new WeakMap<object, { at: number; report: Awaited<ReturnType<typeof vaultHealth>> }>();
+
+/** Vault lint report, cached 10 minutes per store (the lint walks and reads the whole vault). */
+export async function healthView(ctx: ServerContext) {
+  const at = Date.parse(ctx.now());
+  const hit = healthCache.get(ctx.store);
+  if (hit && at - hit.at < HEALTH_TTL_MS) return hit.report;
+  const report = await vaultHealth(ctx);
+  healthCache.set(ctx.store, { at, report });
+  return report;
 }
 
 /**

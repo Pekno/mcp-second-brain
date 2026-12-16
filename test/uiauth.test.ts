@@ -6,6 +6,7 @@ import { loadConfig } from '../src/brain/config.js';
 import { AdapterRegistry } from '../src/brain/adapters/registry.js';
 import { TopicStore } from '../src/brain/taxonomy/store.js';
 import type { ServerContext } from '../src/brain/context.js';
+import { FakeVault } from './fake-vault.js';
 import { startOidcMock, type OidcMock } from './oidc-mock.js';
 
 const NOW = '2026-06-13T00:00:00.000Z';
@@ -26,12 +27,14 @@ describe('/ui OIDC sign-in (uiauth)', () => {
   async function start(
     extra: Record<string, string> = {},
     idp: { grants?: Record<string, string>; idClaims?: Record<string, Record<string, unknown>> } = {},
+    vault?: FakeVault,
   ): Promise<void> {
     oidc = await startOidcMock({
       ...idp,
       grants: { [UI_CLIENT]: 'mcp:access', ...idp.grants },
     });
     const registry = new AdapterRegistry();
+    if (vault) registry.register(vault as never);
     store = new TopicStore(':memory:', registry);
     const { config } = loadConfig({
       DATA_DIR: './data',
@@ -160,6 +163,27 @@ describe('/ui OIDC sign-in (uiauth)', () => {
     const fallback = await fetch(`${base}/ui?client=not-configured`, { redirect: 'manual' });
     const target = new URL(fallback.headers.get('location')!);
     expect(target.searchParams.get('client_id')).toBe(UI_CLIENT);
+  });
+
+  it('/ui/api/health serves the vault lint (cached) to an unscoped session and 403s a scoped one', async () => {
+    const vault = new FakeVault(new Map([['work/a.md', '---\ndomain: [work]\n---\n[[gone]]']]));
+    await start({ OAUTH_AUDIENCE: `${UI_CLIENT}, work-ui` }, {
+      grants: { 'work-ui': 'mcp:access' },
+      idClaims: { 'work-ui': { topic_scope: 'work' } },
+    }, vault);
+    seed();
+    const full = await login();
+    const res = await fetch(`${base}/ui/api/health`, { headers: { cookie: full } });
+    expect(res.status).toBe(200);
+    const report = (await res.json()) as { notes: number; counts: { dead_links: number } };
+    expect(report.notes).toBe(1);
+    expect(report.counts.dead_links).toBe(1);
+    const reads = vault.reads;
+    await fetch(`${base}/ui/api/health`, { headers: { cookie: full } });
+    expect(vault.reads).toBe(reads); // second call within 10 minutes: served from cache
+    const scoped = await fetch(`${base}/ui/api/health`, { headers: { cookie: await login('?client=work-ui') } });
+    expect(scoped.status).toBe(403);
+    expect((await fetch(`${base}/ui/api/health`)).status).toBe(401);
   });
 
   it('a client the IdP granted no mcp:access sees an empty view, never the full brain', async () => {

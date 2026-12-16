@@ -5,6 +5,7 @@ import { isSafeVaultPath, normalizeVaultPath } from './security.js';
 import { vaultPathInScope } from './routing/scope.js';
 import { buildFrontmatter, noteOutline, noteSection, serializeNote, validateDomain } from './conventions.js';
 import { normalizeTag } from './tags.js';
+import { lintVault, type LintNote, type LintReport } from './lint.js';
 import { collectAgenda, formatDigest, localYMD, DIGEST_HORIZON_DAYS, type AgendaItem } from './agenda.js';
 
 /**
@@ -239,6 +240,34 @@ export async function moveNote(
   await write.updateNote(from, serializeNote(fm, current.body));
   if (to !== from) await write.moveNote(from, to);
   return { from, to, domain: [slug] };
+}
+
+// ── vault health ─────────────────────────────────────────────────────────────
+
+const LINT_READ_CONCURRENCY = 8;
+
+/** Deterministic lint over every visible note (one walk + one read per note, 8 at a time). */
+export async function vaultHealth(ctx: ServerContext): Promise<LintReport & { unreadable: number }> {
+  const { read } = obsidian(ctx);
+  const paths = visiblePaths(ctx, await read.walk(''));
+  const notes: LintNote[] = [];
+  let unreadable = 0;
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (next < paths.length) {
+      const p = paths[next++]!;
+      try {
+        const n = await read.readNote(p.path);
+        notes.push({ path: p.path, frontmatter: n.frontmatter, body: n.body });
+      } catch {
+        unreadable++;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(LINT_READ_CONCURRENCY, paths.length) }, worker));
+  notes.sort((a, b) => a.path.localeCompare(b.path)); // reads finish out of order — keep samples stable
+  const report = lintVault(notes, ctx.store.listTopics().map((t) => t.slug), localYMD(ctx.now()));
+  return { ...report, unreadable };
 }
 
 // ── agenda ───────────────────────────────────────────────────────────────────

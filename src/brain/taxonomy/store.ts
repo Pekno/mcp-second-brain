@@ -24,6 +24,10 @@ CREATE TABLE IF NOT EXISTS persona_history (
   persona     TEXT NOT NULL,
   replaced_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS lint_snapshots (
+  taken_at TEXT PRIMARY KEY,
+  counts   TEXT NOT NULL
+);
 `;
 
 /** Max length of a topic's own persona on new writes (stored longer ones still load). */
@@ -330,6 +334,21 @@ export class TopicStore {
     const topic = this.getTopic(slug);
     const obs = topic?.sources['obsidian'] as { folder?: string } | undefined;
     return obs?.folder;
+  }
+
+  /** Record a weekly vault-lint snapshot (counts per category) for the next run's delta. */
+  saveLintSnapshot(takenAt: string, counts: Record<string, number>): void {
+    this.db
+      .prepare('INSERT OR REPLACE INTO lint_snapshots (taken_at, counts) VALUES (?, ?)')
+      .run(takenAt, JSON.stringify(counts));
+  }
+
+  /** The most recent lint snapshot's counts, or undefined before the first weekly run. */
+  lastLintSnapshot(): Record<string, number> | undefined {
+    const row = this.db
+      .prepare('SELECT counts FROM lint_snapshots ORDER BY taken_at DESC LIMIT 1')
+      .get() as { counts: string } | undefined;
+    return row ? (JSON.parse(row.counts) as Record<string, number>) : undefined;
   }
 
   close(): void {

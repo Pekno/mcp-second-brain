@@ -14,16 +14,8 @@ import {
   type AgendaEntry,
   type AgendaScope,
 } from './types.js';
-import { parseNote, serializeNote, extractAgendaItems } from '../conventions.js';
+import { parseNote, serializeNote, extractAgendaItems, WIKILINK, linkKey } from '../conventions.js';
 import { isSafeVaultPath } from '../security.js';
-
-/** Wikilink target extractor: `[[Note]]`, `[[dir/Note|alias]]`, `[[Note#heading]]` → the target part. */
-const WIKILINK = /\[\[([^\]|#]+)(?:[#|][^\]]*)?\]\]/g;
-
-/** Normalize a wikilink target or note path to a comparable key: drop `.md`, unify slashes, lowercase. */
-function linkKey(name: string): string {
-  return name.trim().replace(/\.md$/i, '').replace(/\\/g, '/').toLowerCase();
-}
 
 /** Frontmatter `tags` as a string array (the form the taxonomy/scaffold writes), or `[]`. */
 function noteTags(frontmatter: Record<string, unknown>): string[] {

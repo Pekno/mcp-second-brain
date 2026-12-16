@@ -3,7 +3,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { JWTPayload } from 'jose';
 import { parseScopeRoots, scopeContext, type ServerContext } from './brain/context.js';
 import { createServer } from './mcp/server.js';
-import { buildGraph, topicResources, agendaView, UI_HTML, UI_DENIED_HTML } from './web/ui.js';
+import { buildGraph, topicResources, agendaView, healthView, UI_HTML, UI_DENIED_HTML } from './web/ui.js';
 import { createVerifier, MCP_ACCESS_SCOPE as ACCESS_SCOPE, type TokenVerifier } from './oauth.js';
 import { createUiAuth, type UiAuth } from './web/uiauth.js';
 import { log } from './brain/logging.js';
@@ -290,6 +290,19 @@ async function handle(
       }
       if (path === '/ui/api/agenda') {
         sendJson(res, 200, await agendaView(uiCtx));
+        return;
+      }
+      if (path === '/ui/api/health') {
+        // The lint walks the WHOLE vault, so its samples would leak out-of-scope paths: unscoped only.
+        if (effective !== undefined) {
+          sendJson(res, 403, { error: 'health is available to unscoped sessions only' });
+          return;
+        }
+        try {
+          sendJson(res, 200, await healthView(uiCtx));
+        } catch (e) {
+          sendJson(res, 503, { error: (e as Error).message });
+        }
         return;
       }
       const prefix = '/ui/api/topic/';

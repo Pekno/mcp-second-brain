@@ -1,6 +1,8 @@
 import type { ServerContext } from './context.js';
 import { collectAgenda, formatDigest, localYMD, DIGEST_HORIZON_DAYS } from './agenda.js';
 import { redact } from './gates.js';
+import { vaultHealth } from './core.js';
+import { lintDeltaLine, type LintCounts } from './lint.js';
 import { log } from './logging.js';
 
 /**
@@ -25,6 +27,23 @@ export function msUntilNext(time: string, now: Date): number {
   return next.getTime() - now.getTime();
 }
 
+/** Monday in container-local time — the day the weekly vault-lint line rides the digest. */
+export function isMonday(iso: string): boolean {
+  return new Date(iso).getDay() === 1;
+}
+
+/** The weekly lint line (and the counts to persist once it is sent). Never throws: lint must not block the digest. */
+async function weeklyLint(ctx: ServerContext): Promise<{ line: string; counts?: LintCounts }> {
+  if (!isMonday(ctx.now())) return { line: '' };
+  try {
+    const { counts } = await vaultHealth(ctx);
+    return { line: lintDeltaLine(ctx.store.lastLintSnapshot(), counts), counts };
+  } catch (e) {
+    log.warn('weekly vault lint failed', { error: (e as Error).message });
+    return { line: '' };
+  }
+}
+
 /**
  * Collect, format, POST to ntfy. Returns false when there was nothing to send.
  * Today's TIMED items (`HH:MM` on the date) additionally get one delayed per-item push each,
@@ -41,7 +60,9 @@ export async function sendDigest(
   // ntfy is an external sink: high-sensitivity items never leave the box (invariant #3),
   // and the outbound body is secret-scanned like every read path (invariant #2).
   const sendable = items.filter((i) => !i.high);
-  if (sendable.length === 0) {
+  // Mondays: one line of what changed in the vault lint since last week (counts only, no content).
+  const lint = ctx.config.DIGEST_SUMMARY ? await weeklyLint(ctx) : { line: '' };
+  if (sendable.length === 0 && !lint.line) {
     log.info('digest: nothing due, skipping notification', { today });
     return false;
   }
@@ -49,7 +70,7 @@ export async function sendDigest(
     ? { Authorization: `Bearer ${ctx.config.NTFY_TOKEN}` }
     : {};
   if (ctx.config.DIGEST_SUMMARY) {
-    const body = redact(formatDigest(sendable));
+    const body = redact([formatDigest(sendable), lint.line].filter(Boolean).join('\n\n'));
     const res = await fetchImpl(ctx.config.NTFY_URL!, {
       method: 'POST',
       // Header values are ASCII-safe here (title has no accents; emoji stay in the body).
@@ -58,6 +79,7 @@ export async function sendDigest(
     });
     if (!res.ok) throw new Error(`ntfy POST failed (${res.status})`);
     log.info('digest sent', { today, items: sendable.length });
+    if (lint.counts) ctx.store.saveLintSnapshot(ctx.now(), lint.counts); // only after the line went out
   }
 
   // Delayed per-item pushes for today's timed items still ahead of us (ntfy needs >10s lead;
