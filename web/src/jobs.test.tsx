@@ -187,7 +187,8 @@ describe('Jobs screen', () => {
   });
 });
 
-const tile = (name: RegExp) => screen.findByRole('button', { name });
+// The tile, not the "À traiter" row (a whole-row button naming the same account).
+const tile = async (name: RegExp) => (await screen.findAllByRole('button', { name })).find((b) => b.id.endsWith('-account'))!;
 const openTile = async (name: RegExp) => {
   fireEvent.click(await tile(name));
   return screen.findByRole('dialog', { name: name.source.replace('\\', '') });
@@ -777,5 +778,55 @@ describe('Brouillons (dry runs)', () => {
     stub({ '/ui/runner/dry-runs.json': () => ({ status: 500, body: {} }) });
     render(<JobsScreen me={me()} />);
     expect((await screen.findByText(/Brouillons indisponibles/)).getAttribute('role')).toBe('alert');
+  });
+});
+
+describe('immediate feedback', () => {
+  /** fetch that holds `held` until released; everything else goes to the stub. */
+  function hold(held: string, body: unknown) {
+    const inner = globalThis.fetch;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      if (path !== held) return inner(path, init);
+      await gate;
+      return new Response(JSON.stringify(body), { status: 202 });
+    });
+    return () => release();
+  }
+
+  it('a started job shows as running at once, before the runner answers', async () => {
+    stub();
+    const release = hold('/ui/runner/jobs/briefing/run', { started: true });
+    render(<JobsScreen me={me()} />);
+    fireEvent.click(await screen.findByLabelText(/: briefing$/));
+    const btn = screen.getByLabelText(/: briefing$/) as HTMLButtonElement;
+    expect(btn.disabled).toBe(true);
+    expect(btn.textContent).toBe('En cours…');
+    release();
+    await waitFor(() => expect(screen.getByLabelText(/: briefing$/).textContent).toBe('Lancer'));
+  });
+
+  it('a sign-in request in flight spins its own button and disables the others', async () => {
+    stub({}, { ...base, instagram: { ok: true, username: 'moi', checkedAt: base.at } });
+    const release = hold('/ui/runner/auth/ig/check', { status: 'ok' });
+    render(<JobsScreen me={me()} />);
+    const dlg = await openTile(INSTA);
+    fireEvent.click(within(dlg).getByText('Vérifier maintenant'));
+    const check = within(dlg).getByText('Vérifier maintenant').closest('button')!;
+    expect(check.disabled).toBe(true);
+    expect(check.querySelector('.animate-spin')).toBeTruthy();
+    expect((within(dlg).getByText('Oublier la session').closest('button')!).disabled).toBe(true);
+    expect(within(dlg).getByText('Oublier la session').closest('button')!.querySelector('.animate-spin')).toBeNull();
+    release();
+    await waitFor(() => expect(check.disabled).toBe(false));
+  });
+
+  it('the whole "À traiter" row is clickable, not only its pill', async () => {
+    stub();
+    render(<JobsScreen me={me()} />);
+    const todo = (await screen.findByText('À traiter')).closest('section')!;
+    fireEvent.click(within(todo).getByText('Compte Instagram'));
+    expect(screen.getByRole('dialog', { name: 'Compte Instagram' })).toBeTruthy();
   });
 });

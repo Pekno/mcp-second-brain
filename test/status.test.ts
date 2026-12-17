@@ -13,6 +13,7 @@ import { createServer } from '../src/mcp/server.js';
 import { loadConfig } from '../src/brain/config.js';
 import type { Adapter } from '../src/brain/adapters/types.js';
 import { clientOf, checkAdapter, statusView, PROBE_TTL_MS } from '../src/brain/status.js';
+import { clearServiceEvents, safeDetail, serviceEvents } from '../src/brain/service-log.js';
 
 const NOW = '2026-06-13T10:00:00.000Z';
 const { config } = loadConfig({ DATA_DIR: './data' } as NodeJS.ProcessEnv);
@@ -136,7 +137,7 @@ describe('service checks', () => {
   };
   const makers: Array<[string, (f: FetchLike) => Adapter, unknown, string]> = [
     ['paperless', (f) => new PaperlessAdapter({ baseUrl: 'http://p', token: 't', fetchImpl: f }), {}, '/api/tags/?page_size=1'],
-    ['immich', (f) => new ImmichAdapter({ baseUrl: 'http://i', apiKey: 'k', fetchImpl: f }), {}, '/users/me'],
+    ['immich', (f) => new ImmichAdapter({ baseUrl: 'http://i', apiKey: 'k', fetchImpl: f }), {}, '/search/metadata'],
     ['runner', (f) => new RunnerAdapter({ baseUrl: 'http://r', fetchImpl: f }), {}, 'http://r/portfolio.json'],
     ['obsidian', (f) => new ObsidianAdapter({ baseUrl: 'http://o', apiKey: 'k', fetchImpl: f, now: () => NOW }), { authenticated: true }, 'http://o/'],
   ];
@@ -170,11 +171,28 @@ describe('service checks', () => {
     expect(await new GitHubAdapter({ token: 't', fetchImpl: spyFetch({}, 401).fetchImpl }).healthcheck()).toEqual({ ok: false, detail: 'HTTP 401' });
   });
 
+  it('journals probe changes (not a healthy first check) and keeps details safe', async () => {
+    clearServiceEvents();
+    let ok = false;
+    const a = { id: 'j', healthcheck: async () => (ok ? { ok: true } : { ok: false, detail: 'HTTP 403' }) };
+    const fine = { id: 'k', healthcheck: async () => ({ ok: true }) };
+    await checkAdapter(fine, 0);
+    await checkAdapter(a, 0);
+    await checkAdapter(a, PROBE_TTL_MS); // still failing: nothing new
+    ok = true;
+    await checkAdapter(a, 2 * PROBE_TTL_MS);
+    expect(serviceEvents('k')).toEqual([]);
+    expect(serviceEvents('j').map((e) => [e.kind, e.ok, e.detail])).toEqual([['probe', true, 'rétabli'], ['probe', false, 'HTTP 403']]);
+    expect(safeDetail('Immich search failed (403)')).toBe('HTTP 403');
+    expect(safeDetail('Obsidian read failed (404) for Notes/secret.md')).toBe('HTTP 404');
+    expect(safeDetail('getaddrinfo ENOTFOUND nas.lan')).toBe('erreur');
+  });
+
   it('statusView lists every adapter with its check', async () => {
     const registry = new AdapterRegistry();
     registry.register({ id: 'plain', healthcheck: async () => ({ ok: true }) });
     const v = await statusView(ctxWith(registry), { version: '1', startedAt: NOW });
-    expect(v.services).toEqual([{ id: 'plain', external: true, capabilities: [], probe: { ok: true, ms: expect.any(Number) } }]);
+    expect(v.services).toEqual([{ id: 'plain', external: true, capabilities: [], probe: { ok: true, ms: expect.any(Number), at: NOW }, events: [] }]);
   });
 });
 

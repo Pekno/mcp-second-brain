@@ -1,10 +1,11 @@
+import type { ReactNode } from 'react';
 import type { RunnerStatus } from '../api';
 import { Icon } from '../icons';
 import { Card, Kpi } from '../motion-kit';
 import { claudeTone, Dot } from '../runner-kit';
 import { failing, jobMeta, kpis, untilText } from './model';
 
-const go = 'btn inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border px-3 py-1 text-sm hover:text-accent';
+const go = 'inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border px-3 py-1 text-sm hover:text-accent';
 
 export function igText(ig: RunnerStatus['instagram']) {
   return ig.ok ? 'Session valide' : ig.checkedAt ? 'Instagram déconnecté' : 'Instagram non vérifié';
@@ -30,6 +31,21 @@ export function KpiRow({ status, now }: { status: RunnerStatus; now: number }) {
   );
 }
 
+/** The whole row is the button: the action pill only shows where it leads. */
+function Row({ title, text, danger = false, action, onClick }: { title: ReactNode; text?: string | null; danger?: boolean; action: ReactNode; onClick: () => void }) {
+  return (
+    <li>
+      <button type="button" onClick={onClick} className="btn group -mx-2 flex w-[calc(100%+1rem)] flex-wrap items-start justify-between gap-3 rounded-lg px-2 py-2 text-left text-sm transition-colors hover:bg-surface-2">
+        <span className="min-w-0">
+          <span className="block font-medium">{title}</span>
+          {text && <span className={`block text-xs break-words ${danger ? 'text-danger' : 'text-muted'}`}>{text}</span>}
+        </span>
+        <span className={`${go} group-hover:text-accent`}>{action}</span>
+      </button>
+    </li>
+  );
+}
+
 /** Only rendered when something needs action. */
 export function Todo({ status, onJob, onAccount }: { status: RunnerStatus; onJob: (id: string) => void; onAccount: (which: 'claude' | 'instagram') => void }) {
   const bad = status.jobs.filter(failing);
@@ -42,26 +58,10 @@ export function Todo({ status, onJob, onAccount }: { status: RunnerStatus; onJob
       <h2 className="flex items-center gap-2 text-lg"><Icon name="alert" size={18} className="text-danger" />À traiter</h2>
       <ul className="mt-3 divide-y divide-border">
         {bad.map((j) => (
-          <li key={j.id} className="flex flex-wrap items-start justify-between gap-3 py-2 text-sm">
-            <div className="min-w-0">
-              <p className="font-medium">{jobMeta(j).title}{j.consecutiveFailures > 1 && <span className="text-danger"> ×{j.consecutiveFailures}</span>}</p>
-              {j.lastResult?.message && <p className="text-xs break-words text-danger">{j.lastResult.message}</p>}
-            </div>
-            <button type="button" className={go} onClick={() => onJob(j.id)}>Voir le job<Icon name="arrowRight" size={14} /></button>
-          </li>
+          <Row key={j.id} onClick={() => onJob(j.id)} title={<>{jobMeta(j).title}{j.consecutiveFailures > 1 && <span className="text-danger"> ×{j.consecutiveFailures}</span>}</>} text={j.lastResult?.message} danger action={<>Voir le job<Icon name="arrowRight" size={14} /></>} />
         ))}
-        {claude.tone !== 'ok' && (
-          <li className="flex flex-wrap items-start justify-between gap-3 py-2 text-sm">
-            <div className="min-w-0"><p className="font-medium">Compte Claude</p><p className="text-xs text-muted">{claude.text}</p></div>
-            <button type="button" className={go} onClick={() => onAccount('claude')}><Icon name="refresh" size={14} />Reconnecter</button>
-          </li>
-        )}
-        {igBad && (
-          <li className="flex flex-wrap items-start justify-between gap-3 py-2 text-sm">
-            <div className="min-w-0"><p className="font-medium">Compte Instagram</p><p className="text-xs text-muted">{igText(status.instagram)}</p></div>
-            <button type="button" className={go} onClick={() => onAccount('instagram')}><Icon name="refresh" size={14} />Reconnecter</button>
-          </li>
-        )}
+        {claude.tone !== 'ok' && <Row onClick={() => onAccount('claude')} title="Compte Claude" text={claude.text} action={<><Icon name="refresh" size={14} />Reconnecter</>} />}
+        {igBad && <Row onClick={() => onAccount('instagram')} title="Compte Instagram" text={igText(status.instagram)} action={<><Icon name="refresh" size={14} />Reconnecter</>} />}
       </ul>
       </div>
     </Card>

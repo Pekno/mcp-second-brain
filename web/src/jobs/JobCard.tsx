@@ -50,6 +50,8 @@ function Live({ jobs }: { jobs: Job[] }) {
   return <p aria-live="polite" className="sr-only">{on.length ? `${on.join(', ')} : en cours` : ''}</p>;
 }
 
+const RUNNING = 'border-accent/60! shadow-[0_0_28px_-10px_var(--color-accent)]';
+
 const Err = ({ message }: { message: string | null }) => (message ? <p role="alert" className="pop-in text-sm text-danger">{message}</p> : null);
 
 export interface CardProps { busy: string | null; error: { id: string; message: string } | null; now: number; onRun: (id: string) => void }
@@ -60,7 +62,7 @@ export function JobCard({ job, spend, ...p }: CardProps & { job: Job; spend: Spe
   const bad = failing(job);
   const cost = costLine(spend);
   return (
-    <Card className={`relative overflow-hidden p-5 transition-[border-color,box-shadow] duration-200 ease-out ${bad ? 'border-danger! shadow-[0_0_28px_-10px_var(--color-danger)]' : 'hover:border-accent/40 hover:shadow-lg'}`}>
+    <Card className={`relative overflow-hidden p-5 transition-[border-color,box-shadow] duration-200 ease-out ${bad ? 'border-danger! shadow-[0_0_28px_-10px_var(--color-danger)]' : job.running ? RUNNING : 'hover:border-accent/40 hover:shadow-lg'}`}>
       {job.running && <div aria-hidden className="absolute inset-x-0 top-0 h-0.5 animate-[shimmer_1.4s_linear_infinite] bg-[linear-gradient(90deg,transparent,var(--color-accent),transparent)] bg-[length:200%_100%] motion-reduce:animate-none" />}
       <div id={`job-${job.id}`} className="scroll-mt-8 space-y-3">
         <div className="flex items-center gap-3">
@@ -127,7 +129,7 @@ export function PairCard({ dry, apply, dryRun, ...p }: CardProps & { dry: Job; a
   const dir = dryDirOf(dry.id);
   const [reading, setReading] = useState(false);
   return (
-    <Card className={`relative overflow-hidden p-5 transition-[border-color,box-shadow] duration-200 ease-out lg:col-span-2 ${bad ? 'border-danger! shadow-[0_0_28px_-10px_var(--color-danger)]' : 'hover:border-accent/40 hover:shadow-lg'}`}>
+    <Card className={`relative overflow-hidden p-5 transition-[border-color,box-shadow] duration-200 ease-out lg:col-span-2 ${bad ? 'border-danger! shadow-[0_0_28px_-10px_var(--color-danger)]' : dry.running || apply.running ? RUNNING : 'hover:border-accent/40 hover:shadow-lg'}`}>
       {(dry.running || apply.running) && <div aria-hidden className="absolute inset-x-0 top-0 h-0.5 animate-[shimmer_1.4s_linear_infinite] bg-[linear-gradient(90deg,transparent,var(--color-accent),transparent)] bg-[length:200%_100%] motion-reduce:animate-none" />}
       <div id={`job-${dry.id}`} className="scroll-mt-8 space-y-4">
         <div className="flex items-start gap-3">

@@ -35,6 +35,10 @@ function Fallback({ label, children }: { label: string; children: ReactNode }) {
 }
 
 type State = { tone: Tone; text: string };
+
+/** The clicked button's icon becomes a spinner while its request runs. */
+const Spin = ({ on, icon }: { on: boolean; icon?: IconName }) =>
+  on ? <Icon name="loader" size={14} className="animate-spin motion-reduce:animate-none" /> : icon ? <Icon name={icon} size={14} /> : null;
 export const claudeState = (c: RunnerStatus['claude']): State => claudeTone(c);
 
 function Tile({ id, glyph, name, state, onOpen }: { id: string; glyph: IconName; name: string; state: State; onOpen: () => void }) {
@@ -79,14 +83,14 @@ export function ClaudeDialog({ claude, onChange, onClose }: { claude: RunnerStat
   const [step, setStep] = useState<Step>('idle');
   const [url, setUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null); // the action in flight: its button spins, all are disabled
   const [confirmOut, setConfirmOut] = useState(false);
   const codeRef = useRef<HTMLInputElement>(null);
   const tokenRef = useRef<HTMLInputElement>(null);
   const firstRef = useRef<HTMLButtonElement>(null);
 
-  const run = async (fn: () => Promise<unknown>, then?: () => void) => {
-    setBusy(true);
+  const run = async (key: string, fn: () => Promise<unknown>, then?: () => void) => {
+    setBusy(key);
     setError(null);
     try {
       await fn();
@@ -94,11 +98,11 @@ export function ClaudeDialog({ claude, onChange, onClose }: { claude: RunnerStat
     } catch (e) {
       setError((e as Error).message);
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   };
   const start = () =>
-    run(async () => {
+    run('start', async () => {
       const r = await action<{ url?: string }>(`${BASE}/claude/start`);
       if (!r.url) throw new Error('Pas d’adresse de connexion reçue.');
       setUrl(r.url);
@@ -111,6 +115,7 @@ export function ClaudeDialog({ claude, onChange, onClose }: { claude: RunnerStat
     if (ref.current) ref.current.value = ''; // gone from the DOM before the request leaves
     if (!value.trim()) return;
     void run(
+      field,
       () => action(`${BASE}/claude/${field}`, { [field]: value }),
       () => {
         setStep('idle');
@@ -127,8 +132,8 @@ export function ClaudeDialog({ claude, onChange, onClose }: { claude: RunnerStat
       <AccountDialog name="Compte Claude" glyph="claude" state={claudeState(claude)} onClose={onClose} initialFocus={firstRef}>
         {step === 'idle' && (
           <div className="flex flex-wrap gap-2">
-            <button type="button" ref={firstRef} autoFocus className={btn} disabled={busy} onClick={start}><Icon name="refresh" size={14} />{claude.signedIn ? 'Se reconnecter' : 'Se connecter'}</button>
-            {claude.signedIn && <button type="button" className={ghost} disabled={busy} onClick={() => setConfirmOut(true)}><Icon name="logOut" size={14} />Se déconnecter</button>}
+            <button type="button" ref={firstRef} autoFocus className={btn} disabled={!!busy} onClick={start}><Spin on={busy === 'start'} icon="refresh" />{claude.signedIn ? 'Se reconnecter' : 'Se connecter'}</button>
+            {claude.signedIn && <button type="button" className={ghost} disabled={!!busy} onClick={() => setConfirmOut(true)}><Spin on={busy === 'signout'} icon="logOut" />Se déconnecter</button>}
           </div>
         )}
         {step === 'link' && (
@@ -150,7 +155,7 @@ export function ClaudeDialog({ claude, onChange, onClose }: { claude: RunnerStat
             <label htmlFor="claude-code" className="block">2. Collez le code de connexion</label>
             <input id="claude-code" ref={codeRef} autoFocus type="password" autoComplete="off" spellCheck={false} className={input} />
             <div className="flex gap-2">
-              <button type="submit" className={btn} disabled={busy}>Valider</button>
+              <button type="submit" className={btn} disabled={!!busy}><Spin on={busy === 'code'} />Valider</button>
               <button type="button" className={ghost} onClick={() => setStep('idle')}>Annuler</button>
             </div>
           </form>
@@ -160,7 +165,7 @@ export function ClaudeDialog({ claude, onChange, onClose }: { claude: RunnerStat
           <p className="text-muted">Lancez <code>claude setup-token</code> sur n’importe quelle machine et collez le jeton ici.</p>
           <form onSubmit={submit('token')} className="flex gap-2">
             <input aria-label="Jeton setup-token" ref={tokenRef} type="password" autoComplete="off" spellCheck={false} placeholder="sk-ant-oat01-…" className={input} />
-            <button type="submit" className={btn} disabled={busy}>Enregistrer</button>
+            <button type="submit" className={btn} disabled={!!busy}><Spin on={busy === 'token'} />Enregistrer</button>
           </form>
         </Fallback>
       </AccountDialog>
@@ -171,7 +176,7 @@ export function ClaudeDialog({ claude, onChange, onClose }: { claude: RunnerStat
           onCancel={() => setConfirmOut(false)}
           onConfirm={() => {
             setConfirmOut(false);
-            void run(() => action(`${BASE}/claude/signout`), () => { onChange(); onClose(); });
+            void run('signout', () => action(`${BASE}/claude/signout`), () => { onChange(); onClose(); });
           }}
         >
           Les jobs qui appellent Claude échoueront tant que vous ne vous reconnectez pas.
@@ -191,7 +196,7 @@ export function InstagramDialog({ ig, onChange, onClose }: { ig: RunnerStatus['i
   const [reconnect, setReconnect] = useState(false); // a valid session hides the credential fields until asked
   const [codeKind, setCodeKind] = useState<'2fa' | 'challenge' | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null); // the action in flight: its button spins, all are disabled
   const [confirmForget, setConfirmForget] = useState(false);
   const userRef = useRef<HTMLInputElement>(null);
   const passRef = useRef<HTMLInputElement>(null);
@@ -211,15 +216,15 @@ export function InstagramDialog({ ig, onChange, onClose }: { ig: RunnerStatus['i
       setError(r.message || 'Connexion impossible.');
     }
   };
-  const run = async (fn: () => Promise<IgLine | unknown>, then?: (r: IgLine) => void) => {
-    setBusy(true);
+  const run = async (key: string, fn: () => Promise<IgLine | unknown>, then?: (r: IgLine) => void) => {
+    setBusy(key);
     setError(null);
     try {
       (then ?? handle)((await fn()) as IgLine);
     } catch (e) {
       setError((e as Error).message);
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   };
   const take = (ref: { current: HTMLInputElement | null }) => {
@@ -232,26 +237,26 @@ export function InstagramDialog({ ig, onChange, onClose }: { ig: RunnerStatus['i
     const username = userRef.current?.value ?? '';
     const password = take(passRef);
     if (!username.trim() || !password) return;
-    void run(() => action(`${BASE}/ig/login`, { username, password }));
+    void run('login', () => action(`${BASE}/ig/login`, { username, password }));
   };
   const cookie = (e: FormEvent) => {
     e.preventDefault();
     const sessionid = take(cookieRef);
-    if (sessionid.trim()) void run(() => action(`${BASE}/ig/login`, { sessionid }));
+    if (sessionid.trim()) void run('cookie', () => action(`${BASE}/ig/login`, { sessionid }));
   };
   const code = (e: FormEvent) => {
     e.preventDefault();
     const c = take(codeRef);
-    if (c.trim()) void run(() => action(`${BASE}/ig/code`, { code: c }));
+    if (c.trim()) void run('code', () => action(`${BASE}/ig/code`, { code: c }));
   };
 
   return (
     <>
       <AccountDialog name="Compte Instagram" glyph="instagram" state={igState(ig)} onClose={onClose} initialFocus={ig.ok && !reconnect ? checkRef : userRef}>
         <div className="flex flex-wrap gap-2">
-          <button type="button" ref={checkRef} className={ghost} disabled={busy} onClick={() => void run(() => action(`${BASE}/ig/check`), onChange)}>Vérifier maintenant</button>
-          {ig.ok && !reconnect && <button type="button" className={ghost} disabled={busy} onClick={() => setReconnect(true)}><Icon name="refresh" size={14} />Se reconnecter</button>}
-          {ig.ok && <button type="button" className={ghost} disabled={busy} onClick={() => setConfirmForget(true)}><Icon name="logOut" size={14} />Oublier la session</button>}
+          <button type="button" ref={checkRef} className={ghost} disabled={!!busy} onClick={() => void run('check', () => action(`${BASE}/ig/check`), onChange)}><Spin on={busy === 'check'} />Vérifier maintenant</button>
+          {ig.ok && !reconnect && <button type="button" className={ghost} disabled={!!busy} onClick={() => setReconnect(true)}><Icon name="refresh" size={14} />Se reconnecter</button>}
+          {ig.ok && <button type="button" className={ghost} disabled={!!busy} onClick={() => setConfirmForget(true)}><Spin on={busy === 'forget'} icon="logOut" />Oublier la session</button>}
         </div>
         {codeKind ? (
           <form onSubmit={code} className="space-y-2 text-sm">
@@ -260,7 +265,7 @@ export function InstagramDialog({ ig, onChange, onClose }: { ig: RunnerStatus['i
             </label>
             <input id="ig-code" ref={codeRef} autoFocus type="password" autoComplete="off" inputMode="numeric" className={input} />
             <div className="flex gap-2">
-              <button type="submit" className={btn} disabled={busy}>Valider</button>
+              <button type="submit" className={btn} disabled={!!busy}><Spin on={busy === 'code'} />Valider</button>
               <button type="button" className={ghost} onClick={() => setCodeKind(null)}>Recommencer</button>
             </div>
           </form>
@@ -275,7 +280,7 @@ export function InstagramDialog({ ig, onChange, onClose }: { ig: RunnerStatus['i
               <input ref={passRef} type="password" autoComplete="off" className={input} />
             </label>
             <div className="sm:col-span-2">
-              <button type="submit" className={btn} disabled={busy}><Icon name="refresh" size={14} />Se connecter</button>
+              <button type="submit" className={btn} disabled={!!busy}><Spin on={busy === 'login'} icon="refresh" />Se connecter</button>
             </div>
           </form>
         )}
@@ -284,7 +289,7 @@ export function InstagramDialog({ ig, onChange, onClose }: { ig: RunnerStatus['i
           <p className="text-muted">Copiez le cookie <code>sessionid</code> d’un navigateur connecté à Instagram.</p>
           <form onSubmit={cookie} className="flex gap-2">
             <input aria-label="Cookie sessionid" ref={cookieRef} type="password" autoComplete="off" spellCheck={false} className={input} />
-            <button type="submit" className={btn} disabled={busy}>Enregistrer</button>
+            <button type="submit" className={btn} disabled={!!busy}><Spin on={busy === 'cookie'} />Enregistrer</button>
           </form>
         </Fallback>
       </AccountDialog>
@@ -295,7 +300,7 @@ export function InstagramDialog({ ig, onChange, onClose }: { ig: RunnerStatus['i
           onCancel={() => setConfirmForget(false)}
           onConfirm={() => {
             setConfirmForget(false);
-            void run(() => action(`${BASE}/ig/forget`), () => { onChange(); onClose(); });
+            void run('forget', () => action(`${BASE}/ig/forget`), () => { onChange(); onClose(); });
           }}
         >
           La session enregistrée est supprimée ; il faudra se reconnecter pour relire les reels.
