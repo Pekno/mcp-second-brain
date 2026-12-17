@@ -188,8 +188,8 @@ describe('/ui/media and /ui/api/veille over http', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  async function start(grants = 'mcp:access'): Promise<string> {
-    oidc = await startOidcMock({ grants: { 'brain-ui': grants } });
+  async function start(grants = 'mcp:access'): Promise<string> /* bearer header value */ {
+    oidc = await startOidcMock();
     const s = setup({
       [`${FOLDER}/2026-12-01_a.md`]: reel(),
       '_Private/secret.jpg': 'x',
@@ -201,16 +201,11 @@ describe('/ui/media and /ui/api/veille over http', () => {
     for (const p of [`${FOLDER}/media/abc.mp4`, `${FOLDER}/media/abc.jpg`, 'Other/pic.jpg', 'Other/x.md', `${FOLDER}/media/abc.mp4.md`, `${FOLDER}/media/up.JPG`, '_Private/secret.jpg']) vault.files.set(p, bytes);
     dir = mkdtempSync(join(tmpdir(), 'mmedia-'));
     const { config } = loadConfig({
-      DATA_DIR: dir, MCP_TRANSPORT: 'http', OAUTH_ISSUER: oidc.issuer, OAUTH_RESOURCE: oidc.resource, OAUTH_AUDIENCE: 'brain-ui',
+      DATA_DIR: dir, MCP_TRANSPORT: 'http', OAUTH_ISSUER: oidc.issuer, OAUTH_RESOURCE: oidc.resource,
     } as NodeJS.ProcessEnv);
-    server = await startHttpServer({ ...s.base, config: { ...config, MCP_HTTP_PORT: 0 } }, { webDist: dir });
+    server = await startHttpServer({ ...s.base, config: { ...config, MCP_HTTP_PORT: 0 } });
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-    const shell = await fetch(`${base}/ui`, { redirect: 'manual' });
-    const flow = shell.headers.getSetCookie()[0]!.split(';')[0]!;
-    const authz = await fetch(shell.headers.get('location')!, { redirect: 'manual' });
-    const cb = authz.headers.get('location')!.replace(new URL(oidc.resource).origin, base);
-    const callback = await fetch(cb, { redirect: 'manual', headers: { cookie: flow } });
-    return callback.headers.getSetCookie().find((c) => c.startsWith('ui_session='))!.split(';')[0]!;
+    return `Bearer ${await oidc.mint({ claims: { scope: `openid ${grants}` } })}`;
   }
 
   /** GET with the path verbatim (fetch would normalise `..`). */
@@ -231,7 +226,7 @@ describe('/ui/media and /ui/api/veille over http', () => {
       `/ui/media/${FOLDER}/media/up.JPG`, '/ui/media/%00.jpg', '/ui/media/Other/pic.jpg', `/ui/media/${FOLDER}/other/x.jpg`, `/ui/media/${FOLDER}/media/sub/x.jpg`,
     ];
     for (const p of bad) {
-      const r = await raw(p, { cookie });
+      const r = await raw(p, { authorization: cookie });
       expect(r.status, p).toBeGreaterThanOrEqual(400);
     }
     expect(vault.mediaReads).toBe(0);
@@ -243,41 +238,41 @@ describe('/ui/media and /ui/api/veille over http', () => {
   it('serves 200 / 206 / 416 with the right headers and caches the fetch', async () => {
     const cookie = await start();
     const url = `/ui/media/${FOLDER}/media/abc.mp4`;
-    const full = await raw(url, { cookie });
+    const full = await raw(url, { authorization: cookie });
     expect(full.status).toBe(200);
     expect(full.headers['content-type']).toBe('video/mp4');
     expect(full.headers['x-content-type-options']).toBe('nosniff');
     expect(full.headers['cache-control']).toBe('private, max-age=3600');
     expect(full.headers['accept-ranges']).toBe('bytes');
     expect(full.body.length).toBe(100);
-    const a = await raw(url, { cookie, range: 'bytes=0-9' });
+    const a = await raw(url, { authorization: cookie, range: 'bytes=0-9' });
     expect(a.status).toBe(206);
     expect(a.headers['content-range']).toBe('bytes 0-9/100');
     expect([...a.body]).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
-    expect((await raw(url, { cookie, range: 'bytes=10-' })).body.length).toBe(90);
-    expect([...(await raw(url, { cookie, range: 'bytes=-5' })).body]).toEqual([95, 96, 97, 98, 99]);
-    const bad = await raw(url, { cookie, range: 'bytes=999999-' });
+    expect((await raw(url, { authorization: cookie, range: 'bytes=10-' })).body.length).toBe(90);
+    expect([...(await raw(url, { authorization: cookie, range: 'bytes=-5' })).body]).toEqual([95, 96, 97, 98, 99]);
+    const bad = await raw(url, { authorization: cookie, range: 'bytes=999999-' });
     expect(bad.status).toBe(416);
     expect(bad.headers['content-range']).toBe('bytes */100');
     expect(vault.mediaReads).toBe(1);
-    expect((await raw(`/ui/media/${FOLDER}/media/nope.jpg`, { cookie })).status).toBe(404);
-    expect((await raw(`/ui/media/${FOLDER}/media/boom.jpg`, { cookie })).status).toBe(502); // vault failure, not a refusal
-    expect((await raw(`/ui/media/${FOLDER}/media/abc.jpg`, { cookie })).headers['content-type']).toBe('image/jpeg');
+    expect((await raw(`/ui/media/${FOLDER}/media/nope.jpg`, { authorization: cookie })).status).toBe(404);
+    expect((await raw(`/ui/media/${FOLDER}/media/boom.jpg`, { authorization: cookie })).status).toBe(502); // vault failure, not a refusal
+    expect((await raw(`/ui/media/${FOLDER}/media/abc.jpg`, { authorization: cookie })).headers['content-type']).toBe('image/jpeg');
   });
 
   it('keeps a scoped session inside its folders and serves the veille API', async () => {
     const cookie = await start('mcp:access:other');
-    expect((await raw(`/ui/media/${FOLDER}/media/abc.jpg`, { cookie })).status).toBe(400);
-    const page = await (await fetch(`${base}/ui/api/veille`, { headers: { cookie } })).json();
+    expect((await raw(`/ui/media/${FOLDER}/media/abc.jpg`, { authorization: cookie })).status).toBe(400);
+    const page = await (await fetch(`${base}/ui/api/veille`, { headers: { authorization: cookie } })).json();
     expect(page).toEqual({ cards: [], nextCursor: null });
     expect(vault.mediaReads).toBe(0);
   });
 
   it('answers /ui/api/veille and /counts for a full session', async () => {
     const cookie = await start();
-    const page = (await (await fetch(`${base}/ui/api/veille`, { headers: { cookie } })).json()) as { cards: unknown[] };
+    const page = (await (await fetch(`${base}/ui/api/veille`, { headers: { authorization: cookie } })).json()) as { cards: unknown[] };
     expect(page.cards).toHaveLength(1);
-    const counts = (await (await fetch(`${base}/ui/api/veille/counts`, { headers: { cookie } })).json()) as { total: number };
+    const counts = (await (await fetch(`${base}/ui/api/veille/counts`, { headers: { authorization: cookie } })).json()) as { total: number };
     expect(counts.total).toBe(1);
     expect(VEILLE_TOPIC).toContain('bookmarked');
   });

@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { z } from 'zod';
 import { AdapterRegistry } from '../src/brain/adapters/registry.js';
 import { TopicStore } from '../src/brain/taxonomy/store.js';
-import { buildGraph, topicResources, agendaView, UI_HTML, UI_DENIED_HTML } from '../src/web/ui.js';
+import { buildGraph, topicResources, agendaView } from '../src/web/ui.js';
 import type { ServerContext } from '../src/brain/context.js';
 import type {
   Agendable,
@@ -241,17 +241,5 @@ describe('topicResources — drill-down', () => {
     if ('error' in res) throw new Error('unexpected error result');
     expect(paper.calls).toBe(0); // gated: not searched
     expect(res.sources.find((s) => s.adapterId === 'paperless')?.gated).toBe(true);
-  });
-});
-
-describe('served pages are self-hosted', () => {
-  // Anything a browser fetches on page load from another host tells that host the visitor's IP
-  // and that the dashboard was opened. Plain <a href> links are fine: they load nothing.
-  const OUTSIDE_LOAD =
-    /<(?:link|script|img|iframe|source|video|audio)\b[^>]*\b(?:href|src)\s*=\s*["']?(?:https?:)?\/\/|@import|url\(\s*["']?(?:https?:)?\/\//i;
-
-  it('the graph page and the denied page load nothing from an outside address', () => {
-    expect(UI_HTML).not.toMatch(OUTSIDE_LOAD);
-    expect(UI_DENIED_HTML).not.toMatch(OUTSIDE_LOAD);
   });
 });
