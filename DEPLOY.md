@@ -244,6 +244,9 @@ the repo.
 3. **Create the stack** — *Stacks → Add stack*. Use the repository's
    [`docker/docker-compose.yml`](docker/docker-compose.yml) (paste it, or point Portainer at the repo).
    Provide the environment from your `.env` (or upload it). Deploy.
+   The runner's alert tap URL (`DASHBOARD_PUBLIC_URL`, set from `RUNNER_DASHBOARD_URL` in the compose)
+   now defaults to `<origin>/ui/jobs`. A stack that set it to `…/ui/runner/` (a page that no longer
+   exists) must change it to `…/ui/jobs` or leave it empty.
 4. **Verify**:
    ```bash
    curl -s http://<nas>:8765/health           # {"status":"ok"}
