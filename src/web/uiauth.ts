@@ -42,7 +42,7 @@ export interface UiSession {
 
 export interface UiAuth {
   /**
-   * 302 target + flow cookie that starts the login; `ret` is the query string to restore after.
+   * 302 target + flow cookie that starts the login; `ret` is the /ui path + query to restore after.
    * `client` picks which configured client id to sign in as (unknown/absent = the default, first).
    */
   loginRedirect(ret: string, client?: string | null): Promise<{ location: string; cookie: string }>;
@@ -147,8 +147,8 @@ export function createUiAuth(settings: UiAuthSettings, deps: UiAuthDeps = {}): U
       location.searchParams.set('state', state);
       location.searchParams.set('code_challenge', createHash('sha256').update(codeVerifier).digest('base64url'));
       location.searchParams.set('code_challenge_method', 'S256');
-      // Keep only a printable, non-header-breaking query string for the post-login return.
-      const safeRet = /^\?[\x20-\x7e]*$/.test(ret) ? ret : '';
+      // Return only to a /ui page (no `//`, so never off-origin), with a printable query string.
+      const safeRet = /^\/ui(\/[\w.~-]+)*\/?(\?[\x20-\x7e]*)?$/.test(ret) ? ret : '/ui';
       const flow = seal(secret, { st: state, cv: codeVerifier, cid, ret: safeRet, exp: epoch() + FLOW_TTL_S });
       return {
         location: location.toString(),
@@ -213,7 +213,7 @@ export function createUiAuth(settings: UiAuthSettings, deps: UiAuthDeps = {}): U
       );
       const session = seal(secret, { s: roots ?? null, exp: epoch() + SESSION_TTL_S });
       return {
-        location: `/ui${typeof flow.ret === 'string' ? flow.ret : ''}`,
+        location: typeof flow.ret === 'string' ? flow.ret : '/ui',
         cookies: [
           `${SESSION_COOKIE}=${session}; Max-Age=${SESSION_TTL_S}; ${attrs}`,
           `${FLOW_COOKIE}=; Max-Age=0; ${attrs}`,

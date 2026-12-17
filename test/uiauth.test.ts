@@ -131,14 +131,20 @@ describe('/ui OIDC sign-in (uiauth)', () => {
     expect(api.status).toBe(200);
   });
 
-  it('restores the query string (e.g. ?scope=) after the login round-trip', async () => {
+  it('restores the page and query string (e.g. /ui/graph?scope=) after the login round-trip', async () => {
     await start({ OAUTH_AUDIENCE: UI_CLIENT });
-    const shell = await fetch(`${base}/ui?scope=work`, { redirect: 'manual' });
-    const flowCookie = shell.headers.getSetCookie()[0]!.split(';')[0]!;
-    const authorize = await fetch(shell.headers.get('location')!, { redirect: 'manual' });
-    const cb = authorize.headers.get('location')!.replace(new URL(oidc.resource).origin, base);
-    const callback = await fetch(cb, { redirect: 'manual', headers: { cookie: flowCookie } });
-    expect(callback.headers.get('location')).toBe('/ui?scope=work');
+    const roundTrip = async (page: string) => {
+      const shell = await fetch(`${base}${page}`, { redirect: 'manual' });
+      const flowCookie = shell.headers.getSetCookie()[0]!.split(';')[0]!;
+      const authorize = await fetch(shell.headers.get('location')!, { redirect: 'manual' });
+      const cb = authorize.headers.get('location')!.replace(new URL(oidc.resource).origin, base);
+      const callback = await fetch(cb, { redirect: 'manual', headers: { cookie: flowCookie } });
+      return callback.headers.get('location');
+    };
+    expect(await roundTrip('/ui?scope=work')).toBe('/ui?scope=work');
+    expect(await roundTrip('/ui/graph?scope=work')).toBe('/ui/graph?scope=work');
+    // A path that could leave the origin is never restored.
+    expect(await roundTrip('/ui//evil.example/x')).toBe('/ui');
   });
 
   it('seals the token topic scope into the session (provider-driven view)', async () => {

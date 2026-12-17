@@ -293,7 +293,7 @@ async function handle(
       if (!session && !payload) {
         if (auth.ui) {
           // ?client=<id> signs in as another configured audience client (see buildAuth).
-          const { location, cookie } = await auth.ui.loginRedirect(url.search, url.searchParams.get('client'));
+          const { location, cookie } = await auth.ui.loginRedirect(path + url.search, url.searchParams.get('client'));
           res.writeHead(302, { Location: location, 'Set-Cookie': cookie });
           res.end();
           return;
