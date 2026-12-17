@@ -274,6 +274,12 @@ the repo.
 5. **Expose safely** — route the agent to `https://<your-host>/mcp` through a TLS reverse proxy.
    Add it in Claude as a custom connector by URL; it discovers `OAUTH_ISSUER` and runs the OAuth flow.
 
+6. **Veille → topics** (optional, once): new reels are linked to related topics at import (their `domain`
+   lists up to two). For reels saved before, run the runner's manual jobs from the Jobs screen:
+   `veille-link` (dry run: read `proposals.md` under `STATE_DIR/veille-link-dry/`), then `veille-link-apply`
+   (within 7 days). A topic search then also returns those reels, and persona-review can add a rule to cite
+   them. With `MEMORY_SEARCH` on, the next nightly reconcile re-indexes every note once to pick up `domain`.
+
 **Persistence:** `topics.db` lives in the `./data:/data` volume (the compose sets `DATA_DIR=/data` to
 match the mount). Back it up with the rest of the stack's volumes. The container's entrypoint chowns
 that mount to the unprivileged `node` user (UID 1000) on start, then drops privileges — so a
