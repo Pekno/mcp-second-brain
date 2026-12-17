@@ -41,6 +41,7 @@ describe('GET /status.json', () => {
     const db = new RunnerDb(path.join(dir, 'runner.db'));
     db.recordRun('demo', new Date().toISOString(), { ok: true, items: 1, message: 'fait' }, spent(1000, 10, 5, 0.25));
     const dayStart = (back: number) => new Date(Date.now() - back * 86_400_000).toISOString().slice(0, 10) + 'T00:00:00.000Z';
+    db.recordRun('many', new Date().toISOString(), { ok: true, items: 0, notes: Array.from({ length: 80 }, (_, i) => `n${i}.md`) }, spent(1, 1, 1, 0));
     db.recordRun('edge', dayStart(29), { ok: true, items: 0 }, spent(1, 1, 1, 7)); // first day of the window
     db.recordRun('old', dayStart(30), { ok: true, items: 0 }, spent(1, 1, 1, 9)); // just outside
     const scheduler = new JobScheduler(db, {});
@@ -69,6 +70,13 @@ describe('GET /status.json', () => {
     expect(body.daily[1]).toMatchObject({ runs: 1, tokensIn: 10, tokensOut: 5, costUsd: 0.25 });
   });
 
+  it('GET /runs.json caps notes per run and reports the total', async () => {
+    const { runs } = (await (await fetch(`${base}/runs.json`)).json()) as { runs: Array<{ job: string; notes: string[]; notesTotal: number }> };
+    const many = runs.find((r) => r.job === 'many')!;
+    expect(many.notes).toHaveLength(50);
+    expect(many.notesTotal).toBe(80);
+  });
+
   it('GET /runs.json lists the latest runs with usage and no credential field', async () => {
     const res = await fetch(`${base}/runs.json`);
     expect(res.status).toBe(200);
@@ -76,6 +84,6 @@ describe('GET /status.json', () => {
     expect(text).not.toMatch(/SECRET|accessToken|refreshToken|sk-ant|token"/i);
     const { runs } = JSON.parse(text) as { runs: Array<Record<string, unknown>> };
     expect(runs.length).toBeLessThanOrEqual(50);
-    expect(runs.find((r) => r.job === 'demo')).toEqual({ id: expect.any(Number), job: 'demo', at: expect.any(String), ok: true, items: 1, message: 'fait', notes: [], ms: 1000, tokensIn: 10, tokensOut: 5, costUsd: 0.25 });
+    expect(runs.find((r) => r.job === 'demo')).toEqual({ id: expect.any(Number), job: 'demo', at: expect.any(String), ok: true, items: 1, message: 'fait', notes: [], notesTotal: 0, ms: 1000, tokensIn: 10, tokensOut: 5, costUsd: 0.25 });
   });
 });

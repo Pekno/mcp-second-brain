@@ -95,7 +95,8 @@ export function buildDashboard(
 
   // Recent run history for the web app's Jobs screen (same read-only posture as /status.json).
   app.get('/runs.json', (_req: Request, res: Response) => {
-    res.json({ runs: db.latestRuns(50).map((r) => ({ ...r, message: r.message.slice(0, 300) })) });
+    // notes capped per run (a note-heavy job can list hundreds); notesTotal lets the UI say "+N autres".
+    res.json({ runs: db.latestRuns(50).map((r) => ({ ...r, message: r.message.slice(0, 300), notes: r.notes.slice(0, 50), notesTotal: r.notes.length })) });
   });
 
   app.get('/', async (req: Request, res: Response) => {
