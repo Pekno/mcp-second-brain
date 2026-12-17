@@ -10,8 +10,8 @@ const view = (uris: string[]): AgendaView => ({
   horizonDays: 7,
   warnings: [],
   items: uris.map((uri, i) => ({
-    title: `Item ${i}`, text: `Item ${i}`, kind: i === 0 ? 'review' : 'due', date: '2026-06-13',
-    uri, domain: [], source: 'obsidian', daysUntil: 0, high: false,
+    title: `Note ${i}`, text: `Item ${i}`, kind: i === 0 ? 'review' : 'due', date: '2026-06-13',
+    uri, domain: [], source: 'obsidian', daysUntil: i === 0 ? -2 : 0, high: false,
   })),
 });
 
@@ -34,7 +34,12 @@ describe('web components (reduced motion)', () => {
   it('Agenda renders items, links https only and never a javascript: URL', async () => {
     vi.stubGlobal('fetch', async () => new Response(JSON.stringify(view(['notes/a.md', 'javascript:alert(1)', 'https://example.org/m']))));
     const { container } = render(<AgendaScreen />);
+    // The item's own text (e.g. a task line), not the note title, two tasks of one note stay distinct.
     await waitFor(() => expect(screen.getByText('Item 0')).toBeTruthy());
+    expect(screen.queryByText('Note 0')).toBeNull();
+    // 3 items, 1 overdue: "à venir" counts only the other 2.
+    expect(screen.getByText('02')).toBeTruthy();
+    expect(screen.getByText('01')).toBeTruthy();
     expect(screen.getByText('revue')).toBeTruthy(); // the review kind badge
     expect(screen.getByText('javascript:alert(1)').closest('a')).toBeNull();
     expect(screen.getByText('notes/a.md').closest('a')).toBeNull();

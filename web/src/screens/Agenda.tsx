@@ -30,7 +30,7 @@ function Row({ item }: { item: AgendaItem }) {
       <div className="min-w-0">
         <p className="font-medium">
           {item.time && <span className="mr-2 font-light text-muted">{item.time}</span>}
-          {item.title}
+          {item.text}
         </p>
         {url ? (
           <a href={url} target="_blank" rel="noopener noreferrer" className="text-sm break-all text-muted underline">
@@ -58,7 +58,7 @@ export function AgendaScreen() {
           <div className="grid gap-5 sm:grid-cols-2">
             <Card className="p-6">
               <p className="text-sm text-muted">Éléments à venir</p>
-              <RollingNumber value={data.items.length} className="big-number" />
+              <RollingNumber value={data.items.length - overdue} className="big-number" />
             </Card>
             <Card className="p-6">
               <p className="text-sm text-muted">En retard</p>
