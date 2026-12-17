@@ -153,7 +153,7 @@ export function PairCard({ dry, apply, dryRun, ...p }: CardProps & { dry: Job; a
             <div className="mt-auto pt-1"><RunButton job={dry} title={meta.title} busy={p.busy === dry.id} label="Lancer l’essai" onRun={() => p.onRun(dry.id)} /></div>
           </Step>
           <Step n={2} title="Relire">
-            <p className="text-muted">Les propositions sont des fichiers sur le volume du runner : relisez-les avant d’appliquer.</p>
+            <p className="text-muted">Ouvrez les propositions de l’essai (ses fichiers, ou Brouillons plus bas) et relisez-les avant d’appliquer.</p>
           </Step>
           <Step n={3} title="Appliquer" done={applyDone} last>
             <div id={`job-${apply.id}`} className="scroll-mt-8 space-y-2"><Result job={apply} now={p.now} /></div>
