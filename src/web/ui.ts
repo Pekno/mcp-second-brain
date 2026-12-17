@@ -1,6 +1,6 @@
 import type { ServerContext } from '../brain/context.js';
 import { isExternalAdapter } from '../brain/adapters/types.js';
-import { parentSlug } from '../brain/taxonomy/store.js';
+import { parentSlug, type TopicLook } from '../brain/taxonomy/store.js';
 import { externalBlocked } from '../brain/gates.js';
 import { agendaItems, vaultHealth } from '../brain/core.js';
 import { DIGEST_HORIZON_DAYS, type AgendaItem } from '../brain/agenda.js';
@@ -18,6 +18,9 @@ export interface GraphNode {
   /** topic-only */
   slug?: string;
   sensitivity?: string;
+  /** topic-only: its icon (own, else its nearest ancestor's) and its main topic's colour slot */
+  icon?: string | null;
+  color?: string | null;
   /** adapter-only: reaches off-box? undefined if the adapter id is referenced but not registered */
   external?: boolean;
   /** adapter/tag badge: how many topics reference it */
@@ -53,6 +56,8 @@ export function buildGraph(ctx: ServerContext): { nodes: GraphNode[]; edges: Gra
       label: t.label,
       slug: t.slug,
       sensitivity,
+      icon: ctx.store.topicIcon(t.slug),
+      color: ctx.store.topicColor(t.slug),
     });
     for (const [adapterId, route] of Object.entries(t.sources)) {
       const adapter = ctx.registry.get(adapterId);
@@ -103,6 +108,8 @@ export interface AgendaView {
   horizonDays: number;
   items: AgendaItem[];
   warnings: string[];
+  /** How to draw each topic the items name (`domain`), so the UI colours them like everywhere else */
+  topics: Record<string, TopicLook>;
 }
 
 const HEALTH_TTL_MS = 10 * 60_000;
@@ -126,5 +133,10 @@ export async function healthView(ctx: ServerContext) {
  */
 export async function agendaView(ctx: ServerContext): Promise<AgendaView> {
   const { today, items, warnings } = await agendaItems(ctx, DIGEST_HORIZON_DAYS);
-  return { today, horizonDays: DIGEST_HORIZON_DAYS, items, warnings };
+  const slugs = [...new Set(items.flatMap((i) => i.domain))];
+  const topics = Object.fromEntries(slugs.flatMap((s) => {
+    const look = ctx.store.look(s);
+    return look ? [[s, look] as const] : [];
+  }));
+  return { today, horizonDays: DIGEST_HORIZON_DAYS, items, warnings, topics };
 }

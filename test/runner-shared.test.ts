@@ -13,4 +13,10 @@ describe('runner shared copies', () => {
       ).toBe(eol(`src/brain/${f}.ts`));
     });
   }
+  // The web image builds from web/ alone, so it carries the topic icon/colour lists too.
+  it('web/src/shared/topic-style.ts equals src/brain/taxonomy/style.ts', () => {
+    expect(eol('web/src/shared/topic-style.ts'), 'web copy of style.ts is stale: run `npm run sync:web-shared`').toBe(
+      eol('src/brain/taxonomy/style.ts'),
+    );
+  });
 });

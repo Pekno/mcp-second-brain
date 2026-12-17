@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { z } from 'zod';
 import type { AdapterRegistry } from '../adapters/registry.js';
+import { TOPIC_ICONS, nextColor } from './style.js';
 
 /** Topics table schema, inlined as a string so it ships in dist (tsc won't copy a .sql file). */
 const SCHEMA_SQL = `
@@ -14,6 +15,8 @@ CREATE TABLE IF NOT EXISTS topics (
   sources     TEXT NOT NULL DEFAULT '{}',
   persona     TEXT,
   tags        TEXT NOT NULL DEFAULT '[]',
+  icon        TEXT,
+  color       TEXT,
   created_at  TEXT NOT NULL,
   updated_at  TEXT NOT NULL
 );
@@ -65,6 +68,20 @@ function checkPersona(persona: string | undefined): void {
   }
 }
 
+function checkIcon(icon: string | undefined): void {
+  if (icon !== undefined && !(TOPIC_ICONS as readonly string[]).includes(icon)) {
+    throw Object.assign(new Error(`unknown icon '${icon}'; pick one of: ${TOPIC_ICONS.join(', ')}`), { code: 'invalid_icon' });
+  }
+}
+
+/** One-time backfill for topics created before icons existed, keyed by the last slug segment. */
+const LEGACY_ICONS: Record<string, string> = {
+  house: 'house', health: 'heartPulse', finance: 'wallet', family: 'users', projects: 'folderGit', hobbies: 'gamepad',
+  inbox: 'inbox', cuisine: 'chefHat', travel: 'plane', work: 'briefcase', investissement: 'trendingUp',
+  audits: 'clipboardCheck', veterinaire: 'pawPrint', archive: 'archive',
+  bricolage: 'hammer', 'bookmarked-instagram-ideas': 'bookmark', veille: 'newspaper',
+};
+
 export const sensitivitySchema = z.enum(['normal', 'high']);
 export type Sensitivity = z.infer<typeof sensitivitySchema>;
 
@@ -95,8 +112,19 @@ export interface Topic {
   persona: string | null;
   /** Canonical, platform-neutral tags; each adapter projects them into its own namespace. */
   tags: string[];
+  /** One of TOPIC_ICONS, picked at creation; null for a topic created before icons existed and not backfilled. */
+  icon: string | null;
+  /** Main topics only: the colour slot the store assigned (TOPIC_COLORS). Sub-topics are null: see `topicColor`. */
+  color: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface TopicLook {
+  slug: string;
+  label: string;
+  icon: string | null;
+  color: string | null;
 }
 
 export interface CreateTopicInput {
@@ -107,6 +135,7 @@ export interface CreateTopicInput {
   sources?: Record<string, unknown>;
   persona?: string;
   tags?: string[];
+  icon?: string;
 }
 
 export interface UpdateTopicPatch {
@@ -116,6 +145,7 @@ export interface UpdateTopicPatch {
   sources?: Record<string, unknown>;
   persona?: string;
   tags?: string[];
+  icon?: string;
 }
 
 interface TopicRow {
@@ -126,6 +156,8 @@ interface TopicRow {
   sources: string;
   persona: string | null;
   tags: string;
+  icon: string | null;
+  color: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -154,6 +186,7 @@ export class TopicStore {
     this.db.pragma('journal_mode = WAL');
     this.db.exec(SCHEMA_SQL);
     this.ensureColumns();
+    this.backfillLook();
   }
 
   /** True when `slug` is one of the scoped roots or below one; always true unscoped. */
@@ -183,6 +216,42 @@ export class TopicStore {
     );
     if (!have.has('persona')) this.db.exec('ALTER TABLE topics ADD COLUMN persona TEXT');
     if (!have.has('tags')) this.db.exec("ALTER TABLE topics ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'");
+    if (!have.has('icon')) this.db.exec('ALTER TABLE topics ADD COLUMN icon TEXT');
+    if (!have.has('color')) this.db.exec('ALTER TABLE topics ADD COLUMN color TEXT');
+  }
+
+  /**
+   * Topics created before icons and colours existed: every main topic without a colour gets one (oldest
+   * first), and a topic whose last slug segment is in LEGACY_ICONS gets that icon. Only fills nulls.
+   */
+  private backfillLook(): void {
+    const rows = this.db.prepare('SELECT slug, icon, color FROM topics ORDER BY created_at, slug').all() as Pick<TopicRow, 'slug' | 'icon' | 'color'>[];
+    const used = rows.flatMap((r) => (r.color ? [r.color] : []));
+    const set = this.db.prepare('UPDATE topics SET icon = COALESCE(icon, @icon), color = COALESCE(color, @color) WHERE slug = @slug');
+    this.db.transaction(() => {
+      for (const r of rows) {
+        const color = !r.color && !parentSlug(r.slug) ? nextColor(used) : null;
+        if (color) used.push(color);
+        const icon = r.icon ? null : (LEGACY_ICONS[r.slug.split('/').pop() ?? ''] ?? null);
+        if (color || icon) set.run({ slug: r.slug, icon, color });
+      }
+    })();
+  }
+
+  /** A topic's colour slot: its main topic's (sub-topics inherit it; the UI draws them as variants). */
+  topicColor(slug: string): string | null {
+    return this.lineageOf(slug)[0]?.color ?? null;
+  }
+
+  /** A topic's icon: its own, else its nearest ancestor's. */
+  topicIcon(slug: string): string | null {
+    return this.lineageOf(slug).reduce<string | null>((icon, t) => t.icon ?? icon, null);
+  }
+
+  /** What a UI needs to draw a topic anywhere: label, icon, colour slot. Undefined when out of scope or missing. */
+  look(slug: string): TopicLook | undefined {
+    const t = this.getTopic(slug);
+    return t && { slug, label: t.label, icon: this.topicIcon(slug), color: this.topicColor(slug) };
   }
 
   /** Validate a `sources` map: every key must be a known routable adapter, and its slice must pass that adapter's schema. */
@@ -208,6 +277,8 @@ export class TopicStore {
       sources: JSON.parse(row.sources) as Record<string, unknown>,
       persona: row.persona,
       tags: JSON.parse(row.tags ?? '[]') as string[],
+      icon: row.icon,
+      color: row.color,
       created_at: row.created_at,
       updated_at: row.updated_at,
     };
@@ -276,6 +347,7 @@ export class TopicStore {
   /** Insert a topic. `now` is injected for testability (no clock in the store). */
   createTopic(input: CreateTopicInput, now: string): Topic {
     checkPersona(input.persona);
+    checkIcon(input.icon);
     if (!this.visible(input.slug)) {
       throw new Error(`Topic '${input.slug}' is outside this connection's topic scope`);
     }
@@ -291,10 +363,13 @@ export class TopicStore {
     if (parent && !this.getTopicRaw(parent)) {
       throw new Error(`Cannot create sub-topic '${input.slug}': parent topic '${parent}' does not exist`);
     }
+    // A main topic gets the least-used colour slot, counted over the whole store (a scoped view must not
+    // hand out a colour an out-of-scope topic already wears). Sub-topics inherit theirs: see topicColor.
+    const used = (this.db.prepare('SELECT color FROM topics WHERE color IS NOT NULL').all() as { color: string }[]).map((r) => r.color);
     this.db
       .prepare(
-        `INSERT INTO topics (slug, label, routes_when, sensitivity, sources, persona, tags, created_at, updated_at)
-         VALUES (@slug, @label, @routes_when, @sensitivity, @sources, @persona, @tags, @created_at, @updated_at)`,
+        `INSERT INTO topics (slug, label, routes_when, sensitivity, sources, persona, tags, icon, color, created_at, updated_at)
+         VALUES (@slug, @label, @routes_when, @sensitivity, @sources, @persona, @tags, @icon, @color, @created_at, @updated_at)`,
       )
       .run({
         slug: input.slug,
@@ -304,6 +379,8 @@ export class TopicStore {
         sources: JSON.stringify(sources),
         persona: input.persona ?? null,
         tags: JSON.stringify(input.tags ?? []),
+        icon: input.icon ?? null,
+        color: parent ? null : nextColor(used),
         created_at: now,
         updated_at: now,
       });
@@ -316,6 +393,7 @@ export class TopicStore {
     const sources = patch.sources ?? existing.sources;
     if (patch.sources) this.validateSources(patch.sources);
     checkPersona(patch.persona);
+    checkIcon(patch.icon);
     const replaced =
       patch.persona !== undefined && !!existing.persona?.trim() && patch.persona !== existing.persona;
     // Same transaction as the update, so the old persona is never logged without being replaced.
@@ -328,7 +406,7 @@ export class TopicStore {
       this.db
         .prepare(
           `UPDATE topics SET label=@label, routes_when=@routes_when, sensitivity=@sensitivity,
-           sources=@sources, persona=@persona, tags=@tags, updated_at=@updated_at WHERE slug=@slug`,
+           sources=@sources, persona=@persona, tags=@tags, icon=@icon, updated_at=@updated_at WHERE slug=@slug`,
         )
         .run({
           slug,
@@ -338,6 +416,7 @@ export class TopicStore {
           sources: JSON.stringify(sources),
           persona: patch.persona ?? existing.persona,
           tags: JSON.stringify(patch.tags ?? existing.tags),
+          icon: patch.icon ?? existing.icon,
           updated_at: now,
         });
     })();

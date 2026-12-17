@@ -222,6 +222,7 @@ describe('topicResources — drill-down', () => {
     expect(view.items).toHaveLength(1); // beyond-horizon item dropped
     expect(view.items[0]?.daysUntil).toBe(1);
     expect(view.items[0]?.text).toContain('[REDACTED:aws_access_key]');
+    expect(view.topics).toEqual({ house: { slug: 'house', label: 'House', icon: null, color: 'cyan' } }); // drawn like the graph draws it
   });
 
   it('never queries an external source for a high-sensitivity topic', async () => {

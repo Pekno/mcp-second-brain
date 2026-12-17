@@ -16,7 +16,8 @@
     "test:watch": "vitest",
     "lint": "eslint . --ext .ts",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
-    "sync:runner-shared": "node -e \"require('fs').copyFileSync('src/brain/tags.ts','runner/src/shared/tags.ts')\""
+    "sync:runner-shared": "node -e \"require('fs').copyFileSync('src/brain/tags.ts','runner/src/shared/tags.ts')\"",
+    "sync:web-shared": "node -e \"require('fs').mkdirSync('web/src/shared',{recursive:true});require('fs').copyFileSync('src/brain/taxonomy/style.ts','web/src/shared/topic-style.ts')\""
   },
   "dependencies": {
     "@huggingface/transformers": "4.3.2",

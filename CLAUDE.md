@@ -116,6 +116,10 @@ In short:
 
 - **The runner carries a copy of `src/brain/tags.ts`** in `runner/src/shared/` (its Docker image builds from `runner/` alone). The brain files are the source: edit them, then run `npm run sync:runner-shared`; `test/runner-shared.test.ts` fails on a stale copy.
 
+- **The web app carries a copy of `src/brain/taxonomy/style.ts`** (topic icon names + colour slots) as `web/src/shared/topic-style.ts`; edit the brain file, then `npm run sync:web-shared` (same staleness test). A main topic's colour slot is assigned by the store at creation (least-used, never by the agent); `store.look(slug)` gives any screen a topic's label, icon (own or nearest ancestor's) and its root's slot, and the graph, agenda (`topics` map) and Veille counts (`topics`, via `CATEGORY_TOPIC` in `veille.ts`) all carry it. The UI draws sub-topics as shades of the root colour (`variantAmount`/`lookCss` in `web/src/topic.tsx`). The `icon` is required on `create_topic`.
+
+- **A Vite dev server running in `web/` breaks vitest there**: every suite fails in setup with "failed to find the current suite". Stop it (and its child `vite.js` process, which outlives `npx`) before `npm test`.
+
 - **Tools appear only with their adapter.** A source-specific tool sets `available` in its factory
   (`ToolDef.available`, computed from `ctx.registry`); `createServer` skips it when false. The registry
   is the scope-filtered one, so a managed connection that routes no runner topic never sees the portfolio

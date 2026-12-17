@@ -12,6 +12,7 @@ import { log } from '../logging.js';
 export const SEED_TOPICS: CreateTopicInput[] = [
   {
     slug: 'house',
+    icon: 'house',
     label: 'House & Homelab',
     routes_when: 'home network, NAS, Home Assistant, appliances, utilities, warranties',
     tags: ['house'],
@@ -21,6 +22,7 @@ export const SEED_TOPICS: CreateTopicInput[] = [
   },
   {
     slug: 'health',
+    icon: 'heartPulse',
     label: 'Health',
     routes_when: 'medical, appointments, prescriptions, lab results, wellbeing',
     sensitivity: 'high',
@@ -31,6 +33,7 @@ export const SEED_TOPICS: CreateTopicInput[] = [
   },
   {
     slug: 'finance',
+    icon: 'wallet',
     label: 'Finance',
     routes_when: 'banking, invoices, taxes, budget, insurance, subscriptions',
     tags: ['finance'],
@@ -40,6 +43,7 @@ export const SEED_TOPICS: CreateTopicInput[] = [
   },
   {
     slug: 'family',
+    icon: 'users',
     label: 'Family',
     routes_when: 'relatives, kids, school, events, personal documents',
     sensitivity: 'high',
@@ -50,6 +54,7 @@ export const SEED_TOPICS: CreateTopicInput[] = [
   },
   {
     slug: 'projects',
+    icon: 'folderGit',
     label: 'Projects',
     routes_when: 'software projects, code, repos, SideApp, side projects',
     tags: ['projects'],
@@ -62,6 +67,7 @@ export const SEED_TOPICS: CreateTopicInput[] = [
   },
   {
     slug: 'hobbies',
+    icon: 'gamepad',
     label: 'Hobbies',
     routes_when: 'reading, gaming, music, photography, leisure',
     tags: ['hobbies'],
@@ -71,6 +77,7 @@ export const SEED_TOPICS: CreateTopicInput[] = [
   },
   {
     slug: 'inbox',
+    icon: 'inbox',
     label: 'Inbox',
     routes_when: 'unsorted captures, bookmarks, things to triage',
     tags: ['inbox'],

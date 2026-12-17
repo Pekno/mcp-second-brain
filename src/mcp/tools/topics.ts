@@ -5,6 +5,7 @@ import { ok, fail, guard } from './types.js';
 import { scaffoldTopic, unscaffoldTopic } from '../../brain/taxonomy/scaffold.js';
 import { normalizeTag } from '../../brain/tags.js';
 import { PERSONA_MAX } from '../../brain/taxonomy/store.js';
+import { TOPIC_ICONS } from '../../brain/taxonomy/style.js';
 
 /** Canonicalize a tags patch, dropping empties; undefined stays undefined (no change on update). */
 function normTags(tags: string[] | undefined): string[] | undefined {
@@ -95,6 +96,9 @@ export const createTopic: ToolFactory = (ctx: ServerContext): ToolDef => ({
         .array(z.string())
         .optional()
         .describe('Canonical tags for this topic, projected to every platform (Obsidian, Paperless, …)'),
+      icon: z
+        .enum(TOPIC_ICONS)
+        .describe('The icon that best depicts this topic in the UI. Its colour is assigned automatically: a main topic gets its own, a sub-topic a variant of its parent\'s'),
     },
   },
   handler: (args) =>
@@ -107,6 +111,7 @@ export const createTopic: ToolFactory = (ctx: ServerContext): ToolDef => ({
         sources: args.sources as Record<string, unknown> | undefined,
         persona: args.persona as string | undefined,
         tags: normTags(args.tags as string[] | undefined),
+        icon: args.icon as string,
       });
       return ok(result);
     }),
@@ -117,7 +122,7 @@ export const updateTopic: ToolFactory = (ctx: ServerContext): ToolDef => ({
   config: {
     title: 'Update topic',
     description:
-      'Patch an existing topic (label, routes_when, sensitivity, sources, persona, tags). Replacing an ' +
+      'Patch an existing topic (label, routes_when, sensitivity, sources, persona, tags, icon). Replacing an ' +
       'existing `persona` (max 1200 chars) requires `confirm: true`; the old text is kept in history. ' +
       'To LINK a source to this topic, set its `sources` slice — do NOT create a note for it. ' +
       'GitHub repos: `sources: { github: { repos: ["owner/repo", ...] } }`. ' +
@@ -133,6 +138,7 @@ export const updateTopic: ToolFactory = (ctx: ServerContext): ToolDef => ({
       sources: z.record(z.unknown()).optional(),
       persona: z.string().max(PERSONA_MAX).optional().describe('Replace the topic rules'),
       tags: z.array(z.string()).optional().describe('Replace the topic canonical tags'),
+      icon: z.enum(TOPIC_ICONS).optional().describe('Replace the topic icon'),
       confirm: z.boolean().default(false).describe('Must be true to replace an existing persona'),
     },
   },
@@ -157,6 +163,7 @@ export const updateTopic: ToolFactory = (ctx: ServerContext): ToolDef => ({
           sources: args.sources as Record<string, unknown> | undefined,
           persona: args.persona as string | undefined,
           tags: normTags(args.tags as string[] | undefined),
+          icon: args.icon as string | undefined,
         },
         ctx.now(),
       );

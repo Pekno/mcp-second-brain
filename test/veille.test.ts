@@ -108,6 +108,17 @@ describe('veillePage', () => {
     expect(vault.reads).toBe(4);
   });
 
+  it('counts say which topic each category is about; one missing or out of scope stays null', async () => {
+    const { ctx, base } = setup({});
+    base.store.createTopic({ slug: 'finance', label: 'Finance', icon: 'wallet' }, NOW);
+    const { topics } = await veilleCounts(ctx);
+    expect(topics['dev-tools']).toEqual({ slug: 'projects', label: 'P', icon: null, color: 'cyan' });
+    expect(topics.finance).toMatchObject({ slug: 'finance', icon: 'wallet', color: 'violet' }); // projects, other, then finance
+    expect(topics.home).toBeNull(); // no `house` topic here
+    expect(topics.other).toBeNull();
+    expect((await veilleCounts(scopeContext(base, ['projects']))).topics.finance).toBeNull(); // out of scope: not even its colour
+  });
+
   it('a scoped-out topic returns an empty page without reading anything', async () => {
     const { ctx, vault } = setup({ [`${FOLDER}/2026-12-01_a.md`]: reel() }, true);
     expect(await veillePage(ctx)).toEqual({ cards: [], nextCursor: null });

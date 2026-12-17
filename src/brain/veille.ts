@@ -1,4 +1,5 @@
 import type { ServerContext } from './context.js';
+import type { TopicLook } from './taxonomy/store.js';
 import type { Readable } from './adapters/types.js';
 import { BrainError, guardPath, redact } from './gates.js';
 import { noteSection, serializeNote } from './conventions.js';
@@ -197,7 +198,15 @@ export async function veillePage(
 export interface VeilleCounts {
   total: number;
   categories: Record<string, number>;
+  /** The topic each category is about (CATEGORY_TOPIC), so its cards wear that topic's colour; null = none in view */
+  topics: Record<string, TopicLook | null>;
 }
+
+/** The topic a reel category is about. A missing or out-of-scope topic just leaves the category grey. */
+export const CATEGORY_TOPIC: Record<VeilleCategory, string | null> = {
+  'ai-agents': 'projects', 'dev-tools': 'projects', 'self-hosting': 'projects', 'web-design': 'projects',
+  finance: 'finance', home: 'house', other: null,
+};
 
 const COUNTS_TTL_MS = 10 * 60_000;
 // Per effective scope (a scoped view builds a fresh store per request, so the store can't be the key).
@@ -219,7 +228,14 @@ export function veilleCounts(ctx: ServerContext): Promise<VeilleCounts> {
 }
 
 async function countAll(ctx: ServerContext): Promise<VeilleCounts> {
-  const counts: VeilleCounts = { total: 0, categories: Object.fromEntries(VEILLE_CATEGORIES.map((c) => [c, 0])) };
+  const counts: VeilleCounts = {
+    total: 0,
+    categories: Object.fromEntries(VEILLE_CATEGORIES.map((c) => [c, 0])),
+    topics: Object.fromEntries(VEILLE_CATEGORIES.map((c) => {
+      const slug = CATEGORY_TOPIC[c];
+      return [c, (slug && ctx.store.look(slug)) || null];
+    })),
+  };
   const listing = await listFiles(ctx);
   if (listing) {
     const seen = new Set<string>();
