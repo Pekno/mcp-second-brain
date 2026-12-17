@@ -6,6 +6,7 @@ import { Confirm } from '../runner-kit';
 import { KpiRow, Todo } from '../jobs/Attention';
 import { JobCard, PairCard } from '../jobs/JobCard';
 import { dryWarning, jobMeta, latestRun, sections, type Item } from '../jobs/model';
+import { DryRunsCard, DryViewer, OpenDryContext, type DryRef } from '../jobs/DryRuns';
 import { RunsCard } from '../jobs/Runs';
 import { ClaudeDialog, ClaudeTile, InstagramDialog, InstagramTile } from './RunnerAccounts';
 
@@ -46,6 +47,7 @@ export function JobsScreen({ me = null, meFailed = false, pollMs = 3000, clock =
   const [starting, setStarting] = useState<string | null>(null);
   const [jobError, setJobError] = useState<{ id: string; message: string } | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [viewing, setViewing] = useState<DryRef | null>(null);
   // Relative times tick about once a minute, whatever the polling does.
   const [now, setNow] = useState(clock);
   const clockRef = useRef(clock);
@@ -147,6 +149,7 @@ export function JobsScreen({ me = null, meFailed = false, pollMs = 3000, clock =
     </div>
   );
   return (
+    <OpenDryContext.Provider value={setViewing}>
     <div className="space-y-6">
       <Title text="Jobs du" accent="runner" />
       {meFailed && <p role="alert">Runner indisponible.</p>}
@@ -158,6 +161,7 @@ export function JobsScreen({ me = null, meFailed = false, pollMs = 3000, clock =
           <Todo status={status} onJob={(id) => jump(`job-${id}`)} onAccount={(w) => setOpenAcct(w)} />
           <Section title="Planifiés" items={jobs.planned} status={status} runs={runs} {...cardProps} />
           <Section title="Manuels" items={jobs.manual} status={status} runs={runs} {...cardProps} />
+          <DryRunsCard jobs={status.jobs} version={runs} />
           <RunsCard runs={runs} jobs={status.jobs} now={now} />
           <section className="space-y-3">
             <h2 className="text-lg">Comptes</h2>
@@ -170,6 +174,7 @@ export function JobsScreen({ me = null, meFailed = false, pollMs = 3000, clock =
       )}
       {status && openAcct === 'claude' && <ClaudeDialog claude={status.claude} onChange={() => void refresh()} onClose={() => closeAcct('claude')} />}
       {status && openAcct === 'instagram' && <InstagramDialog ig={status.instagram} onChange={() => void refresh()} onClose={() => closeAcct('instagram')} />}
+      {viewing && <DryViewer file={viewing} onClose={() => setViewing(null)} />}
       {confirmId && (
         <Confirm title={`Lancer ${confirmTitle} ?`} confirmLabel="Lancer" onCancel={() => setConfirmId(null)} onConfirm={() => void run(confirmId)}>
           Ce job écrit dans le coffre les propositions issues de l’essai à blanc que vous avez relu. Les notes concernées seront créées ou modifiées.
@@ -177,5 +182,6 @@ export function JobsScreen({ me = null, meFailed = false, pollMs = 3000, clock =
         </Confirm>
       )}
     </div>
+    </OpenDryContext.Provider>
   );
 }

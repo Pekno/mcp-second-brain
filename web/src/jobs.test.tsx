@@ -35,6 +35,7 @@ function stub(handlers: Record<string, () => { status?: number; body: unknown }>
     }
     if (path === '/ui/runner/status.json') return new Response(JSON.stringify(initial));
     if (path === '/ui/runner/runs.json') return new Response(JSON.stringify({ runs: runList }));
+    if (path === '/ui/runner/dry-runs.json') return new Response(JSON.stringify({ dirs: [] }));
     return new Response('{}', { status: 404 });
   });
   return calls;
@@ -101,6 +102,7 @@ describe('Jobs screen', () => {
     let n = 0;
     vi.stubGlobal('fetch', async (path: string) => {
       if (path === '/ui/runner/runs.json') return new Response(JSON.stringify({ runs }));
+      if (path === '/ui/runner/dry-runs.json') return new Response(JSON.stringify({ dirs: [] }));
       inFlight++;
       max = Math.max(max, inFlight);
       await new Promise((r) => setTimeout(r, 60));
@@ -118,6 +120,7 @@ describe('Jobs screen', () => {
     vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
       if (init?.method === 'POST') return new Response('{"started":true}', { status: 202 });
       if (path === '/ui/runner/runs.json') return new Response(JSON.stringify({ runs }));
+      if (path === '/ui/runner/dry-runs.json') return new Response(JSON.stringify({ dirs: [] }));
       const call = ++n;
       if (call === 1) return new Response(JSON.stringify(two));
       if (call === 2) {
@@ -693,5 +696,58 @@ describe('polish', () => {
     render(<JobsScreen me={me()} clock={() => NOW} />);
     expect(await screen.findByText(/n’a pas encore tourné/)).toBeTruthy();
     expect(stepDone(1)).toBe(false);
+  });
+});
+
+describe('Brouillons (dry runs)', () => {
+  const list = { dirs: [
+    { dir: 'persona-review-dry', files: [{ name: 'topic-a.md', size: 10, mtime: '2026-06-13T08:00:00Z' }] },
+    { dir: 'consolidate-dry', files: [] },
+    { dir: 'veille-link-dry', files: [{ name: 'proposals.md', size: 10, mtime: '2026-06-12T08:00:00Z' }] },
+  ] };
+  const file = (name: string) => ({ name, mtime: '2026-06-13T08:00:00Z', truncated: false, text: '# Titre\n\n**gras** <img src=x onerror=alert(1)>' });
+  const withDry = (extra: Record<string, () => { status?: number; body: unknown }> = {}, runList: RunnerRun[] = runs) =>
+    stub({
+      '/ui/runner/dry-runs.json': () => ({ body: list }),
+      '/ui/runner/dry-runs/persona-review-dry/topic-a.md': () => ({ body: file('topic-a.md') }),
+      '/ui/runner/dry-runs/veille-link-dry/proposals.md': () => ({ body: file('proposals.md') }),
+      ...extra,
+    }, base, runList);
+
+  it('lists files per job label; a click opens the viewer as inert text; Escape closes it', async () => {
+    withDry();
+    render(<JobsScreen me={me()} />);
+    fireEvent.click(await screen.findByText('topic-a.md'));
+    const dlg = await screen.findByRole('dialog');
+    expect(await within(dlg).findByText('Titre')).toBeTruthy();
+    expect(within(dlg).getByText('gras').tagName).toBe('STRONG');
+    expect(dlg.querySelector('img')).toBeNull();
+    expect(screen.getAllByText('Revue des personas').length).toBeGreaterThan(0);
+    expect(screen.getByText('Liens de veille')).toBeTruthy();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('a run note pointing into a dry-run folder opens the same viewer', async () => {
+    const r = { ...runs[0]!, notes: ['veille-link-dry/proposals.md', 'other/x.md'] };
+    withDry({}, [r]);
+    render(<JobsScreen me={me()} />);
+    const btns = await screen.findAllByRole('button', { name: 'veille-link-dry/proposals.md' });
+    fireEvent.click(btns[0]!);
+    expect(await within(await screen.findByRole('dialog')).findByText('Titre')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'other/x.md' })).toBeNull();
+  });
+
+  it('a failed read shows an alert in the dialog', async () => {
+    withDry({ '/ui/runner/dry-runs/persona-review-dry/topic-a.md': () => ({ status: 404, body: {} }) });
+    render(<JobsScreen me={me()} />);
+    fireEvent.click(await screen.findByText('topic-a.md'));
+    expect((await within(await screen.findByRole('dialog')).findByRole('alert')).textContent).toContain('404');
+  });
+
+  it('a failed listing shows an alert', async () => {
+    stub({ '/ui/runner/dry-runs.json': () => ({ status: 500, body: {} }) });
+    render(<JobsScreen me={me()} />);
+    expect((await screen.findByText(/Brouillons indisponibles/)).getAttribute('role')).toBe('alert');
   });
 });

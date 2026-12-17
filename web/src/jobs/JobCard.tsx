@@ -3,16 +3,19 @@ import { safeHttpUrl, type RunnerRun } from '../api';
 import { Icon } from '../icons';
 import { Card } from '../motion-kit';
 import { Dot, jobState, when } from '../runner-kit';
+import { dryRef, useOpenDry } from './DryRuns';
 import { costLine, dryWarning, failing, jobMeta, relTime, scheduleText, type Job, type Spend } from './model';
 
 export function NoteList({ notes }: { notes: string[] }) {
+  const openDry = useOpenDry();
   return (
     <ul className="mt-1 space-y-0.5 text-xs text-muted">
       {notes.map((n, i) => {
         const href = safeHttpUrl(n);
+        const ref = dryRef(n);
         return (
           <li key={i} className="break-all">
-            {href ? <a href={href} target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">{href}</a> : n}
+            {ref ? <button type="button" onClick={() => openDry(ref)} className="text-accent hover:underline">{n}</button> : href ? <a href={href} target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">{href}</a> : n}
           </li>
         );
       })}
