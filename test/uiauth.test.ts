@@ -218,6 +218,24 @@ describe('/ui OIDC sign-in (uiauth)', () => {
     expect((await fetch(`${base}/ui/api/health`)).status).toBe(401);
   });
 
+  it('/ui/api/status serves the brain overview to an unscoped session and 403s a scoped one', async () => {
+    await start({ OAUTH_AUDIENCE: `${UI_CLIENT}, work-ui` }, {
+      grants: { 'work-ui': 'mcp:access' },
+      idClaims: { 'work-ui': { topic_scope: 'work' } },
+    }, new FakeVault(new Map()));
+    seed();
+    const full = await login();
+    const res = await fetch(`${base}/ui/api/status`, { headers: { cookie: full } });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { services: unknown[]; tools: { daily: unknown[] }; brain: { version: string } };
+    expect(body.services).toHaveLength(1);
+    expect(body.tools.daily).toHaveLength(30);
+    expect(body.brain.version).toBeTruthy();
+    const scoped = await fetch(`${base}/ui/api/status`, { headers: { cookie: await login('?client=work-ui') } });
+    expect(scoped.status).toBe(403);
+    expect((await fetch(`${base}/ui/api/status`)).status).toBe(401);
+  });
+
   it('a client the IdP granted no mcp:access sees an empty view, never the full brain', async () => {
     // The login asks for `mcp:access`; an AS grants requested ∩ allowed, so an ungranted client
     // comes back with `openid` alone — and that seals an empty view, not a full one.

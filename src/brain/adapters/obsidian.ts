@@ -14,6 +14,7 @@ import {
   type MediaReadable,
   type AgendaEntry,
   type AgendaScope,
+  Probeable,
 } from './types.js';
 import { parseNote, serializeNote, extractAgendaItems, isStale, noteSection, WIKILINK, linkKey } from '../conventions.js';
 import type { MemoryIndex } from '../memory/index.js';
@@ -81,7 +82,7 @@ interface SimpleSearchMatch {
  * plugin's OpenAPI spec (coddingtonbear/obsidian-local-rest-api).
  */
 export class ObsidianAdapter
-  implements Readable, Writable, Searchable, Taggable, Relatable, Agendable, MediaReadable
+  implements Readable, Writable, Searchable, Taggable, Relatable, Agendable, MediaReadable, Probeable
 {
   readonly id = 'obsidian';
   readonly external = false; // local vault — never gated for high-sensitivity topics
@@ -138,6 +139,11 @@ export class ObsidianAdapter
     } catch (e) {
       return { ok: false, detail: (e as Error).message };
     }
+  }
+
+  /** Status-page probe: the same cheap call as the healthcheck. */
+  probe(): Promise<HealthStatus> {
+    return this.healthcheck();
   }
 
   async readNote(path: string): Promise<NoteContent> {

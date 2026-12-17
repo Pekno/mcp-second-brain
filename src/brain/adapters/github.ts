@@ -6,6 +6,7 @@ import type {
   Agendable,
   AgendaEntry,
   AgendaScope,
+  Probeable,
 } from './types.js';
 import type { FetchLike } from './obsidian.js';
 
@@ -35,7 +36,7 @@ interface CodeSearchItem {
  * GitHub REST adapter (read/gather). Resolves a topic's repo list, code-searches
  * each repo and surfaces READMEs. Endpoints follow https://docs.github.com/en/rest.
  */
-export class GitHubAdapter implements Searchable, Agendable {
+export class GitHubAdapter implements Searchable, Agendable, Probeable {
   readonly id = 'github';
   readonly external = true;
   readonly routeSchema = githubRouteSchema;
@@ -74,6 +75,21 @@ export class GitHubAdapter implements Searchable, Agendable {
     try {
       const res = await this.request('/rate_limit');
       return res.ok ? { ok: true } : { ok: false, detail: `HTTP ${res.status}` };
+    } catch (e) {
+      return { ok: false, detail: (e as Error).message };
+    }
+  }
+
+  /** Status-page probe: /rate_limit costs no quota and tells how much is left. */
+  async probe(): Promise<HealthStatus> {
+    try {
+      const res = await this.request('/rate_limit');
+      if (!res.ok) return { ok: false, detail: `HTTP ${res.status}` };
+      const core = ((await res.json().catch(() => ({}))) as { resources?: { core?: { remaining?: number; limit?: number } } })
+        .resources?.core;
+      return core?.remaining !== undefined && core.limit !== undefined
+        ? { ok: true, detail: `API ${core.remaining}/${core.limit} restantes` }
+        : { ok: true };
     } catch (e) {
       return { ok: false, detail: (e as Error).message };
     }

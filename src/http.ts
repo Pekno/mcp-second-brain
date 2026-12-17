@@ -2,7 +2,8 @@ import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { JWTPayload } from 'jose';
 import { parseScopeRoots, scopeContext, type ServerContext } from './brain/context.js';
-import { createServer } from './mcp/server.js';
+import { createServer, SERVER_VERSION } from './mcp/server.js';
+import { statusView } from './brain/status.js';
 import { buildGraph, topicResources, agendaView, healthView, UI_HTML, UI_DENIED_HTML } from './web/ui.js';
 import { createVerifier, MCP_ACCESS_SCOPE as ACCESS_SCOPE, type TokenVerifier } from './oauth.js';
 import { createUiAuth, type UiAuth } from './web/uiauth.js';
@@ -151,6 +152,8 @@ function readBody(req: IncomingMessage): Promise<string> {
     req.on('error', reject);
   });
 }
+
+const STARTED_AT = new Date().toISOString();
 
 async function handle(
   ctx: ServerContext,
@@ -389,6 +392,15 @@ async function handle(
         } catch (e) {
           sendJson(res, 503, { error: (e as Error).message });
         }
+        return;
+      }
+      if (path === '/ui/api/status') {
+        // Names every adapter, client and job: unscoped sessions only.
+        if (effective !== undefined) {
+          sendJson(res, 403, { error: 'status is available to unscoped sessions only' });
+          return;
+        }
+        sendJson(res, 200, await statusView(uiCtx, { version: SERVER_VERSION, startedAt: STARTED_AT }));
         return;
       }
       const prefix = '/ui/api/topic/';

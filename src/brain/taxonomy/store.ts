@@ -28,7 +28,30 @@ CREATE TABLE IF NOT EXISTS lint_snapshots (
   taken_at TEXT PRIMARY KEY,
   counts   TEXT NOT NULL
 );
+-- Daily totals per tool x client (no per-call log); rows older than 30 days are pruned.
+CREATE TABLE IF NOT EXISTS tool_stats (
+  day      TEXT NOT NULL,
+  tool     TEXT NOT NULL,
+  client   TEXT NOT NULL,
+  calls    INTEGER NOT NULL DEFAULT 0,
+  errors   INTEGER NOT NULL DEFAULT 0,
+  ms_total INTEGER NOT NULL DEFAULT 0,
+  ms_max   INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, tool, client)
+);
 `;
+
+export const TOOL_STATS_DAYS = 30;
+
+export interface ToolStatRow {
+  day: string;
+  tool: string;
+  client: string;
+  calls: number;
+  errors: number;
+  msTotal: number;
+  msMax: number;
+}
 
 /** Max length of a topic's own persona on new writes (stored longer ones still load). */
 export const PERSONA_MAX = 1200;
@@ -349,6 +372,38 @@ export class TopicStore {
       .prepare('SELECT counts FROM lint_snapshots ORDER BY taken_at DESC LIMIT 1')
       .get() as { counts: string } | undefined;
     return row ? (JSON.parse(row.counts) as Record<string, number>) : undefined;
+  }
+
+  private lastStatsPrune = '';
+
+  /**
+   * Add one tool call to its (day, tool, client) bucket. `day` is a UTC `YYYY-MM-DD` from the
+   * injected clock; rows older than 30 days are dropped at most once per day. Scoped views share
+   * the handle, so stats land in the one real DB under any connection.
+   */
+  recordToolCall(day: string, tool: string, client: string, ms: number, error: boolean): void {
+    this.db
+      .prepare(
+        `INSERT INTO tool_stats (day, tool, client, calls, errors, ms_total, ms_max) VALUES (?, ?, ?, 1, ?, ?, ?)
+         ON CONFLICT (day, tool, client) DO UPDATE SET calls = calls + 1, errors = errors + excluded.errors,
+           ms_total = ms_total + excluded.ms_total, ms_max = MAX(ms_max, excluded.ms_max)`,
+      )
+      .run(day, tool, client, error ? 1 : 0, Math.round(ms), Math.round(ms));
+    if (day > this.lastStatsPrune) {
+      this.lastStatsPrune = day;
+      const cutoff = new Date(Date.parse(`${day}T00:00:00Z`) - (TOOL_STATS_DAYS - 1) * 86_400_000).toISOString().slice(0, 10);
+      this.db.prepare('DELETE FROM tool_stats WHERE day < ?').run(cutoff);
+    }
+  }
+
+  /** Every stored bucket from `sinceDay` (inclusive), oldest first. */
+  toolStats(sinceDay: string): ToolStatRow[] {
+    return this.db
+      .prepare(
+        `SELECT day, tool, client, calls, errors, ms_total AS msTotal, ms_max AS msMax
+         FROM tool_stats WHERE day >= ? ORDER BY day, tool, client`,
+      )
+      .all(sinceDay) as ToolStatRow[];
   }
 
   close(): void {

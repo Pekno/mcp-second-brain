@@ -179,6 +179,22 @@ export interface MediaReadable extends Adapter {
   readMedia(path: string): Promise<ReadableStream<Uint8Array> | Uint8Array>;
 }
 
+/** Outcome of one liveness probe; `detail` is short display text (e.g. a quota line). */
+export interface ProbeResult {
+  ok: boolean;
+  ms: number;
+  detail?: string;
+}
+
+/**
+ * Capability: a cheap, read-only call that proves the service answers (the status page).
+ * The caller times it (`ms`), bounds it with a timeout and caches it — `probe` only reports
+ * ok/detail. An adapter without it shows as "not verified", never as down.
+ */
+export interface Probeable extends Adapter {
+  probe(): Promise<Omit<ProbeResult, 'ms'>>;
+}
+
 // ── Structural capability guards — branch on capability, never on id ──────────
 /** Fail-safe external check: an adapter is external unless it explicitly declares `external: false`. */
 export const isExternalAdapter = (a: Adapter): boolean => a.external ?? true;
@@ -200,3 +216,5 @@ export const isAgendable = (a: Adapter): a is Agendable =>
   typeof (a as Agendable).agenda === 'function';
 export const isMediaReadable = (a: Adapter): a is MediaReadable =>
   typeof (a as MediaReadable).readMedia === 'function';
+export const isProbeable = (a: Adapter): a is Probeable =>
+  typeof (a as Probeable).probe === 'function';

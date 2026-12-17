@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { HealthStatus, KnowledgeHit, Searchable } from './types.js';
+import type { HealthStatus, KnowledgeHit, Probeable, Searchable } from './types.js';
 import type { FetchLike } from './obsidian.js';
 
 /**
@@ -149,7 +149,7 @@ const fmt = (n: number): string => n.toFixed(2);
  * default (external) would block a `high`-sensitivity finance topic from routing to the very
  * source that holds its data.
  */
-export class RunnerAdapter implements Searchable {
+export class RunnerAdapter implements Searchable, Probeable {
   readonly id = 'runner';
   readonly external = false;
   readonly routeSchema = runnerRouteSchema;
@@ -224,6 +224,16 @@ export class RunnerAdapter implements Searchable {
   async healthcheck(): Promise<HealthStatus> {
     try {
       const res = await this.request('/portfolio.json');
+      return res.ok ? { ok: true } : { ok: false, detail: `HTTP ${res.status}` };
+    } catch (e) {
+      return { ok: false, detail: (e as Error).message };
+    }
+  }
+
+  /** Status-page probe: /status.json is the runner's cheap, credential-free overview. */
+  async probe(): Promise<HealthStatus> {
+    try {
+      const res = await this.request('/status.json');
       return res.ok ? { ok: true } : { ok: false, detail: `HTTP ${res.status}` };
     } catch (e) {
       return { ok: false, detail: (e as Error).message };

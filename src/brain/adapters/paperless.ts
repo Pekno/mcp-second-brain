@@ -6,6 +6,7 @@ import type {
   Taggable,
   TagListable,
   Relatable,
+  Probeable,
 } from './types.js';
 import type { FetchLike } from './obsidian.js';
 import { normalizeTag, tagMatches } from '../tags.js';
@@ -46,7 +47,7 @@ interface PaperlessDocFull extends PaperlessDoc {
  * Paperless-ngx REST adapter (read/gather + tag creation for scaffolding).
  * Endpoints follow https://docs.paperless-ngx.com/api/.
  */
-export class PaperlessAdapter implements Searchable, Taggable, TagListable, Relatable {
+export class PaperlessAdapter implements Searchable, Taggable, TagListable, Relatable, Probeable {
   readonly id = 'paperless';
   readonly external = true;
   readonly routeSchema = paperlessRouteSchema;
@@ -84,6 +85,11 @@ export class PaperlessAdapter implements Searchable, Taggable, TagListable, Rela
     } catch (e) {
       return { ok: false, detail: (e as Error).message };
     }
+  }
+
+  /** Status-page probe: the same cheap call as the healthcheck. */
+  probe(): Promise<HealthStatus> {
+    return this.healthcheck();
   }
 
   async search(query: string, route: unknown, limit: number): Promise<KnowledgeHit[]> {

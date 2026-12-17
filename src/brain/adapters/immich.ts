@@ -6,6 +6,7 @@ import type {
   Taggable,
   TagListable,
   Relatable,
+  Probeable,
 } from './types.js';
 import type { FetchLike } from './obsidian.js';
 import { normalizeTag, tagMatches } from '../tags.js';
@@ -98,7 +99,7 @@ const normName = (s: string): string => s.trim().toLowerCase();
  * the `x-api-key` header. Facial recognition is humans-only on Immich, so non-person subjects (a pet)
  * are found via smart/CLIP `query`, not `personIds`.
  */
-export class ImmichAdapter implements Searchable, Taggable, TagListable, Relatable {
+export class ImmichAdapter implements Searchable, Taggable, TagListable, Relatable, Probeable {
   readonly id = 'immich';
   readonly external = true; // off-box; gates high-sensitivity topics (photos of people are sensitive)
   readonly routeSchema = immichRouteSchema;
@@ -136,6 +137,11 @@ export class ImmichAdapter implements Searchable, Taggable, TagListable, Relatab
     } catch (e) {
       return { ok: false, detail: (e as Error).message };
     }
+  }
+
+  /** Status-page probe: the same cheap call as the healthcheck. */
+  probe(): Promise<HealthStatus> {
+    return this.healthcheck();
   }
 
   // ── Gather ────────────────────────────────────────────────────────────────────

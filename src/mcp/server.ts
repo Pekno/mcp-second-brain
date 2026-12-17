@@ -18,6 +18,7 @@ import { portfolioTools } from './tools/portfolio.js';
 import { registerPrompts } from './prompts.js';
 import type { ToolFactory } from './tools/types.js';
 import { log } from '../brain/logging.js';
+import { recordToolCall } from '../brain/status.js';
 import { MemoryIndex } from '../brain/memory/index.js';
 import { TransformersEmbedder } from '../brain/memory/embedder.js';
 import { reconcileIndex, bindMemoryContext } from '../brain/memory/sync.js';
@@ -147,9 +148,11 @@ function argSummary(args: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
+export const SERVER_VERSION = '0.1.0';
+
 export function createServer(ctx: ServerContext): McpServer {
   const server = new McpServer(
-    { name: 'second-brain-mcp', version: '0.1.0' },
+    { name: 'second-brain-mcp', version: SERVER_VERSION },
     { instructions: renderInstructions(ctx) },
   );
 
@@ -170,6 +173,7 @@ export function createServer(ctx: ServerContext): McpServer {
           : undefined,
         args: argSummary(args ?? {}),
       });
+      recordToolCall(ctx, def.name, Date.now() - started, Boolean(result.isError));
       return result as never;
     });
     log.debug('registered tool', { tool: def.name });
