@@ -90,6 +90,8 @@ export interface VeilleCard {
   code: string | null;
   captionOnly: boolean;
   media: { video: string; still: string } | null;
+  /** trash only */
+  trashedAt?: string;
 }
 
 export interface VeillePage {
@@ -108,6 +110,8 @@ export const fetchVeille = (cursor: string | null, category: string | null) => {
   if (category) q.set('category', category);
   return getJson<VeillePage>(`/ui/api/veille?${q}`);
 };
+
+export const fetchVeilleTrash = () => getJson<VeillePage>('/ui/api/veille/trash');
 
 /** `/ui/media/<vault path>` — each segment encoded, the slashes kept. */
 export const mediaUrl = (vaultPath: string) => `/ui/media/${vaultPath.split('/').map(encodeURIComponent).join('/')}`;

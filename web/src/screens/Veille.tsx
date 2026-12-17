@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
+  ActionError,
   VEILLE_CATEGORIES,
+  action,
   fetchVeille,
+  fetchVeilleTrash,
   mediaUrl,
   safeHttpUrl,
   useApi,
@@ -14,6 +17,7 @@ import {
 import { renderInline } from '../inline-md';
 import { Loading } from '../Loading';
 import { Stagger, Title } from '../motion-kit';
+import { Confirm } from '../runner-kit';
 
 const CATEGORY: Record<VeilleCategory, { label: string; color: string }> = {
   'ai-agents': { label: 'IA & agents', color: 'var(--color-cat-ai-agents)' },
@@ -121,7 +125,7 @@ function Bullets({ title, items }: { title: string; items: string[] }) {
   );
 }
 
-function Detail({ card, layoutId, onClose }: { card: VeilleCard; layoutId?: string; onClose: () => void }) {
+function Detail({ card, layoutId, onClose, footer }: { card: VeilleCard; layoutId?: string; onClose: () => void; footer?: ReactNode }) {
   const url = card.source ? safeHttpUrl(card.source) : null;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -183,6 +187,7 @@ function Detail({ card, layoutId, onClose }: { card: VeilleCard; layoutId?: stri
               Ouvrir le reel
             </a>
           )}
+          {footer}
         </div>
       </motion.div>
     </motion.div>
@@ -199,9 +204,15 @@ async function pageWithCards(cursor: string | null, category: string | null, liv
 
 const GRID = 'grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-5 2xl:grid-cols-6';
 
-export function VeilleScreen() {
+export function VeilleScreen({ canTrash = false }: { canTrash?: boolean }) {
   const reduce = useReducedMotion();
-  const { data: counts } = useApi<VeilleCounts>('/ui/api/veille/counts');
+  const { data: loadedCounts } = useApi<VeilleCounts>('/ui/api/veille/counts');
+  const [counts, setCounts] = useState<VeilleCounts | null>(null);
+  useEffect(() => setCounts(loadedCounts), [loadedCounts]);
+  const [trashView, setTrashView] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [category, setCategory] = useState<VeilleCategory | null>(null);
   const [cards, setCards] = useState<VeilleCard[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -218,7 +229,7 @@ export function VeilleScreen() {
     epoch.current++;
     setLoading(true);
     setError(null);
-    pageWithCards(null, category, () => live).then(
+    (trashView ? fetchVeilleTrash() : pageWithCards(null, category, () => live)).then(
       (p) => {
         if (!live) return;
         setCards(p.cards);
@@ -231,7 +242,7 @@ export function VeilleScreen() {
       live = false;
       epoch.current++;
     };
-  }, [category]);
+  }, [category, trashView]);
 
   const more = useCallback(() => {
     if (!cursor || loading) return;
@@ -267,8 +278,30 @@ export function VeilleScreen() {
   }, [cards]);
 
   const current = cards.find((c) => c.path === selected);
+  /** Move the open reel to / out of the trash, then drop it from this list and fix the counts. */
+  const move = async (card: VeilleCard, kind: 'trash' | 'restore') => {
+    setBusy(true);
+    setActionError(null);
+    try {
+      await action(`/ui/api/veille/${kind}`, { path: card.path, confirm: true });
+      setCards((cs) => cs.filter((c) => c.path !== card.path));
+      setSelected(null);
+      setConfirming(false);
+      const d = kind === 'trash' ? -1 : 1;
+      setCounts((c) => c && { total: c.total + d, categories: { ...c.categories, [card.category]: (c.categories[card.category] ?? 0) + d } });
+    } catch (e) {
+      setConfirming(false);
+      setActionError(e instanceof ActionError || e instanceof Error ? e.message : 'Échec');
+    } finally {
+      setBusy(false);
+    }
+  };
   const id = (c: VeilleCard) => (reduce ? undefined : `reel-${c.path}`);
-  const close = useCallback(() => setSelected(null), []);
+  const close = useCallback(() => {
+    setSelected(null);
+    setConfirming(false);
+    setActionError(null);
+  }, []);
   const chipLabel = (c: VeilleCategory | null) => {
     const n = c ? counts?.categories[c] : counts?.total;
     return `${c ? CATEGORY[c].label : 'Tout'}${n === undefined ? '' : ` · ${n}`}`;
@@ -288,9 +321,21 @@ export function VeilleScreen() {
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <Title text="Votre" accent="veille" />
+        <Title text={trashView ? 'La' : 'Votre'} accent={trashView ? 'corbeille' : 'veille'} />
         <div className="flex flex-wrap gap-2" role="group" aria-label="Filtrer par catégorie">
-          {[null, ...cats].map((c) => (
+          {canTrash && (
+            <button
+              type="button"
+              aria-pressed={trashView}
+              onClick={() => (setCategory(null), setTrashView((t) => !t))}
+              className={`rounded-full border px-3.5 py-1.5 text-sm transition-colors ${
+                trashView ? 'border-accent bg-accent text-accent-fg' : 'border-border bg-surface text-fg hover:border-accent'
+              }`}
+            >
+              Corbeille
+            </button>
+          )}
+          {(trashView ? [] : [null, ...cats]).map((c) => (
             <button
               key={c ?? 'all'}
               type="button"
@@ -306,7 +351,7 @@ export function VeilleScreen() {
         </div>
       </div>
       {error && <p role="alert">Veille indisponible ({error}).</p>}
-      {!loading && !error && !cursor && cards.length === 0 && <p className="glass-card p-6">Aucun reel à afficher.</p>}
+      {!loading && !error && !cursor && cards.length === 0 && <p className="glass-card p-6">{trashView ? 'La corbeille est vide.' : 'Aucun reel à afficher.'}</p>}
       {loading && cards.length === 0 && (
         <div className={GRID} aria-hidden>
           {Array.from({ length: 10 }, (_, i) => (
@@ -326,7 +371,39 @@ export function VeilleScreen() {
           Charger la suite
         </button>
       )}
-      <AnimatePresence>{current && <Detail key={current.path} card={current} layoutId={id(current)} onClose={close} />}</AnimatePresence>
+      <AnimatePresence>
+        {current && (
+          <Detail
+            key={current.path}
+            card={current}
+            layoutId={id(current)}
+            onClose={close}
+            footer={
+              canTrash && (
+                <div className="mt-6 border-t border-border pt-4">
+                  {actionError && <p role="alert" className="mb-2 text-sm text-danger">{actionError}</p>}
+                  {trashView ? (
+                    <button type="button" disabled={busy} onClick={() => void move(current, 'restore')} className="rounded-full border border-border px-4 py-1.5 text-sm hover:text-accent disabled:opacity-50">
+                      Restaurer
+                    </button>
+                  ) : (
+                    <button type="button" disabled={busy} onClick={() => setConfirming(true)} className="rounded-full border border-border px-4 py-1.5 text-sm text-danger hover:border-danger disabled:opacity-50">
+                      Mettre à la corbeille
+                    </button>
+                  )}
+                </div>
+              )
+            }
+          />
+        )}
+      </AnimatePresence>
+      {confirming && current && (
+        <Confirm title="Mettre ce reel à la corbeille ?" confirmLabel="Mettre à la corbeille" onCancel={() => setConfirming(false)} onConfirm={() => void move(current, 'trash')}>
+          <p className="text-sm text-muted">
+            La note passe dans la corbeille. La vidéo et l’image sont conservées et le reel ne sera pas réimporté. Vous pourrez le restaurer depuis l’onglet Corbeille.
+          </p>
+        </Confirm>
+      )}
     </div>
   );
 }

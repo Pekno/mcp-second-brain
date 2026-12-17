@@ -62,7 +62,7 @@ export function Confirm({ title, children, confirmLabel, onConfirm, onCancel }: 
     };
   }, []);
   return (
-    <div className="fixed inset-0 z-40 grid place-items-center bg-black/40 p-4">
+    <div className="fixed inset-0 z-[60] grid place-items-center bg-black/40 p-4">
       <div ref={box} role="dialog" aria-modal="true" aria-label={title} className="glass-card w-full max-w-md space-y-4 p-6">
         <h2 className="text-lg">{title}</h2>
         <div className="text-sm text-muted">{children}</div>

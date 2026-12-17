@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import { renderInline } from './inline-md';
 import { VeilleScreen } from './screens/Veille';
 import type { VeilleCard } from './api';
@@ -92,5 +92,52 @@ describe('veille screen', () => {
     first.unmount();
     render(<VeilleScreen />);
     await waitFor(() => expect(screen.getByText('vu')).toBeTruthy());
+  });
+  it('trashes behind a confirmation, drops the card and the count; hides the action when not allowed', async () => {
+    const posts: { url: string; body: string; headers: Record<string, string> }[] = [];
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        posts.push({ url, body: String(init.body), headers: init.headers as Record<string, string> });
+        return new Response(JSON.stringify({ from: 'a', to: 'b' }));
+      }
+      return new Response(JSON.stringify(url.includes('/counts') ? { total: 1, categories: { 'dev-tools': 1 } } : { cards: [card()], nextCursor: null }));
+    });
+    const hidden = render(<VeilleScreen />);
+    await waitFor(() => screen.getByText('Titre A'));
+    fireEvent.click(screen.getByRole('button', { name: 'Titre A' }));
+    await screen.findByRole('dialog');
+    expect(screen.queryByText('Mettre à la corbeille')).toBeNull();
+    expect(screen.queryByText('Corbeille')).toBeNull();
+    hidden.unmount();
+
+    render(<VeilleScreen canTrash />);
+    await waitFor(() => screen.getByText('Titre A'));
+    await waitFor(() => screen.getByText('Tout · 1'));
+    fireEvent.click(screen.getByRole('button', { name: 'Titre A' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Mettre à la corbeille' }));
+    expect(posts).toEqual([]); // nothing before the confirmation
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Mettre ce reel à la corbeille ?' })).getByRole('button', { name: 'Mettre à la corbeille' }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toMatchObject({ url: '/ui/api/veille/trash', body: JSON.stringify({ path: 'Bookmarks/Instagram/2026-12-01_a.md', confirm: true }) });
+    expect(posts[0]!.headers['X-SB-Action']).toBe('1');
+    await waitFor(() => expect(screen.queryByText('Titre A')).toBeNull());
+    expect(screen.getByText('Tout · 0')).toBeTruthy();
+  });
+
+  it('lists the trash and restores, showing an error on refusal', async () => {
+    let fail = true;
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') return fail ? new Response(JSON.stringify({ error: 'target_exists' }), { status: 400 }) : new Response('{}');
+      if (url.includes('/veille/trash')) return new Response(JSON.stringify({ cards: [card({ title: 'Jeté' })], nextCursor: null }));
+      return new Response(JSON.stringify(url.includes('/counts') ? { total: 0, categories: {} } : { cards: [], nextCursor: null }));
+    });
+    render(<VeilleScreen canTrash />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Corbeille' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Jeté' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Restaurer' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('target_exists');
+    fail = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Restaurer' }));
+    await waitFor(() => expect(screen.queryByText('Jeté')).toBeNull());
   });
 });
