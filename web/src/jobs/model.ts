@@ -53,6 +53,8 @@ const META: Record<string, Meta> = {
   'memory-consolidate-apply': { title: 'Consolidation de la mémoire', icon: 'sparkles', text: 'Écrit dans le coffre les notes « learned » proposées par l’essai à blanc.' },
   'persona-review': { title: 'Revue des personas', icon: 'bot', text: 'Propose des personas plus courts et signale les faits périmés, sans rien écrire.' },
   'persona-review-apply': { title: 'Revue des personas', icon: 'bot', text: 'Réécrit les personas et crée les notes de référence proposés par l’essai à blanc.' },
+  'veille-link': { title: 'Liens de veille', icon: 'newspaper', text: 'Propose les topics liés à chaque reel de la veille, sans rien écrire.' },
+  'veille-link-apply': { title: 'Liens de veille', icon: 'newspaper', text: 'Ajoute aux reels les topics proposés par l’essai à blanc.' },
 };
 const APPLY_SUFFIX = ' : application';
 

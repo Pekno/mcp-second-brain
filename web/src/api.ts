@@ -41,7 +41,7 @@ export function reloadForSignIn(): void {
   window.location.reload();
 }
 
-async function getJson<T>(path: string): Promise<T> {
+export async function getJson<T>(path: string): Promise<T> {
   const res = await fetch(path, { credentials: 'same-origin' });
   if (res.status === 401) reloadForSignIn();
   if (!res.ok) throw new Error(`${path}: ${res.status}`);

@@ -35,6 +35,12 @@ function claudeState(token: Awaited<ReturnType<ClaudeAuth['load']>>) {
   };
 }
 
+/** The only folders under STATE_DIR the dry-run viewer may read: what the manual dry-run jobs write. */
+const DRY_DIRS = ['persona-review-dry', 'consolidate-dry', 'veille-link-dry'];
+/** Flat file names only: no separator, no leading dot, ends in .md. */
+const DRY_FILE = /^[A-Za-z0-9][A-Za-z0-9 _.\-]{0,200}\.md$/;
+const DRY_MAX_BYTES = 512 * 1024;
+
 export function buildDashboard(
   cfg: RunnerConfig,
   auth: ClaudeAuth,
@@ -93,6 +99,49 @@ export function buildDashboard(
   app.get('/runs.json', (_req: Request, res: Response) => {
     // notes capped per run (a note-heavy job can list hundreds); notesTotal lets the UI say "+N autres".
     res.json({ runs: db.latestRuns(50).map((r) => ({ ...r, message: r.message.slice(0, 300), notes: r.notes.slice(0, 50), notesTotal: r.notes.length })) });
+  });
+
+  // Dry-run reports the manual jobs leave on the state volume, readable before their -apply. GET only.
+  const dryRoot = (dir: string): string => path.join(cfg.STATE_DIR, dir);
+  app.get('/dry-runs.json', async (_req: Request, res: Response) => {
+    const dirs = await Promise.all(
+      DRY_DIRS.map(async (dir) => {
+        const names = await fs.readdir(dryRoot(dir)).catch(() => [] as string[]);
+        const files = (
+          await Promise.all(
+            names.filter((n) => DRY_FILE.test(n) && !n.includes('..')).map(async (name) => {
+              const st = await fs.stat(path.join(dryRoot(dir), name)).catch(() => null);
+              return st?.isFile() ? { name, size: st.size, mtime: st.mtime.toISOString() } : null;
+            }),
+          )
+        ).filter((f) => f !== null);
+        return { dir, files: files.sort((a, b) => b.mtime.localeCompare(a.mtime)) };
+      }),
+    );
+    res.json({ dirs });
+  });
+
+  app.get('/dry-runs/:dir/:file', async (req: Request, res: Response) => {
+    const dir = String(req.params.dir);
+    const name = String(req.params.file);
+    if (!DRY_DIRS.includes(dir) || !DRY_FILE.test(name) || name.includes('..')) return void res.status(404).json({ error: 'not found' });
+    const root = path.resolve(dryRoot(dir));
+    const file = path.resolve(root, name);
+    if (path.dirname(file) !== root) return void res.status(404).json({ error: 'not found' });
+    try {
+      const st = await fs.stat(file);
+      if (!st.isFile()) throw new Error('not a file');
+      const fh = await fs.open(file, 'r');
+      try {
+        const buf = Buffer.alloc(Math.min(st.size, DRY_MAX_BYTES));
+        const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+        res.json({ name, mtime: st.mtime.toISOString(), text: buf.subarray(0, bytesRead).toString('utf8'), truncated: st.size > DRY_MAX_BYTES });
+      } finally {
+        await fh.close();
+      }
+    } catch {
+      res.status(404).json({ error: 'not found' });
+    }
   });
 
   // --- Claude sign-in pipeline -------------------------------------------------------
