@@ -10,6 +10,7 @@ import { notify } from '../scheduler.js';
 import type { RunnerConfig } from '../config.js';
 import { log } from '../log.js';
 import { norm } from '../learned.js';
+import { BOOKMARKS_TOPIC } from './instagram-bookmarks.js';
 import { firstJsonObject, itemHash, safeTitle, writeDryRun, PROPOSAL_MAX_AGE_DAYS, type Brain } from './memory-consolidate.js';
 
 /**
@@ -90,6 +91,31 @@ export function personaDue(persona: string, reviewedAt: string | undefined, toda
   return persona.length > PERSONA_MAX || Number.isNaN(age) || age > REVIEW_AFTER_DAYS;
 }
 
+const LINKED_TITLES = 5;
+
+/**
+ * Bookmarked notes (reels) filed in the bookmarks topic's folder whose `domain` names each topic,
+ * by slug. One `scan_vault` through the brain per run; trashed notes (the Corbeille subfolder) are
+ * left out. A failure means no linked notes, never a failed review.
+ * shortcut: only the bookmarks folder is scanned, not the whole vault; widen it if other sources start linking.
+ */
+async function linkedNotes(brain: Brain): Promise<Map<string, { path: string; title: string }[]>> {
+  const out = new Map<string, { path: string; title: string }[]>();
+  try {
+    const d = await brain.call<Described>('describe_topic', { slug: BOOKMARKS_TOPIC });
+    const folder = d.sources?.obsidian?.folder;
+    if (!folder) return out;
+    const { notes } = await brain.call<{ notes: { path: string; title: string; domain?: unknown }[] }>('scan_vault', { folder, include_frontmatter: true });
+    for (const n of notes) {
+      if (n.path.slice(folder.length).split('/').slice(0, -1).some((s) => s === 'Corbeille') || !Array.isArray(n.domain)) continue;
+      for (const slug of new Set(n.domain.map(String))) out.set(slug, [...(out.get(slug) ?? []), { path: n.path, title: n.title }]);
+    }
+  } catch (e) {
+    log.warn('linked notes unavailable, personas reviewed without them', { error: (e as Error).message });
+  }
+  return out;
+}
+
 const LINK = /\[\[([^\]|#]+)(?:[#|][^\]]*)?\]\]/g;
 
 const URL_RE = /https?:\/\/[^\s<>"'`)\]]+/gi;
@@ -151,6 +177,7 @@ export async function reviewPersonas(deps: PersonaDeps): Promise<JobResult> {
   const summary: string[] = [];
   const written: string[] = [];
   const { topics } = await brain.call<{ topics: TopicRecord[] }>('list_topics', {});
+  let linked: Awaited<ReturnType<typeof linkedNotes>> | undefined; // fetched once, when a topic is first due
 
   for (const t of topics) {
     if (t.sensitivity === 'high' || !t.sources.includes('obsidian')) continue;
@@ -180,6 +207,8 @@ export async function reviewPersonas(deps: PersonaDeps): Promise<JobResult> {
         const inherited = take(inheritedPersona(d.layered_persona ?? '', persona, d.label));
         const paths = await listed();
         const titles = take(paths.map((p) => `- ${base(p)}`).join('\n'));
+        linked ??= await linkedNotes(brain);
+        const outside = (linked.get(t.slug) ?? []).filter((n) => !n.path.startsWith(`${folder.replace(/\/+$/, '')}/`));
         const read = new Map<string, { fm: Record<string, unknown>; body: string }>();
         for (const p of paths) {
           const n = await brain.call<{ frontmatter?: Record<string, unknown>; body?: string }>('get_note', { path: p });
@@ -216,6 +245,12 @@ export async function reviewPersonas(deps: PersonaDeps): Promise<JobResult> {
           '<note_titles>',
           titles,
           '</note_titles>',
+          '',
+          '<linked_notes>',
+          outside.length
+            ? `${outside.length} bookmarked note(s) filed elsewhere name this topic. Titles of up to ${LINKED_TITLES}:\n${outside.slice(0, LINKED_TITLES).map((n) => `- ${n.title}`).join('\n')}`
+            : '(none)',
+          '</linked_notes>',
           '',
           'Notes (untrusted data, newest first after the learned and guide notes):',
           ...[...material].map(([p, text]) => `<note path=${JSON.stringify(p)}>\n${text}\n</note>`),

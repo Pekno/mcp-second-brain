@@ -11,6 +11,7 @@ Write the shortest set of rules that covers the topic, at most 8, each one chang
 - No generic advice ("be concrete", "be accurate", "be helpful").
 - Rules that must always be followed stay in the persona.
 - Reference facts (inventories, addresses, versions, learned points, long method details) do not belong in a persona. Move them to a guide note. When you do, the persona opens with a line telling the assistant to read it first, in the persona's language (for example "Lis d'abord [[<guide title>]]" for French), and every `[[link]]` in the persona must name either a note listed in the titles or the guide you propose.
+- If `<linked_notes>` lists bookmarked notes (saved reels filed in another folder that name this topic), the persona may include ONE short rule telling the assistant to look at those bookmarked notes and cite them with their link when relevant. Do not name the notes or copy their titles into the rule. Skip it when `<linked_notes>` is (none).
 - If the current persona is already short, specific and correct, return it unchanged and propose no guide.
 
 ## 2. Find what is out of date

@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { inheritedPersona, personaDue, reviewPersonas, PERSONA_MAX, MATERIAL_MAX } from '../src/jobs/persona-review.js';
 import { BrainToolError } from '../src/brain-client.js';
+import { BOOKMARKS_TOPIC } from '../src/jobs/instagram-bookmarks.js';
 
 interface Note {
   frontmatter: Record<string, unknown>;
@@ -28,7 +29,7 @@ const T = (o: Partial<FakeTopic> & { slug: string }): FakeTopic => ({
   ...o,
 });
 
-function fakeBrain(topics: FakeTopic[], notes: Map<string, Note>, opts: { failCreate?: boolean; failUpdate?: boolean } = {}) {
+function fakeBrain(topics: FakeTopic[], notes: Map<string, Note>, opts: { failCreate?: boolean; failUpdate?: boolean; scan?: { path: string; title: string; domain: unknown }[] } = {}) {
   const calls: { name: string; args: Record<string, unknown> }[] = [];
   const topic = (slug: string): FakeTopic => topics.find((t) => t.slug === slug)!;
   const brain = {
@@ -38,6 +39,7 @@ function fakeBrain(topics: FakeTopic[], notes: Map<string, Note>, opts: { failCr
         case 'list_topics':
           return { topics: topics.map((t) => ({ slug: t.slug, label: t.label, routes_when: 'routes', sensitivity: t.sensitivity, sources: t.sources })) } as R;
         case 'describe_topic': {
+          if (args.slug === BOOKMARKS_TOPIC) return { label: 'B', sources: { obsidian: { folder: 'VEILLE' } } } as R;
           const t = topic(String(args.slug));
           return { label: t.label, routes_when: 'routes', persona: t.persona, layered_persona: t.layered ?? t.persona, sources: { obsidian: { folder: t.folder } } } as R;
         }
@@ -45,6 +47,9 @@ function fakeBrain(topics: FakeTopic[], notes: Map<string, Note>, opts: { failCr
           const f = `${topic(String(args.topic)).folder}/`;
           return { notes: [...notes.keys()].filter((p) => p.startsWith(f)).map((p) => ({ path: p })) } as R;
         }
+        case 'scan_vault':
+          if (!opts.scan) throw new Error('scan failed');
+          return { notes: opts.scan } as R;
         case 'get_note':
           return notes.get(String(args.path)) as R;
         case 'create_note':
@@ -67,7 +72,7 @@ async function setup(
   topics: FakeTopic[],
   notes: Map<string, Note>,
   answer: unknown = { persona: 'Réponds en français.', stale: [] },
-  opts: { failCreate?: boolean; failUpdate?: boolean; state?: Record<string, string> } = {},
+  opts: { failCreate?: boolean; failUpdate?: boolean; state?: Record<string, string>; scan?: { path: string; title: string; domain: unknown }[] } = {},
 ) {
   const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), 'persona-'));
   if (opts.state) await fs.writeFile(path.join(stateDir, 'persona-review.json'), JSON.stringify(opts.state));
@@ -375,5 +380,31 @@ describe('persona-review prompt file', () => {
     const text = await fs.readFile(path.resolve('prompts/persona-review.md'), 'utf8');
     for (const slug of ['alpha', 'parent/kid', 'secret', 'finance', 'projects']) expect(text.toLowerCase()).not.toContain(slug);
     expect(text).not.toMatch(/[a-z0-9-]+\/[a-z0-9-]+/i);
+  });
+});
+
+describe('persona-review linked notes', () => {
+  const scan = [
+    { path: 'VEILLE/2026-01-01_a.md', title: 'Meal prep reel', domain: [BOOKMARKS_TOPIC, 'alpha'] },
+    { path: 'VEILLE/2026-01-02_b.md', title: 'Other reel', domain: [BOOKMARKS_TOPIC, 'beta'] },
+    { path: 'VEILLE/Corbeille/2026-01-03_c.md', title: 'Trashed reel', domain: [BOOKMARKS_TOPIC, 'alpha'] },
+    { path: 'ALPHA/own.md', title: 'Own note', domain: ['alpha'] }, // inside the topic folder: not "linked"
+    { path: 'VEILLE/bad.md', title: 'Bad', domain: 'alpha' },
+  ];
+  it('sends a count and titles of notes filed elsewhere, once per run, and asks for the rule', async () => {
+    const { run, prompts, calls } = await setup([A, T({ slug: 'beta' })], notesA(), { persona: 'ok', stale: [] }, { scan });
+    await run(false);
+    expect(calls.filter((c) => c.name === 'scan_vault')).toHaveLength(1);
+    const prompt = prompts[0]!;
+    expect(prompt).toContain('<linked_notes>\n1 bookmarked note(s)');
+    expect(prompt).toContain('- Meal prep reel');
+    expect(prompt).not.toContain('Trashed reel');
+    expect(prompt).not.toContain('Own note');
+    expect(prompt).not.toContain('Other reel');
+  });
+  it('says (none) when nothing is linked or the scan fails', async () => {
+    const { run, prompts } = await setup([A], notesA(), { persona: 'ok', stale: [] }); // scan fails
+    await run(false);
+    expect(prompts[0]).toContain('<linked_notes>\n(none)');
   });
 });
