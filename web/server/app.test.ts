@@ -294,7 +294,7 @@ describe('forwarding to the brain', () => {
 });
 
 describe('runner proxy and the action gate', () => {
-  it('proxies an unscoped session: prefix stripped, back-link header, honest forwarded proto, POST body intact', async () => {
+  it('proxies an unscoped session: prefix stripped, honest forwarded proto, POST body intact', async () => {
     const { base, runner, login } = await boot();
     const cookie = await login();
     const page = await fetch(`${base}/ui/runner/jobs?x=1`, { headers: { cookie, 'x-forwarded-proto': 'https' } });
@@ -307,7 +307,7 @@ describe('runner proxy and the action gate', () => {
     });
     expect(posted.status).toBe(200);
     expect(runner.seen[0]).toMatchObject({ method: 'GET', url: '/jobs?x=1' });
-    expect(runner.seen[0]!.headers['x-brain-graph-url']).toBe('/ui');
+    expect(runner.seen[0]!.headers['x-brain-graph-url']).toBeUndefined();
     expect(runner.seen[0]!.headers['x-forwarded-proto']).toBe('https');
     expect(runner.seen[1]).toMatchObject({ method: 'POST', url: '/jobs/x/run', body: '{"a":1}' });
     expect(runner.seen[1]!.headers['x-sb-action']).toBeUndefined(); // gate headers stay here
@@ -315,8 +315,6 @@ describe('runner proxy and the action gate', () => {
     // no forwarded proto in = none out (the runner's TLS check must see the truth)
     await fetch(`${base}/ui/runner/`, { headers: { cookie } });
     expect(runner.seen[2]!.headers['x-forwarded-proto']).toBeUndefined();
-    const bare = await fetch(`${base}/ui/runner`, { redirect: 'manual', headers: { cookie } });
-    expect(bare.headers.get('location')).toBe('/ui/runner/');
   });
 
   it('sends an anonymous visitor to sign in, never an open proxy', async () => {

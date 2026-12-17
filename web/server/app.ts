@@ -11,7 +11,7 @@ import { APP_HEADERS, WEB_NOT_BUILT_HTML, notFound, readIndex, serveAsset } from
 /**
  * The web container: serves the built app, runs the browser sign-in, and forwards to the brain
  * (/ui/api, /ui/media — with the session's access token as a bearer, so the brain applies the
- * token's topic scope itself) and, for unscoped sessions, to the runner console (/ui/runner).
+ * token's topic scope itself) and, for unscoped sessions, to the runner's JSON/action API (/ui/runner).
  * No gate lives here except the action gate (gate.ts): the brain stays the authority on scope.
  */
 export interface AppDeps {
@@ -190,12 +190,8 @@ export function createApp(cfg: WebConfig, deps: AppDeps = {}): http.RequestListe
         return void res.end(DENIED_HTML);
       }
     }
-    if (url.pathname === '/ui/runner') {
-      res.writeHead(302, { Location: '/ui/runner/' }); // trailing slash so the page's relative URLs resolve
-      return void res.end();
-    }
     const target = cfg.runnerUrl + url.pathname.slice('/ui/runner'.length) + url.search;
-    const headers: Record<string, string> = { 'x-brain-graph-url': '/ui' };
+    const headers: Record<string, string> = {};
     if (req.headers['content-type']) headers['content-type'] = String(req.headers['content-type']);
     // The runner's credential endpoints refuse plain HTTP: pass the TLS front's word on, never invent it.
     if (req.headers['x-forwarded-proto']) headers['x-forwarded-proto'] = String(req.headers['x-forwarded-proto']);
