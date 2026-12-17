@@ -59,6 +59,19 @@
   --c-cat-finance: #d97706;
   --c-cat-home: #ea580c;
   --c-cat-other: #64748b;
+  /* Main-topic colour slots (src/brain/taxonomy/style.ts TOPIC_COLORS); sub-topics are variants, see graph/engine.ts. */
+  --c-topic-cyan: #0891b2;
+  --c-topic-orange: #ea580c;
+  --c-topic-violet: #7c3aed;
+  --c-topic-green: #16a34a;
+  --c-topic-pink: #db2777;
+  --c-topic-blue: #2563eb;
+  --c-topic-amber: #d97706;
+  --c-topic-teal: #0d9488;
+  --c-topic-fuchsia: #c026d3;
+  --c-topic-lime: #65a30d;
+  --c-topic-indigo: #4f46e5;
+  --c-topic-sky: #0284c7;
   --c-grid: rgb(13 17 23 / 0.05);
   --c-glow: rgb(14 116 144 / 0.1);
   --c-shadow: 0 1px 2px rgb(13 17 23 / 0.06), 0 8px 24px -14px rgb(13 17 23 / 0.2);
@@ -88,6 +101,18 @@
     --c-cat-finance: #fbbf24;
     --c-cat-home: #fb923c;
     --c-cat-other: #94a3b8;
+    --c-topic-cyan: #22d3ee;
+    --c-topic-orange: #fb923c;
+    --c-topic-violet: #a78bfa;
+    --c-topic-green: #4ade80;
+    --c-topic-pink: #f472b6;
+    --c-topic-blue: #60a5fa;
+    --c-topic-amber: #fbbf24;
+    --c-topic-teal: #2dd4bf;
+    --c-topic-fuchsia: #e879f9;
+    --c-topic-lime: #a3e635;
+    --c-topic-indigo: #818cf8;
+    --c-topic-sky: #38bdf8;
     --c-grid: rgb(230 237 243 / 0.035);
     --c-glow: rgb(34 211 238 / 0.1);
     --c-shadow: 0 1px 0 rgb(255 255 255 / 0.03) inset, 0 10px 30px -14px rgb(0 0 0 / 0.7);
@@ -114,6 +139,18 @@
   --c-cat-finance: #fbbf24;
   --c-cat-home: #fb923c;
   --c-cat-other: #94a3b8;
+  --c-topic-cyan: #22d3ee;
+  --c-topic-orange: #fb923c;
+  --c-topic-violet: #a78bfa;
+  --c-topic-green: #4ade80;
+  --c-topic-pink: #f472b6;
+  --c-topic-blue: #60a5fa;
+  --c-topic-amber: #fbbf24;
+  --c-topic-teal: #2dd4bf;
+  --c-topic-fuchsia: #e879f9;
+  --c-topic-lime: #a3e635;
+  --c-topic-indigo: #818cf8;
+  --c-topic-sky: #38bdf8;
   --c-grid: rgb(230 237 243 / 0.035);
   --c-glow: rgb(34 211 238 / 0.1);
   --c-shadow: 0 1px 0 rgb(255 255 255 / 0.03) inset, 0 10px 30px -14px rgb(0 0 0 / 0.7);
@@ -185,6 +222,57 @@ body,
   }
 }
 
+/* Agenda: a day cell of the week strip, the today hero and the overdue card. */
+@utility agenda-day {
+  display: flex;
+  min-width: 4.25rem;
+  flex: 1 0 auto;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.6rem 0.5rem;
+  border: 1px solid transparent;
+  border-radius: calc(var(--radius-card) - 4px);
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+  &:hover:not(:disabled) {
+    background: var(--color-surface-2);
+  }
+  &:disabled {
+    color: var(--color-muted);
+  }
+  &:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+}
+@utility agenda-day-today {
+  background: color-mix(in oklab, var(--color-accent) 14%, var(--color-surface));
+  border-color: color-mix(in oklab, var(--color-accent) 45%, transparent);
+  color: var(--color-fg);
+  &:hover:not(:disabled) {
+    background: color-mix(in oklab, var(--color-accent) 22%, var(--color-surface));
+  }
+}
+@utility agenda-day-late {
+  justify-content: center;
+  background: color-mix(in oklab, var(--color-danger) 10%, var(--color-surface));
+  border-color: color-mix(in oklab, var(--color-danger) 40%, transparent);
+  color: var(--color-danger);
+  &:hover:not(:disabled) {
+    background: color-mix(in oklab, var(--color-danger) 16%, var(--color-surface));
+  }
+}
+@utility agenda-today {
+  background:
+    radial-gradient(80% 120% at 100% 0%, color-mix(in oklab, var(--color-accent) 14%, transparent), transparent 60%),
+    var(--color-surface);
+  border-color: color-mix(in oklab, var(--color-accent) 35%, var(--color-border));
+}
+@utility agenda-late {
+  background: linear-gradient(180deg, color-mix(in oklab, var(--color-danger) 7%, var(--color-surface)), var(--color-surface) 70%);
+  border-color: color-mix(in oklab, var(--color-danger) 35%, var(--color-border));
+}
+
 /* Loading: three pulsing bars, and a shimmer for skeleton cards. Static under reduced motion. */
 .loader-bar {
   display: inline-block;
@@ -226,4 +314,94 @@ body,
   line-height: 1;
   letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
+}
+
+/* Tailwind 4 leaves buttons on the arrow: every clickable control shows the hand, a disabled one says no. */
+@layer base {
+  button:not(:disabled),
+  [role='button'],
+  a[href],
+  summary,
+  select,
+  input[type='checkbox'],
+  input[type='radio'],
+  label:has(input[type='checkbox']),
+  label:has(input[type='radio']) {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: not-allowed;
+  }
+}
+
+/* Interaction layer for every button: colours stay on the element. */
+@utility btn {
+  transition:
+    color 0.18s ease-out,
+    background-color 0.18s ease-out,
+    border-color 0.18s ease-out,
+    box-shadow 0.18s ease-out,
+    filter 0.18s ease-out,
+    scale 0.18s ease-out;
+  &:active:not(:disabled) {
+    scale: 0.97;
+  }
+  &:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+  &:disabled {
+    opacity: 0.5;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    &:active:not(:disabled) {
+      scale: 1;
+    }
+  }
+}
+
+/* Entrance for anything that appears after first paint, or whose `hidden` attribute is removed. Entrance only:
+   a `display` transition here would keep a just-hidden element on screen. */
+@utility pop-in {
+  transition:
+    opacity 0.2s ease-out,
+    translate 0.2s ease-out,
+    scale 0.2s ease-out;
+  @starting-style {
+    opacity: 0;
+    translate: 0 6px;
+    scale: 0.98;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    transition: opacity 0.2s ease-out;
+    @starting-style {
+      opacity: 0;
+      translate: 0 0;
+      scale: 1;
+    }
+  }
+}
+
+/* <details> that opens and closes smoothly where ::details-content is supported; elsewhere it just opens. */
+@utility disclosure {
+  interpolate-size: allow-keywords;
+  &::details-content {
+    block-size: 0;
+    opacity: 0;
+    overflow: clip;
+    overflow-clip-margin: 6px; /* keeps focus rings of inputs inside the body visible */
+    transition:
+      block-size 0.22s ease-out,
+      opacity 0.22s ease-out,
+      content-visibility 0.22s allow-discrete;
+  }
+  &[open]::details-content {
+    block-size: auto;
+    opacity: 1;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    &::details-content {
+      transition: none;
+    }
+  }
 }

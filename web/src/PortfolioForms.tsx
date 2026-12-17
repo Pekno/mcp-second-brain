@@ -4,8 +4,8 @@ import { Confirm } from './runner-kit';
 import { P, eur, parseNum, plainNum, readJson, today, type PfAccount, type PfInstrument, type PfPosition, type PfTx } from './portfolio-kit';
 
 const input = 'w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm';
-const btn = 'rounded-full bg-accent px-4 py-1.5 text-sm text-accent-fg disabled:opacity-50';
-const ghost = 'rounded-full border border-border px-4 py-1.5 text-sm hover:text-accent disabled:opacity-50';
+const btn = 'btn rounded-full bg-accent px-4 py-1.5 text-sm text-accent-fg hover:brightness-110 disabled:opacity-50';
+const ghost = 'btn rounded-full border border-border px-4 py-1.5 text-sm hover:border-accent hover:text-accent disabled:opacity-50';
 
 export function Field({ label, children, className = '' }: { label: string; children: ReactNode; className?: string }) {
   return (

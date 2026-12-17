@@ -10,7 +10,9 @@ describe('splash', () => {
     const first = render(<App />);
     expect(screen.getByTestId('splash')).toBeTruthy();
     first.unmount();
-    render(<App />);
+    const second = render(<App />);
     expect(screen.queryByTestId('splash')).toBeNull();
+    // The reveal circle must not stay on the page: it is sized to the viewport, so it would cut a long page off.
+    expect(second.container.querySelector('.app-bg')!.getAttribute('style') ?? '').not.toContain('circle');
   });
 });

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import type { TopicLook } from './topic';
 
 export interface Me {
   unscoped: boolean;
@@ -24,6 +25,8 @@ export interface AgendaView {
   horizonDays: number;
   items: AgendaItem[];
   warnings: string[];
+  /** How to draw each topic an item names (its `domain`); optional so an older brain still renders */
+  topics?: Record<string, TopicLook>;
 }
 
 /** Session expired: reload so the shell bounces through the IdP. At most once per 10 s, or a dead IdP would loop. */
@@ -102,6 +105,8 @@ export interface VeillePage {
 export interface VeilleCounts {
   total: number;
   categories: Record<string, number>;
+  /** The topic each category is about: its cards wear that topic's colour (null/absent = none, slate) */
+  topics?: Record<string, TopicLook | null>;
 }
 
 export const fetchVeille = (cursor: string | null, category: string | null) => {

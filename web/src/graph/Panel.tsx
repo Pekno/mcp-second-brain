@@ -1,7 +1,9 @@
 import type { ReactNode } from 'react';
 import { safeHttpUrl, useApi, withScope, type AgendaItem, type AgendaView, type TopicResources, type TopicSourceResult } from '../api';
+import { Icon } from '../icons';
+import { TopicChip } from '../topic';
 import { Loading } from '../Loading';
-import { parentSlug, type GraphModel, type SimNode } from './engine';
+import { COLORS, hueCss, parentSlug, type GraphModel, type SimNode } from './engine';
 
 // Presentation copy for the known adapters. UI-only: the brain stays source-agnostic, an unknown id gets a generic label.
 const ADAPTER_META: Record<string, { label: string; unit: string; desc: string }> = {
@@ -30,17 +32,20 @@ function Dot({ external }: { external: boolean }) {
 function Uri({ uri, children, className = '' }: { uri: string; children?: ReactNode; className?: string }) {
   const url = safeHttpUrl(uri);
   return url ? (
-    <a href={url} target="_blank" rel="noopener noreferrer" className={`text-muted underline ${className}`}>
-      {children ?? uri} ↗
+    <a href={url} target="_blank" rel="noopener noreferrer" className={`text-muted underline transition-colors hover:text-fg ${className}`}>
+      {children ?? uri} <Icon name="arrowUpRight" size={12} />
     </a>
   ) : (
     <span className={`break-all text-muted ${className}`}>{children ?? uri}</span>
   );
 }
 
+const HighMark = () => <Icon name="lock" size={12} className="ml-1 text-danger" title="sensibilité haute" />;
+
 function Pill({ node, onSelect }: { node: SimNode; onSelect: (id: string) => void }) {
   return (
-    <button type="button" onClick={() => onSelect(node.id)} className={`${box} cursor-pointer px-3 py-1 text-sm font-semibold hover:bg-surface-2`}>
+    <button type="button" onClick={() => onSelect(node.id)} className={`${box} btn inline-flex items-center gap-2 px-3 py-1 text-sm font-semibold hover:border-accent/50 hover:text-accent`}>
+      {node.type === 'topic' && <TopicChip icon={node.icon} color={hueCss(node)} size={18} />}
       {node.label}
     </button>
   );
@@ -56,15 +61,15 @@ function AgendaList({ items, model, onSelect }: { items: AgendaItem[]; model: Gr
         const when = (it.daysUntil < 0 ? `J+${-it.daysUntil}` : it.daysUntil === 0 ? 'aujourd’hui' : `dans ${it.daysUntil} j`) + (it.time ? ` · ${it.time}` : '');
         const external = model.byId[`adapter:${it.source}`]?.external ?? true;
         return (
-          <li key={`${it.uri}${i}`} className="flex items-baseline gap-2 py-2 text-sm">
-            <Dot external={external} />
+          <li key={`${it.uri}${i}`} className="flex items-start gap-2 py-2 text-sm">
+            {target ? <TopicChip icon={target.icon} color={hueCss(target)} size={18} title={target.label} /> : <span className="mt-1.5"><Dot external={external} /></span>}
             <div className="min-w-0 flex-1">
               {target ? (
-                <button type="button" onClick={() => onSelect(target.id)} className="text-left font-medium hover:underline">
-                  {label}{it.high ? ' 🔒' : ''}
+                <button type="button" onClick={() => onSelect(target.id)} className="btn rounded text-left font-medium hover:underline">
+                  {label}{it.high && <HighMark />}
                 </button>
               ) : (
-                <p className="font-medium">{label}{it.high ? ' 🔒' : ''}</p>
+                <p className="font-medium">{label}{it.high && <HighMark />}</p>
               )}
               <Uri uri={it.uri} className="block text-xs" />
             </div>
@@ -78,7 +83,7 @@ function AgendaList({ items, model, onSelect }: { items: AgendaItem[]; model: Gr
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div className="mt-5">
+    <div className="pop-in mt-5">
       <p className={`${label} mb-2`}>{title}</p>
       {children}
     </div>
@@ -88,7 +93,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 export function SourceCard({ s, model }: { s: TopicSourceResult; model: GraphModel }) {
   const md = ameta(s.adapterId);
   const external = model.byId[`adapter:${s.adapterId}`]?.external ?? true;
-  const meta = !s.available ? 'non configuré' : s.gated ? 'bloqué 🔒' : s.warning ? 'indisponible' : `${s.count ?? 0}${s.capped ? '+' : ''} ${md.unit}`;
+  const meta = !s.available ? 'non configuré' : s.gated ? <>bloqué<HighMark /></> : s.warning ? 'indisponible' : `${s.count ?? 0}${s.capped ? '+' : ''} ${md.unit}`;
   return (
     <div className={`${box} mb-3 overflow-hidden`}>
       <div className="flex items-center gap-2 border-b border-border px-3 py-2.5">
@@ -117,11 +122,24 @@ export function SourceCard({ s, model }: { s: TopicSourceResult; model: GraphMod
   );
 }
 
-function Head({ kicker, title, tone = '' }: { kicker: string; title: string; tone?: string }) {
+function Head({ kicker, title, node }: { kicker: string; title: string; node?: SimNode }) {
   return (
     <>
       <p className="text-xs font-semibold text-muted">{kicker}</p>
-      <h2 className={`mt-1 text-2xl font-semibold leading-tight ${tone}`}>{title}</h2>
+      <h2 className="mt-1 flex items-center gap-2.5 text-2xl font-semibold leading-tight">
+        {node?.type === 'topic' && (
+          <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full" style={{ background: hueCss(node), boxShadow: `0 0 0 4px color-mix(in oklab, ${hueCss(node)} 25%, transparent)` }}>
+            <Icon name={node.icon} size={18} className="text-bg" />
+          </span>
+        )}
+        {node?.type === 'adapter' && (
+          <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border-2 bg-surface" style={{ borderColor: node.external ? COLORS.external : COLORS.local, color: node.external ? COLORS.external : COLORS.local }}>
+            <Icon name={node.icon} size={18} />
+          </span>
+        )}
+        {title}
+        {node?.high && <HighMark />}
+      </h2>
     </>
   );
 }
@@ -135,7 +153,7 @@ export function TopicPanel({ node, model, agenda, onSelect }: { node: SimNode; m
   const ag = agendaItemsFor(agenda, node.slug);
   return (
     <div>
-      <Head kicker={node.slug} title={`${node.high ? '🔒 ' : ''}${node.label}`} />
+      <Head kicker={node.slug} title={node.label} node={node} />
       {node.high ? badge('bg-danger/15 text-danger', 'sensibilité haute · local uniquement') : badge('bg-accent/15 text-accent', 'normal')}
       {!data && !error && <Loading className="mt-5" />}
       {(error || (data && 'error' in data)) && <p role="alert" className="mt-5 text-sm">{error ?? (data as { error: string }).error}</p>}
@@ -155,7 +173,7 @@ export function TopicPanel({ node, model, agenda, onSelect }: { node: SimNode; m
             <Section title="Tags canoniques">
               <div className="flex flex-wrap gap-1.5">
                 {t.tags.map((g) => (
-                  <button key={g} type="button" onClick={() => onSelect(`tag:${g}`)} className="rounded-full bg-surface-2 px-2.5 py-0.5 text-xs font-medium hover:bg-accent/20">
+                  <button key={g} type="button" onClick={() => onSelect(`tag:${g}`)} className="btn rounded-full bg-surface-2 px-2.5 py-0.5 text-xs font-medium hover:bg-accent/20">
                     #{g}
                   </button>
                 ))}
@@ -176,9 +194,13 @@ export function TopicPanel({ node, model, agenda, onSelect }: { node: SimNode; m
             <Section title="Sous-sujets">
               <div className="flex flex-col gap-1.5">
                 {subs.map((s) => (
-                  <button key={s.id} type="button" onClick={() => onSelect(s.id)} className={`${box} flex cursor-pointer items-center gap-2 px-3 py-2 text-left hover:bg-surface-2`}>
+                  <button key={s.id} type="button" onClick={() => onSelect(s.id)} className={`${box} btn group flex items-center gap-2 px-3 py-2 text-left hover:border-accent/50 hover:text-accent`}>
+                    <TopicChip icon={s.icon} color={hueCss(s)} size={20} />
                     <span className="text-sm font-semibold">{s.label}</span>
-                    <span className="ml-auto text-xs text-muted">{s.slug} ›</span>
+                    <span className="ml-auto flex items-center gap-1 text-xs text-muted">
+                      {s.slug}
+                      <Icon name="chevronRight" size={14} className="transition-transform duration-200 ease-out group-hover:translate-x-0.5 motion-reduce:transition-none motion-reduce:group-hover:translate-x-0" />
+                    </span>
                   </button>
                 ))}
               </div>
@@ -204,8 +226,8 @@ function AdapterPanel({ node, model, onSelect }: { node: SimNode; model: GraphMo
   const md = ameta(node.adId);
   return (
     <div>
-      <Head kicker="source" title={md.label} />
-      {node.external ? badge('bg-warn/15 text-warn', 'externe · lecture, bloquée pour 🔒') : badge('bg-ok/15 text-ok', 'locale')}
+      <Head kicker="source" title={md.label} node={node} />
+      {node.external ? badge('bg-warn/15 text-warn', 'externe · lecture, bloquée pour les sujets sensibles') : badge('bg-ok/15 text-ok', 'locale')}
       <p className="mt-4 text-sm leading-relaxed text-muted">{md.desc}</p>
       <Section title={`Routée par ${node.count} sujet(s)`}>
         <Neighbours ids={model.edges.filter((e) => e.kind === 'source' && e.to === node.id).map((e) => e.from)} model={model} onSelect={onSelect} />
@@ -247,7 +269,7 @@ export function EmptyPanel({ agenda, agendaError, model, onSelect }: { agenda: A
       ))}
       {agenda && agenda.items.length === 0 && <p className="mt-3 text-sm text-muted">Rien de prévu.</p>}
       {agenda?.warnings.map((w) => (
-        <p key={w} className="mt-3 text-xs text-muted">⚠ {w}</p>
+        <p key={w} className="mt-3 flex items-center gap-1.5 text-xs text-muted"><Icon name="alert" size={12} className="text-warn" />{w}</p>
       ))}
       <p className="mt-6 border-t border-border pt-3 text-sm text-muted">
         Cliquez sur un nœud pour l’ouvrir. Un sujet révèle sa persona, son routage, ses tags, ses sous-sujets et les fichiers de chaque source.
@@ -258,8 +280,17 @@ export function EmptyPanel({ agenda, agendaError, model, onSelect }: { agenda: A
 
 export function Panel({ model, selectedId, agenda, agendaError = null, onSelect }: { model: GraphModel; selectedId: string | null; agenda: AgendaView | null; agendaError?: string | null; onSelect: (id: string) => void }) {
   const node = selectedId ? model.byId[selectedId] : undefined;
-  if (!node) return <EmptyPanel agenda={agenda} agendaError={agendaError} model={model} onSelect={onSelect} />;
-  if (node.type === 'topic') return <TopicPanel key={node.id} node={node} model={model} agenda={agenda?.items ?? []} onSelect={onSelect} />;
-  if (node.type === 'adapter') return <AdapterPanel node={node} model={model} onSelect={onSelect} />;
-  return <TagPanel node={node} model={model} onSelect={onSelect} />;
+  return (
+    <div key={node?.id ?? 'empty'} className="pop-in">
+      {!node ? (
+        <EmptyPanel agenda={agenda} agendaError={agendaError} model={model} onSelect={onSelect} />
+      ) : node.type === 'topic' ? (
+        <TopicPanel key={node.id} node={node} model={model} agenda={agenda?.items ?? []} onSelect={onSelect} />
+      ) : node.type === 'adapter' ? (
+        <AdapterPanel node={node} model={model} onSelect={onSelect} />
+      ) : (
+        <TagPanel node={node} model={model} onSelect={onSelect} />
+      )}
+    </div>
+  );
 }

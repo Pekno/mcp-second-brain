@@ -11,9 +11,9 @@ const card = (o: Partial<VeilleCard> = {}): VeilleCard => ({
   media: { video: 'Bookmarks/Instagram/media/a.mp4', still: 'Bookmarks/Instagram/media/a.jpg' }, ...o,
 });
 
-function stub(cards: VeilleCard[]) {
+function stub(cards: VeilleCard[], topics?: Record<string, unknown>) {
   vi.stubGlobal('fetch', async (url: string) =>
-    new Response(JSON.stringify(url.includes('/counts') ? { total: cards.length, categories: { 'dev-tools': cards.length } } : { cards, nextCursor: null })),
+    new Response(JSON.stringify(url.includes('/counts') ? { total: cards.length, categories: { 'dev-tools': cards.length }, topics } : { cards, nextCursor: null })),
   );
 }
 
@@ -36,6 +36,18 @@ describe('inline renderer', () => {
 });
 
 describe('veille screen', () => {
+  it('colours a category like the topic it is about, dev-ish ones as shades of it; slate without one', async () => {
+    stub([card({ media: null })], { 'dev-tools': { slug: 'projects', label: 'Projets', icon: 'folderGit', color: 'cyan' } });
+    const { unmount } = render(<VeilleScreen />);
+    await waitFor(() => expect(screen.getByTestId('fallback-band').getAttribute('style')).toContain('--c-topic-cyan'));
+    expect(screen.getByTestId('fallback-band').getAttribute('style')).toContain('color-mix(in srgb, var(--c-topic-cyan) 86%, var(--c-fg))');
+    unmount();
+    stub([card({ media: null })]);
+    render(<VeilleScreen />);
+    await waitFor(() => expect(screen.getByText('Titre A')).toBeTruthy());
+    expect(screen.getByTestId('fallback-band').getAttribute('style')).toContain('--c-cat-other');
+  });
+
   it('shows a fallback band without a still and a caption badge', async () => {
     stub([card({ media: null, captionOnly: true })]);
     render(<VeilleScreen />);
@@ -151,5 +163,35 @@ describe('veille screen', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Mettre ce reel à la corbeille ?' })).toBeNull());
     expect(screen.getByRole('dialog', { name: 'Titre A' })).toBeTruthy();
+  });
+
+  it('uses icons instead of characters, and a loaded still drops its skeleton', async () => {
+    stub([card()]);
+    const { container } = render(<VeilleScreen canTrash />);
+    await waitFor(() => screen.getByText('Titre A'));
+    const corbeille = screen.getByRole('button', { name: 'Corbeille' });
+    expect(corbeille.querySelector('svg')).toBeTruthy();
+    const img = container.querySelector('img')!;
+    expect(img.parentElement!.className).toContain('skeleton');
+    expect(img.className).toContain('opacity-0');
+    fireEvent.load(img);
+    expect(img.parentElement!.className).not.toContain('skeleton');
+    expect(img.className).toContain('opacity-100');
+    fireEvent.click(screen.getByRole('button', { name: 'Titre A' }));
+    const close = await screen.findByRole('button', { name: 'Fermer' });
+    expect(close.querySelector('svg')).toBeTruthy();
+    expect(close.textContent).not.toContain('×');
+    expect(screen.getByRole('button', { name: 'Mettre à la corbeille' }).querySelector('svg')).toBeTruthy();
+  });
+
+  it('shows an icon on Restaurer in the trash view', async () => {
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (url.includes('/veille/trash')) return new Response(JSON.stringify({ cards: [card({ title: 'Jeté' })], nextCursor: null }));
+      return new Response(JSON.stringify(url.includes('/counts') ? { total: 0, categories: {} } : { cards: [], nextCursor: null }));
+    });
+    render(<VeilleScreen canTrash />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Corbeille' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Jeté' }));
+    expect((await screen.findByRole('button', { name: 'Restaurer' })).querySelector('svg')).toBeTruthy();
   });
 });

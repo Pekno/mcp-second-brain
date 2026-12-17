@@ -58,7 +58,8 @@ export function App() {
         <motion.div
           className="app-bg relative z-10 min-h-screen"
           initial={phase === 'reveal' ? { clipPath: `circle(0px at ${origin})` } : false}
-          animate={{ clipPath: `circle(150vmax at ${origin})` }}
+          // The circle is sized to the viewport: left in place it cuts a long page off, so it is dropped once grown.
+          animate={{ clipPath: `circle(150vmax at ${origin})`, transitionEnd: { clipPath: 'none' } }}
           transition={{ duration: 0.7, ease: 'easeInOut' }}
           onAnimationComplete={() => setPhase('done')}
         >

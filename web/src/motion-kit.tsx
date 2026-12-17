@@ -1,5 +1,5 @@
-import { useRef, type ReactNode } from 'react';
-import { motion, useReducedMotion, type Variants } from 'motion/react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { animate, motion, useReducedMotion, type Variants } from 'motion/react';
 
 /** Cards arrive one after another, each from blurred/transparent to sharp. Blur only on these entering cards. */
 const container: Variants = { hidden: {}, show: { transition: { staggerChildren: 0.08 } } };
@@ -18,12 +18,22 @@ export function Card({ children, className = '' }: { children: ReactNode; classN
     ? { hidden: { opacity: 0 }, show: { opacity: 1, transition: { duration: 0.2 } } }
     : {
         hidden: { opacity: 0, y: 14, filter: 'blur(10px)' },
-        show: { opacity: 1, y: 0, filter: 'blur(0px)', transition: { duration: 0.45, ease: 'easeOut' } },
+        show: { opacity: 1, y: 0, filter: 'blur(0px)', transitionEnd: { filter: 'none' }, transition: { duration: 0.45, ease: 'easeOut' } }, // no filter left: it would trap position:fixed children
       };
   return (
     <motion.section variants={variants} className={`glass-card ${className}`}>
       {children}
     </motion.section>
+  );
+}
+
+export function Kpi({ label, children, note }: { label: string; children: ReactNode; note?: ReactNode }) {
+  return (
+    <Card className="p-5">
+      <p className="text-sm text-muted">{label}</p>
+      <div className="big-number whitespace-nowrap">{children}</div>
+      {note && <p className="mt-1 text-xs text-muted">{note}</p>}
+    </Card>
   );
 }
 
@@ -83,6 +93,34 @@ export function RollingNumber({ value, pad = 2, className = '' }: { value: numbe
           </motion.span>
         </span>
       ))}
+    </span>
+  );
+}
+
+/** Runs 0 → value (~0.9 s) when first shown, then tweens (~0.4 s) when `value` changes. The label is always the final text. */
+export function CountUp({ value, format, className = '' }: { value: number; format: (n: number) => string; className?: string }) {
+  const reduce = useReducedMotion();
+  const [shown, setShown] = useState(0);
+  const last = useRef(0);
+  const started = useRef(false);
+  useEffect(() => {
+    if (reduce) return; // runs at mount, not on scroll: a figure never seen must not stay at 0 (print, full-page capture)
+    const first = !started.current;
+    started.current = true;
+    const c = animate(first ? 0 : last.current, value, {
+      duration: first ? 0.9 : 0.4,
+      ease: 'easeOut',
+      onUpdate: (v) => {
+        last.current = v;
+        setShown(v);
+      },
+    });
+    return () => c.stop();
+  }, [value, reduce]);
+  if (reduce) return <span className={`tabular-nums ${className}`}>{format(value)}</span>;
+  return (
+    <span role="img" aria-label={format(value)} className={`tabular-nums ${className}`}>
+      <span aria-hidden>{format(shown)}</span>
     </span>
   );
 }

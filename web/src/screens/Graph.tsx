@@ -1,27 +1,35 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useReducedMotion } from 'motion/react';
 import { useApi, withScope, type AgendaView } from '../api';
-import { COLORS, DEFAULT_FILTERS, GraphEngine, buildModel, firstMatch, type Filters, type GraphJson, type Mode } from '../graph/engine';
+import { COLORS, DEFAULT_FILTERS, GraphEngine, buildModel, firstMatch, hueCss, type Filters, type GraphJson, type Mode } from '../graph/engine';
 import { Panel } from '../graph/Panel';
+import { Icon } from '../icons';
 import { Loading } from '../Loading';
 import { Card, Stagger, Title } from '../motion-kit';
 
 const MODES: Array<[Mode, string]> = [['neural', 'Réseau'], ['constellation', 'Constellation'], ['lineage', 'Lignée']];
-const FILTERS: Array<[keyof Filters, string, string]> = [
-  ['high', 'Sensibilité haute', COLORS.high],
-  ['local', 'Locales', COLORS.local],
-  ['external', 'Externes', COLORS.external],
-  ['tags', 'Tags', COLORS.tag],
-];
-const LEGEND: Array<[string, string]> = [['Sujet', COLORS.topic], ['Sensibilité haute 🔒', COLORS.high], ['Source locale', COLORS.local], ['Source externe', COLORS.external], ['Tag', COLORS.tag]];
 
-function Dot({ color }: { color: string }) {
-  return <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: color }} />;
-}
+/** The legend's marks, drawn like the canvas draws them: lock badge, square sources, small tag dot. */
+const Lock = () => (
+  <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full" style={{ background: COLORS.high }}>
+    <Icon name="lock" size={10} className="text-bg" />
+  </span>
+);
+const Square = ({ color }: { color: string }) => <span className="inline-block h-3 w-3 shrink-0 rounded-[3px] border-2 bg-surface" style={{ borderColor: color }} />;
+const TagDot = () => <span className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ background: COLORS.tag }} />;
+const FILTERS: Array<[keyof Filters, string, ReactNode]> = [
+  ['high', 'Sensibilité haute', <Lock key="h" />],
+  ['local', 'Locales', <Square key="l" color={COLORS.local} />],
+  ['external', 'Externes', <Square key="e" color={COLORS.external} />],
+  ['tags', 'Tags', <TagDot key="t" />],
+];
+
+const roundBtn = 'btn flex h-8 w-8 items-center justify-center rounded-full border border-border bg-surface/90 text-muted hover:text-fg';
 
 function GraphView({ graph, agenda, agendaError }: { graph: GraphJson; agenda: AgendaView | null; agendaError: string | null }) {
   const reduce = useReducedMotion();
   const model = useMemo(() => buildModel(graph), [graph]);
+  const roots = useMemo(() => model.nodes.filter((n) => n.type === 'topic' && !n.sub).sort((a, b) => a.label.localeCompare(b.label)), [model]);
   const canvas = useRef<HTMLCanvasElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const engine = useRef<GraphEngine | null>(null);
@@ -29,29 +37,43 @@ function GraphView({ graph, agenda, agendaError }: { graph: GraphJson; agenda: A
   const [mode, setMode] = useState<Mode>('neural');
   const [query, setQuery] = useState('');
   const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
+  const root = useRef<HTMLDivElement>(null);
+  const [full, setFull] = useState(false);
+  // Native fullscreen only: the browser owns Esc, and the top layer escapes the cards' motion transforms.
+  useEffect(() => {
+    const sync = () => setFull(document.fullscreenElement === root.current);
+    document.addEventListener('fullscreenchange', sync);
+    return () => document.removeEventListener('fullscreenchange', sync);
+  }, []);
+  const toggleFull = () => {
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else void root.current?.requestFullscreen().catch(() => undefined);
+  };
 
   useEffect(() => {
     if (!canvas.current || !wrap.current) return;
     const e = new GraphEngine(canvas.current, wrap.current, model, setSelected, reduce !== true);
     engine.current = e;
     e.start();
-    // Dev-only (stripped from the production build): ?select=<node id> opens its panel, for screenshots.
-    const pick = import.meta.env.DEV ? new URLSearchParams(location.search).get('select') : null;
-    if (pick && model.byId[pick]) setSelected(pick);
+    // /graph#<node id> opens focused on that node (the Status tiles link here). The hash, not the query: withScope forwards the query to the brain.
+    const pick = location.hash.slice(1);
+    if (pick && Object.hasOwn(model.byId, pick)) setSelected(pick);
     return () => {
       e.stop();
       engine.current = null;
     };
   }, [model, reduce]);
+  // The overlay panel (w-96 + right-4) covers the canvas's right edge in full screen; the camera centres in what is left.
+  const insetRight = full && selected ? 400 : 0;
   useEffect(() => {
-    const e = engine.current;
-    if (e) Object.assign(e, { mode, query, filters, selectedId: selected });
-  }, [mode, query, filters, selected, model, reduce]);
+    engine.current?.update({ mode, query, filters, selectedId: selected, insetRight });
+  }, [mode, query, filters, selected, insetRight, model, reduce]);
 
+  const panel = <Panel model={model} selectedId={selected} agenda={agenda} agendaError={agendaError} onSelect={setSelected} />;
   return (
-    <div className="grid gap-5 lg:grid-cols-[1fr_24rem]">
-      <Card className="relative overflow-hidden">
-        <div ref={wrap} className="relative h-[68vh] min-h-[480px]">
+    <div ref={root} className={full ? 'relative h-full bg-bg' : 'grid gap-5 lg:grid-cols-[1fr_24rem]'}>
+      <Card className={`relative overflow-hidden ${full ? 'h-full rounded-none border-0' : ''}`}>
+        <div ref={wrap} className={full ? 'relative h-full' : 'relative h-[68vh] min-h-[480px]'}>
           <canvas ref={canvas} role="img" aria-label="Graphe des sujets, sources et tags" className="absolute inset-0 block h-full w-full cursor-grab touch-none" />
           <div className="absolute left-4 top-4 flex flex-col items-start gap-2">
             <input
@@ -67,31 +89,68 @@ function GraphView({ graph, agenda, agendaError }: { graph: GraphJson; agenda: A
             />
             <div role="group" aria-label="Disposition" className="flex rounded-full border border-border bg-surface/90 p-0.5">
               {MODES.map(([m, l]) => (
-                <button key={m} type="button" aria-pressed={mode === m} onClick={() => setMode(m)} className={`rounded-full px-3 py-1 text-xs font-semibold ${mode === m ? 'bg-accent text-accent-fg' : 'text-muted'}`}>
+                <button key={m} type="button" aria-pressed={mode === m} onClick={() => setMode(m)} className={`btn rounded-full px-3 py-1 text-xs font-semibold ${mode === m ? 'bg-accent text-accent-fg' : 'text-muted'}`}>
                   {l}
                 </button>
               ))}
             </div>
             <div role="group" aria-label="Filtres" className="flex flex-col items-start gap-1.5">
-              {FILTERS.map(([k, l, c]) => (
-                <button key={k} type="button" aria-pressed={filters[k]} onClick={() => setFilters((f) => ({ ...f, [k]: !f[k] }))} className={`flex items-center gap-2 rounded-full border border-border px-3 py-1 text-xs font-medium ${filters[k] ? 'bg-surface/90 text-fg' : 'bg-surface/50 text-muted'}`}>
-                  <span style={{ opacity: filters[k] ? 1 : 0.4 }}><Dot color={c} /></span>
+              {FILTERS.map(([k, l, mark]) => (
+                <button key={k} type="button" aria-pressed={filters[k]} onClick={() => setFilters((f) => ({ ...f, [k]: !f[k] }))} className={`btn flex items-center gap-2 rounded-full border border-border px-3 py-1 text-xs font-medium ${filters[k] ? 'bg-surface/90 text-fg' : 'bg-surface/50 text-muted'}`}>
+                  <span className={filters[k] ? '' : 'opacity-40'}>{mark}</span>
                   {l}
                 </button>
               ))}
             </div>
           </div>
-          <div className="absolute bottom-4 left-4 rounded-2xl border border-border bg-surface/90 px-3 py-2 text-xs">
-            {LEGEND.map(([l, c]) => (
-              <p key={l} className="flex items-center gap-2 py-0.5"><Dot color={c} />{l}</p>
-            ))}
+          <details className="group disclosure absolute bottom-4 left-4 max-w-[22rem] rounded-2xl border border-border bg-surface/90 px-3 py-2 text-xs">
+            <summary className="flex cursor-pointer list-none items-center gap-1.5 font-semibold [&::-webkit-details-marker]:hidden">
+              {roots.map((n) => (
+                <span key={n.id} title={n.label} className="inline-flex h-5 w-5 items-center justify-center rounded-full" style={{ background: hueCss(n) }}>
+                  <Icon name={n.icon} size={11} className="text-bg" />
+                </span>
+              ))}
+              <span className="ml-1 text-muted group-open:text-fg">Légende</span>
+              <Icon name="chevronRight" size={14} className="text-muted transition-transform duration-200 ease-out group-open:rotate-90 motion-reduce:transition-none" />
+            </summary>
+            <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1">
+              {roots.map((n) => (
+                <p key={n.id} className="flex items-center gap-2">
+                  <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full" style={{ background: hueCss(n) }}>
+                    <Icon name={n.icon} size={10} className="text-bg" />
+                  </span>
+                  {n.label}
+                </p>
+              ))}
+            </div>
+            <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 border-t border-border pt-2">
+              {FILTERS.map(([k, l, mark]) => (
+                <p key={k} className="flex items-center gap-2">{mark}{k === 'local' ? 'Source locale' : k === 'external' ? 'Source externe' : k === 'tags' ? 'Tag' : l}</p>
+              ))}
+            </div>
+          </details>
+          <p className="pointer-events-none absolute bottom-4 right-4 text-xs text-muted">molette : zoom · glisser : déplacer · double-clic : recadrer</p>
+          <div className="absolute right-4 top-4 flex gap-2">
+            <button type="button" onClick={() => engine.current?.fit()} aria-label="Recadrer le graphe" title="Recadrer" className={roundBtn}>
+              <Icon name="locate" />
+            </button>
+            {document.fullscreenEnabled && (
+              <button type="button" onClick={toggleFull} aria-pressed={full} aria-label={full ? 'Quitter le plein écran' : 'Plein écran'} title={full ? 'Quitter le plein écran' : 'Plein écran'} className={roundBtn}>
+                <Icon name={full ? 'minimize' : 'maximize'} />
+              </button>
+            )}
           </div>
-          <p className="absolute bottom-4 right-4 text-xs text-muted">molette : zoom · glisser : déplacer · clic : ouvrir</p>
         </div>
       </Card>
-      <Card className="max-h-[68vh] min-h-[480px] overflow-y-auto p-5">
-        <Panel model={model} selectedId={selected} agenda={agenda} agendaError={agendaError} onSelect={setSelected} />
-      </Card>
+      {!full && <Card className="max-h-[68vh] min-h-[480px] overflow-y-auto p-5">{panel}</Card>}
+      {full && selected && (
+        <Card className="absolute bottom-4 right-4 top-16 w-96 max-w-[calc(100%-2rem)] overflow-y-auto p-5">
+          <button type="button" onClick={() => setSelected(null)} aria-label="Fermer le panneau" className="btn float-right ml-2 flex h-8 w-8 items-center justify-center rounded-full text-muted hover:bg-surface-2 hover:text-fg">
+            <Icon name="x" size={18} />
+          </button>
+          {panel}
+        </Card>
+      )}
     </div>
   );
 }

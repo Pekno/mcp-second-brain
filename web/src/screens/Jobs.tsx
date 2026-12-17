@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActionError, action, reloadForSignIn, safeHttpUrl, type Me, type RunnerRun, type RunnerStatus } from '../api';
+import { ActionError, action, reloadForSignIn, type Me, type RunnerRun, type RunnerStatus } from '../api';
 import { Loading } from '../Loading';
-import { Card, Stagger, Title } from '../motion-kit';
-import { Confirm, Dot, jobState, minutes, nf, tokensText, when } from '../runner-kit';
-import { ClaudeAccount, InstagramAccount } from './RunnerAccounts';
+import { Stagger, Title } from '../motion-kit';
+import { Confirm } from '../runner-kit';
+import { KpiRow, Todo } from '../jobs/Attention';
+import { JobCard, PairCard } from '../jobs/JobCard';
+import { dryWarning, jobMeta, latestRun, sections, type Item } from '../jobs/model';
+import { RunsCard } from '../jobs/Runs';
+import { ClaudeDialog, ClaudeTile, InstagramDialog, InstagramTile } from './RunnerAccounts';
 
 const RUNNER = '/ui/runner';
 
@@ -14,90 +18,27 @@ async function getJson<T>(path: string): Promise<T> {
   return (await res.json()) as T;
 }
 
-type Job = RunnerStatus['jobs'][number];
+const jump = (id: string) => document.getElementById(id)?.scrollIntoView?.({ block: 'start' });
 
-function JobCard({ job, spend, busy, error, onRun }: { job: Job; spend: RunnerStatus['spend30'][string] | undefined; busy: boolean; error: string | null; onRun: () => void }) {
-  const st = jobState(job);
+function Section({ title, items, status, runs, ...p }: { title: string; items: Item[]; status: RunnerStatus; runs: RunnerRun[] | null; busy: string | null; error: { id: string; message: string } | null; now: number; onRun: (id: string) => void }) {
+  if (!items.length) return null;
   return (
-    <Card className="space-y-3 p-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h3 className="font-medium">{job.id}</h3>
-          {job.description && <p className="mt-0.5 text-sm text-muted">{job.description}</p>}
-        </div>
-        <button
-          type="button"
-          onClick={onRun}
-          disabled={job.running || busy}
-          aria-label={`Lancer ${job.id}`}
-          className="shrink-0 rounded-full bg-accent px-4 py-1.5 text-sm text-accent-fg disabled:opacity-50"
-        >
-          {job.running ? 'En cours…' : 'Lancer'}
-        </button>
+    <section className="space-y-3">
+      <h2 className="text-lg">{title} <span className="text-sm text-muted">· {items.length}</span></h2>
+      <div className="grid gap-5 lg:grid-cols-2">
+        {items.map((i) =>
+          i.kind === 'pair' ? (
+            <PairCard key={i.dry.id} dry={i.dry} apply={i.apply} dryRun={latestRun(runs, i.dry.id)} {...p} />
+          ) : (
+            <JobCard key={i.job.id} job={i.job} spend={status.spend30[i.job.id]} {...p} />
+          ),
+        )}
       </div>
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm">
-        <Dot tone={st.tone} label={st.text} />
-        <span className="text-muted">{job.manual ? 'manuel' : job.schedule}</span>
-      </div>
-      {st.tone === 'danger' && job.lastResult?.message && <p className="text-xs break-words text-danger">{job.lastResult.message}</p>}
-      {error && <p role="alert" className="text-sm text-danger">{error}</p>}
-      <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm sm:grid-cols-4">
-        <div><dt className="text-xs text-muted">Dernier passage</dt><dd>{when(job.lastRunAt)}</dd></div>
-        <div><dt className="text-xs text-muted">Prochain</dt><dd>{job.manual ? '—' : when(job.nextRunAt)}</dd></div>
-        <div><dt className="text-xs whitespace-nowrap text-muted">30 derniers jours</dt><dd>{spend ? `${nf.format(spend.runs)} passage${spend.runs > 1 ? 's' : ''} · ${minutes(spend.ms)}` : 'aucun passage'}</dd></div>
-        <div><dt className="text-xs whitespace-nowrap text-muted">tokens · ≈ $</dt><dd>{spend ? `${tokensText(spend.tokensIn + spend.tokensOut)} · ${spend.costUsd.toFixed(2)}` : '—'}</dd></div>
-      </dl>
-    </Card>
+    </section>
   );
 }
 
-function NoteList({ notes }: { notes: string[] }) {
-  return (
-    <ul className="mt-1 space-y-0.5 text-xs text-muted">
-      {notes.map((n) => {
-        const href = safeHttpUrl(n);
-        return (
-          <li key={n} className="break-all">
-            {href ? <a href={href} target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">{href}</a> : n}
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
-function RunsCard({ runs }: { runs: RunnerRun[] | null }) {
-  return (
-    <Card className="p-6">
-      <h2 className="mb-3 text-lg">Derniers passages</h2>
-      {runs === null ? (
-        <Loading />
-      ) : runs.length === 0 ? (
-        <p className="text-sm text-muted">Aucun passage enregistré.</p>
-      ) : (
-        <ul className="divide-y divide-border">
-          {runs.map((r) => (
-            <li key={r.id} className="py-2 text-sm">
-              <div className="flex flex-wrap items-baseline justify-between gap-x-4">
-                <span className="font-medium">
-                  <Dot tone={r.ok ? 'ok' : 'danger'} label={r.job} />
-                </span>
-                <span className="text-xs text-muted">
-                  {when(r.at)} · {nf.format(r.items)} élément{r.items > 1 ? 's' : ''} · {minutes(r.ms)} · {tokensText(r.tokensIn + r.tokensOut)} tokens · ≈ ${r.costUsd.toFixed(2)}
-                </span>
-              </div>
-              {r.message && <p className={`mt-0.5 text-xs break-words ${r.ok ? 'text-muted' : 'text-danger'}`}>{r.message}</p>}
-              {r.notes.length > 0 && <NoteList notes={r.notes} />}
-              {r.notesTotal > r.notes.length && <p className="mt-0.5 text-xs text-muted">+{r.notesTotal - r.notes.length} autres</p>}
-            </li>
-          ))}
-        </ul>
-      )}
-    </Card>
-  );
-}
-
-export function JobsScreen({ me = null, meFailed = false, pollMs = 3000 }: { me?: Me | null; meFailed?: boolean; pollMs?: number }) {
+export function JobsScreen({ me = null, meFailed = false, pollMs = 3000, clock = Date.now, tickMs = 60_000 }: { me?: Me | null; meFailed?: boolean; pollMs?: number; clock?: () => number; tickMs?: number }) {
   const wanted = me?.runner === true;
   const [status, setStatus] = useState<RunnerStatus | null>(null);
   const [runs, setRuns] = useState<RunnerRun[] | null>(null);
@@ -105,6 +46,23 @@ export function JobsScreen({ me = null, meFailed = false, pollMs = 3000 }: { me?
   const [starting, setStarting] = useState<string | null>(null);
   const [jobError, setJobError] = useState<{ id: string; message: string } | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
+  // Relative times tick about once a minute, whatever the polling does.
+  const [now, setNow] = useState(clock);
+  const clockRef = useRef(clock);
+  clockRef.current = clock;
+  useEffect(() => {
+    const t = setInterval(() => setNow(clock()), tickMs);
+    return () => clearInterval(t);
+  }, [clock, tickMs]);
+  // The Status page links straight to an account modal (#claude-account / #instagram-account); nothing opens by itself otherwise.
+  const [openAcct, setOpenAcct] = useState<'claude' | 'instagram' | null>(() => {
+    const h = window.location.hash;
+    return h === '#claude-account' ? 'claude' : h === '#instagram-account' ? 'instagram' : null;
+  });
+  const closeAcct = (which: 'claude' | 'instagram') => {
+    setOpenAcct((c) => (c === which ? null : c)); // a late answer from a dialog already closed must not close the other one
+    if (window.location.hash === `#${which}-account`) window.history.replaceState(null, '', window.location.pathname + window.location.search);
+  };
 
   // Only the newest request may write state: an older (slow) response is dropped.
   const seq = useRef(0);
@@ -115,6 +73,7 @@ export function JobsScreen({ me = null, meFailed = false, pollMs = 3000 }: { me?
       const [s, r] = await Promise.all([getJson<RunnerStatus>(`${RUNNER}/status.json`), getJson<{ runs: RunnerRun[] }>(`${RUNNER}/runs.json`)]);
       if (mine !== seq.current) return true;
       failures.current = 0;
+      setNow(clockRef.current()); // fresh data must not be newer than the clock that dates it
       setStatus(s);
       setRuns(r.runs);
       setError(null);
@@ -152,7 +111,7 @@ export function JobsScreen({ me = null, meFailed = false, pollMs = 3000 }: { me?
     };
   }, [anyRunning, pollMs, refresh]);
 
-  // Deep links from the Status page (#claude-account / #instagram-account).
+  // Deep links from the Status page.
   const ready = status !== null;
   useEffect(() => {
     if (ready && window.location.hash) document.getElementById(window.location.hash.slice(1))?.scrollIntoView?.();
@@ -174,6 +133,13 @@ export function JobsScreen({ me = null, meFailed = false, pollMs = 3000 }: { me?
   };
   const request = (id: string) => (id.endsWith('-apply') ? setConfirmId(id) : void run(id));
 
+  const jobs = sections(status?.jobs ?? []);
+  const confirmJob = status?.jobs.find((j) => j.id === confirmId);
+  const confirmTitle = confirmJob ? jobMeta(confirmJob).title : confirmId;
+  const confirmDry = status?.jobs.find((j) => `${j.id}-apply` === confirmId);
+  const confirmWarn = confirmDry ? dryWarning(confirmDry, now) : null;
+  const cardProps = { busy: starting, error: jobError, now, onRun: request };
+
   if (me && !wanted) return (
     <div className="space-y-6">
       <Title text="Jobs du" accent="runner" />
@@ -187,29 +153,27 @@ export function JobsScreen({ me = null, meFailed = false, pollMs = 3000 }: { me?
       {error && !status && <p role="alert">Runner indisponible ({error}).</p>}
       {!status && !error && !meFailed && <Loading />}
       {status && (
-        <Stagger className="space-y-5">
-          <div className="grid gap-5 lg:grid-cols-2">
-            {status.jobs.map((j) => (
-              <JobCard
-                key={j.id}
-                job={j}
-                spend={status.spend30[j.id]}
-                busy={starting === j.id}
-                error={jobError?.id === j.id ? jobError.message : null}
-                onRun={() => request(j.id)}
-              />
-            ))}
-          </div>
-          <RunsCard runs={runs} />
-          <div className="grid gap-5 lg:grid-cols-2">
-            <ClaudeAccount claude={status.claude} onChange={() => void refresh()} />
-            <InstagramAccount ig={status.instagram} onChange={() => void refresh()} />
-          </div>
+        <Stagger className="space-y-6">
+          <KpiRow status={status} now={now} />
+          <Todo status={status} onJob={(id) => jump(`job-${id}`)} onAccount={(w) => setOpenAcct(w)} />
+          <Section title="Planifiés" items={jobs.planned} status={status} runs={runs} {...cardProps} />
+          <Section title="Manuels" items={jobs.manual} status={status} runs={runs} {...cardProps} />
+          <RunsCard runs={runs} jobs={status.jobs} now={now} />
+          <section className="space-y-3">
+            <h2 className="text-lg">Comptes</h2>
+            <div className="pop-in flex flex-wrap gap-4">
+              <ClaudeTile claude={status.claude} onOpen={() => setOpenAcct('claude')} />
+              <InstagramTile ig={status.instagram} onOpen={() => setOpenAcct('instagram')} />
+            </div>
+          </section>
         </Stagger>
       )}
+      {status && openAcct === 'claude' && <ClaudeDialog claude={status.claude} onChange={() => void refresh()} onClose={() => closeAcct('claude')} />}
+      {status && openAcct === 'instagram' && <InstagramDialog ig={status.instagram} onChange={() => void refresh()} onClose={() => closeAcct('instagram')} />}
       {confirmId && (
-        <Confirm title={`Lancer ${confirmId} ?`} confirmLabel="Lancer" onCancel={() => setConfirmId(null)} onConfirm={() => void run(confirmId)}>
-          Ce job écrit dans le coffre les propositions issues du dry run que vous avez relu. Les notes concernées seront créées ou modifiées.
+        <Confirm title={`Lancer ${confirmTitle} ?`} confirmLabel="Lancer" onCancel={() => setConfirmId(null)} onConfirm={() => void run(confirmId)}>
+          Ce job écrit dans le coffre les propositions issues de l’essai à blanc que vous avez relu. Les notes concernées seront créées ou modifiées.
+          {confirmWarn && <p className="mt-2 text-fg">Attention : {confirmWarn}</p>}
         </Confirm>
       )}
     </div>

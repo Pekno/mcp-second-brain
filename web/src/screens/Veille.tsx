@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   ActionError,
@@ -14,21 +14,30 @@ import {
   type VeilleCategory,
   type VeilleCounts,
 } from '../api';
+import { Icon } from '../icons';
 import { renderInline } from '../inline-md';
 import { Loading } from '../Loading';
 import { Stagger, Title } from '../motion-kit';
 import { Confirm } from '../runner-kit';
+import { TopicChip, lookCss } from '../topic';
 
-const CATEGORY: Record<VeilleCategory, { label: string; color: string }> = {
-  'ai-agents': { label: 'IA & agents', color: 'var(--color-cat-ai-agents)' },
-  'dev-tools': { label: 'Outils dev', color: 'var(--color-cat-dev-tools)' },
-  'self-hosting': { label: 'Self-hosting', color: 'var(--color-cat-self-hosting)' },
-  'web-design': { label: 'Web design', color: 'var(--color-cat-web-design)' },
-  finance: { label: 'Finance', color: 'var(--color-cat-finance)' },
-  home: { label: 'Maison', color: 'var(--color-cat-home)' },
-  other: { label: 'Autre', color: 'var(--color-cat-other)' },
+// Each category wears the colour of the topic it is about (the brain's counts say which); the four that are all
+// about Projects are told apart as stepped shades of its colour.
+const CATEGORY: Record<VeilleCategory, { label: string; shade: number }> = {
+  'ai-agents': { label: 'IA & agents', shade: 0 },
+  'dev-tools': { label: 'Outils dev', shade: 0.14 },
+  'self-hosting': { label: 'Self-hosting', shade: 0.28 },
+  'web-design': { label: 'Web design', shade: 0.42 },
+  finance: { label: 'Finance', shade: 0 },
+  home: { label: 'Maison', shade: 0 },
+  other: { label: 'Autre', shade: 0 },
 };
-const tint = (c: VeilleCategory) => ({ '--c': CATEGORY[c].color }) as CSSProperties;
+const CategoryTopics = createContext<VeilleCounts['topics']>(undefined);
+const categoryColor = (topics: VeilleCounts['topics'], c: VeilleCategory) => lookCss(topics?.[c], CATEGORY[c].shade);
+function useTint() {
+  const topics = useContext(CategoryTopics);
+  return (c: VeilleCategory) => ({ '--c': categoryColor(topics, c) }) as CSSProperties;
+}
 
 const SEEN_KEY = 'veille-seen';
 /** Read marks live in this browser only (no server write). */
@@ -54,6 +63,8 @@ const fmtDate = (d: string) => {
 
 function Picture({ card, className = '' }: { card: VeilleCard; className?: string }) {
   const [broken, setBroken] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const tint = useTint();
   const cat = CATEGORY[card.category];
   if (!card.media || broken) {
     // No still (or it failed to load): a coloured band carrying the category.
@@ -68,13 +79,26 @@ function Picture({ card, className = '' }: { card: VeilleCard; className?: strin
     );
   }
   return (
-    <img
-      src={mediaUrl(card.media.still)}
-      alt=""
-      loading="lazy"
-      onError={() => setBroken(true)}
-      className={`object-cover ${className}`}
-    />
+    <div className={`relative overflow-hidden ${loaded ? '' : 'skeleton'} ${className}`}>
+      {/* here, not in Tile: the fallback band already draws its own play mark */}
+      <span aria-hidden className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center opacity-0 transition-opacity duration-300 group-hover:opacity-100 group-focus-visible:opacity-100 motion-reduce:transition-none">
+        <span className="flex h-12 w-12 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-sm">
+          <Icon name="play" size={20} />
+        </span>
+      </span>
+      <img
+        // a cached image can be complete before React attaches onLoad
+        ref={(el) => {
+          if (el && !loaded && el.complete && el.naturalWidth > 0) setLoaded(true);
+        }}
+        src={mediaUrl(card.media.still)}
+        alt=""
+        loading="lazy"
+        onLoad={() => setLoaded(true)}
+        onError={() => setBroken(true)}
+        className={`h-full w-full object-cover transition-[opacity,scale] duration-500 ease-out motion-reduce:transition-none motion-safe:group-hover:scale-105 motion-safe:group-focus-visible:scale-105 ${loaded ? 'opacity-100' : 'opacity-0'}`}
+      />
+    </div>
   );
 }
 
@@ -95,7 +119,12 @@ function Tile({ card, seen, hidden, layoutId, onOpen }: {
     >
       <div className={`relative w-full overflow-hidden ${seen ? 'opacity-60' : ''}`} style={{ aspectRatio: '9 / 16' }}>
         <Picture card={card} className="h-full w-full" />
-        {seen && <span className="absolute top-2 right-2 rounded-full bg-surface/90 px-2 py-0.5 text-[11px] text-muted">vu</span>}
+        {seen && (
+          <span className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-full bg-surface/90 px-2 py-0.5 text-[11px] text-muted">
+            <Icon name="check" size={11} />
+            <span>vu</span>
+          </span>
+        )}
       </div>
       <div className="space-y-1 p-3">
         <h3 className="line-clamp-2 text-sm leading-snug font-semibold">{card.title}</h3>
@@ -127,6 +156,7 @@ function Bullets({ title, items }: { title: string; items: string[] }) {
 
 function Detail({ card, layoutId, onClose, footer, locked }: { card: VeilleCard; layoutId?: string; onClose: () => void; footer?: ReactNode; locked?: boolean }) {
   const url = card.source ? safeHttpUrl(card.source) : null;
+  const tint = useTint();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !locked && onClose(); // a Confirm on top takes the Escape
     window.addEventListener('keydown', onKey);
@@ -134,7 +164,7 @@ function Detail({ card, layoutId, onClose, footer, locked }: { card: VeilleCard;
   }, [onClose, locked]);
   return (
     <motion.div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+      className="fixed inset-0 z-50 m-0 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm" // m-0: the parent's space-y margin would shorten it when a Confirm follows
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
@@ -165,8 +195,8 @@ function Detail({ card, layoutId, onClose, footer, locked }: { card: VeilleCard;
         <div className="overflow-y-auto p-6">
           <div className="flex items-start justify-between gap-4">
             <h2 className="text-2xl leading-tight font-light">{card.title}</h2>
-            <button type="button" onClick={onClose} aria-label="Fermer" className="rounded-full px-3 py-1 text-xl text-muted hover:bg-surface-2">
-              ×
+            <button type="button" onClick={onClose} aria-label="Fermer" className="btn flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted hover:bg-surface-2 hover:text-fg">
+              <Icon name="x" size={18} />
             </button>
           </div>
           <p className="mt-1 text-xs text-muted">
@@ -183,8 +213,9 @@ function Detail({ card, layoutId, onClose, footer, locked }: { card: VeilleCard;
             ))}
           </div>
           {url && (
-            <a href={url} target="_blank" rel="noopener noreferrer" className="mt-5 inline-block text-sm text-muted underline">
+            <a href={url} target="_blank" rel="noopener noreferrer" className="mt-5 inline-flex items-center gap-1.5 text-sm text-muted underline transition-colors hover:text-accent">
               Ouvrir le reel
+              <Icon name="arrowUpRight" size={14} />
             </a>
           )}
           {footer}
@@ -288,7 +319,7 @@ export function VeilleScreen({ canTrash = false }: { canTrash?: boolean }) {
       setSelected(null);
       setConfirming(false);
       const d = kind === 'trash' ? -1 : 1;
-      setCounts((c) => c && { total: c.total + d, categories: { ...c.categories, [card.category]: (c.categories[card.category] ?? 0) + d } });
+      setCounts((c) => c && { ...c, total: c.total + d, categories: { ...c.categories, [card.category]: (c.categories[card.category] ?? 0) + d } });
     } catch (e) {
       setConfirming(false);
       setActionError(e instanceof ActionError || e instanceof Error ? e.message : 'Échec');
@@ -319,6 +350,7 @@ export function VeilleScreen({ canTrash = false }: { canTrash?: boolean }) {
   const cats = VEILLE_CATEGORIES.filter((c) => !counts || (counts.categories[c] ?? 0) > 0);
 
   return (
+    <CategoryTopics.Provider value={counts?.topics}>
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <Title text={trashView ? 'La' : 'Votre'} accent={trashView ? 'corbeille' : 'veille'} />
@@ -328,10 +360,11 @@ export function VeilleScreen({ canTrash = false }: { canTrash?: boolean }) {
               type="button"
               aria-pressed={trashView}
               onClick={() => (setCategory(null), setSelected(null), setTrashView((t) => !t))}
-              className={`rounded-full border px-3.5 py-1.5 text-sm transition-colors ${
+              className={`btn inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-sm ${
                 trashView ? 'border-accent bg-accent text-accent-fg' : 'border-border bg-surface text-fg hover:border-accent'
               }`}
             >
+              <Icon name="trash" size={14} />
               Corbeille
             </button>
           )}
@@ -341,17 +374,28 @@ export function VeilleScreen({ canTrash = false }: { canTrash?: boolean }) {
               type="button"
               aria-pressed={category === c}
               onClick={() => setCategory(c)}
-              className={`rounded-full border px-3.5 py-1.5 text-sm transition-colors ${
+              className={`btn inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-sm ${
                 category === c ? 'border-accent bg-accent text-accent-fg' : 'border-border bg-surface text-fg hover:border-accent'
               }`}
             >
+              {c && <TopicChip icon={counts?.topics?.[c]?.icon} color={categoryColor(counts?.topics, c)} size={18} />}
               {chipLabel(c)}
             </button>
           ))}
         </div>
       </div>
-      {error && <p role="alert">Veille indisponible ({error}).</p>}
-      {!loading && !error && !cursor && cards.length === 0 && <p className="glass-card p-6">{trashView ? 'La corbeille est vide.' : 'Aucun reel à afficher.'}</p>}
+      {error && (
+        <p role="alert" className="flex items-center gap-2">
+          <Icon name="alert" size={16} className="text-warn" />
+          Veille indisponible ({error}).
+        </p>
+      )}
+      {!loading && !error && !cursor && cards.length === 0 && (
+        <p className="glass-card flex flex-col items-center gap-3 p-10 text-center text-muted">
+          <Icon name={trashView ? 'trash' : 'inbox'} size={28} className="opacity-70" />
+          {trashView ? 'La corbeille est vide.' : 'Aucun reel à afficher.'}
+        </p>
+      )}
       {loading && cards.length === 0 && (
         <div className={GRID} aria-hidden>
           {Array.from({ length: 10 }, (_, i) => (
@@ -367,7 +411,7 @@ export function VeilleScreen({ canTrash = false }: { canTrash?: boolean }) {
       {loading && <Loading className={cards.length > 0 ? 'justify-center' : ''} />}
       {cursor && <div ref={sentinel} aria-hidden className="h-px" />}
       {cursor && !loading && !hasIO && (
-        <button type="button" onClick={more} className="mx-auto block rounded-full border border-border px-4 py-1.5 text-xs text-muted">
+        <button type="button" onClick={more} className="btn mx-auto block rounded-full border border-border px-4 py-1.5 text-xs text-muted hover:border-accent hover:text-accent">
           Charger la suite
         </button>
       )}
@@ -384,11 +428,13 @@ export function VeilleScreen({ canTrash = false }: { canTrash?: boolean }) {
                 <div className="mt-6 border-t border-border pt-4">
                   {actionError && <p role="alert" className="mb-2 text-sm text-danger">{actionError}</p>}
                   {trashView ? (
-                    <button type="button" disabled={busy} onClick={() => void move(current, 'restore')} className="rounded-full border border-border px-4 py-1.5 text-sm hover:text-accent disabled:opacity-50">
+                    <button type="button" disabled={busy} onClick={() => void move(current, 'restore')} className="btn inline-flex items-center gap-2 rounded-full border border-border px-4 py-1.5 text-sm hover:border-accent hover:text-accent">
+                      {busy ? <Icon name="loader" size={14} className="animate-spin motion-reduce:animate-none" /> : <Icon name="restore" size={14} />}
                       Restaurer
                     </button>
                   ) : (
-                    <button type="button" disabled={busy} onClick={() => setConfirming(true)} className="rounded-full border border-border px-4 py-1.5 text-sm text-danger hover:border-danger disabled:opacity-50">
+                    <button type="button" disabled={busy} onClick={() => setConfirming(true)} className="btn inline-flex items-center gap-2 rounded-full border border-border px-4 py-1.5 text-sm text-danger hover:border-danger">
+                      <Icon name="trash" size={14} />
                       Mettre à la corbeille
                     </button>
                   )}
@@ -406,5 +452,6 @@ export function VeilleScreen({ canTrash = false }: { canTrash?: boolean }) {
         </Confirm>
       )}
     </div>
+    </CategoryTopics.Provider>
   );
 }

@@ -1,39 +1,81 @@
-import { useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react';
 import { action, safeHttpUrl, type RunnerStatus } from '../api';
-import { Card } from '../motion-kit';
-import { Confirm, Dot, claudeTone, when } from '../runner-kit';
+import { Icon, type IconName } from '../icons';
+import { Confirm, Dialog, ToneBadge as Badge, claudeTone, igState, type Tone } from '../runner-kit';
 
 const BASE = '/ui/runner/auth';
 const input = 'w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm';
-const btn = 'rounded-full bg-accent px-4 py-1.5 text-sm text-accent-fg disabled:opacity-50';
-const ghost = 'rounded-full border border-border px-4 py-1.5 text-sm hover:text-accent disabled:opacity-50';
+const btn = 'btn inline-flex items-center gap-1.5 rounded-full bg-accent px-4 py-1.5 text-sm text-accent-fg';
+const ghost = 'btn inline-flex items-center gap-1.5 rounded-full border border-border px-4 py-1.5 text-sm hover:text-accent';
 
 /** The runner refuses credentials over plain HTTP: say so clearly, never work around it. */
 function ErrorLine({ message }: { message: string | null }) {
   if (!message) return null;
   if (/plain http/i.test(message)) {
     return (
-      <div role="alert" className="rounded-lg border border-warn bg-surface-2 p-3 text-sm">
+      <div role="alert" className="pop-in rounded-lg border border-warn bg-surface-2 p-3 text-sm">
         <p className="font-medium">Connexion non chiffrée : le runner refuse de recevoir des identifiants en HTTP.</p>
         <p className="mt-1 text-muted">Ouvrez cette interface en HTTPS (via le proxy) pour vous connecter. {message}</p>
       </div>
     );
   }
-  return <p role="alert" className="text-sm text-danger">{message}</p>;
+  return <p role="alert" className="pop-in text-sm text-danger">{message}</p>;
 }
 
 function Fallback({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <details className="text-sm">
-      <summary className="cursor-pointer text-muted hover:text-fg">{label}</summary>
+    <details className="group disclosure text-sm">
+      <summary className="flex list-none items-center gap-1.5 text-muted transition-colors hover:text-fg [&::-webkit-details-marker]:hidden">
+        <Icon name="chevronRight" size={14} className="transition-transform duration-200 ease-out group-open:rotate-90 motion-reduce:transition-none" />
+        {label}
+      </summary>
       <div className="mt-3 space-y-2">{children}</div>
     </details>
   );
 }
 
-type Step = 'idle' | 'link' | 'code';
+type State = { tone: Tone; text: string };
+export const claudeState = (c: RunnerStatus['claude']): State => claudeTone(c);
 
-export function ClaudeAccount({ claude, onChange }: { claude: RunnerStatus['claude']; onChange: () => void }) {
+function Tile({ id, glyph, name, state, onOpen }: { id: string; glyph: IconName; name: string; state: State; onOpen: () => void }) {
+  return (
+    <button type="button" id={id} aria-haspopup="dialog" data-tone={state.tone} onClick={onOpen} className="btn group glass-card flex w-full items-center gap-3 p-4 text-left hover:border-accent/50 sm:w-auto sm:min-w-72 scroll-mt-8">
+      <Badge glyph={glyph} tone={state.tone} lift />
+      <span className="min-w-0">
+        <span className="block font-medium">{name}</span>
+        <span className="block text-sm text-muted">{state.text}</span>
+      </span>
+      <Icon name="chevronRight" size={16} className="ml-auto text-muted" />
+    </button>
+  );
+}
+
+export const ClaudeTile = ({ claude, onOpen }: { claude: RunnerStatus['claude']; onOpen: () => void }) => <Tile id="claude-account" glyph="claude" name="Compte Claude" state={claudeState(claude)} onOpen={onOpen} />;
+export const InstagramTile = ({ ig, onOpen }: { ig: RunnerStatus['instagram']; onOpen: () => void }) => <Tile id="instagram-account" glyph="instagram" name="Compte Instagram" state={igState(ig)} onOpen={onOpen} />;
+
+/** Modal shell + header. Mounted only while open, so the step, typed values and error are gone on close. */
+function AccountDialog({ name, glyph, state, onClose, initialFocus, children }: { name: string; glyph: IconName; state: State; onClose: () => void; initialFocus: RefObject<HTMLElement | null>; children: ReactNode }) {
+  return (
+    <Dialog title={name} onClose={onClose} className="max-w-md" initialFocus={initialFocus}>
+      <div className="space-y-4">
+        <div className="flex items-start gap-3">
+          <Badge glyph={glyph} tone={state.tone} small />
+          <div className="min-w-0 flex-1">
+            <h2 className="text-lg">{name}</h2>
+            <p aria-live="polite" className="text-sm text-muted">{state.text}</p>
+          </div>
+          <button type="button" aria-label="Fermer" onClick={onClose} className="btn rounded-full p-1 text-muted hover:text-fg"><Icon name="x" /></button>
+        </div>
+        {children}
+      </div>
+    </Dialog>
+  );
+}
+
+type Step = 'idle' | 'link' | 'code';
+// `autoFocus` on each step's first control: a step change unmounts the focused one, and focus must stay inside the modal.
+
+export function ClaudeDialog({ claude, onChange, onClose }: { claude: RunnerStatus['claude']; onChange: () => void; onClose: () => void }) {
   const [step, setStep] = useState<Step>('idle');
   const [url, setUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -41,7 +83,7 @@ export function ClaudeAccount({ claude, onChange }: { claude: RunnerStatus['clau
   const [confirmOut, setConfirmOut] = useState(false);
   const codeRef = useRef<HTMLInputElement>(null);
   const tokenRef = useRef<HTMLInputElement>(null);
-  const tone = claudeTone(claude);
+  const firstRef = useRef<HTMLButtonElement>(null);
 
   const run = async (fn: () => Promise<unknown>, then?: () => void) => {
     setBusy(true);
@@ -74,22 +116,19 @@ export function ClaudeAccount({ claude, onChange }: { claude: RunnerStatus['clau
         setStep('idle');
         setUrl(null);
         onChange();
+        onClose();
       },
     );
   };
   const safe = url ? safeHttpUrl(url) : null;
 
   return (
-    <Card className="space-y-4 p-6">
-      <div id="claude-account" className="scroll-mt-8 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-lg">Compte Claude</h2>
-          <Dot tone={tone.tone} label={tone.text} />
-        </div>
+    <>
+      <AccountDialog name="Compte Claude" glyph="claude" state={claudeState(claude)} onClose={onClose} initialFocus={firstRef}>
         {step === 'idle' && (
           <div className="flex flex-wrap gap-2">
-            <button type="button" className={btn} disabled={busy} onClick={start}>{claude.signedIn ? 'Se reconnecter' : 'Se connecter'}</button>
-            {claude.signedIn && <button type="button" className={ghost} disabled={busy} onClick={() => setConfirmOut(true)}>Se déconnecter</button>}
+            <button type="button" ref={firstRef} autoFocus className={btn} disabled={busy} onClick={start}><Icon name="refresh" size={14} />{claude.signedIn ? 'Se reconnecter' : 'Se connecter'}</button>
+            {claude.signedIn && <button type="button" className={ghost} disabled={busy} onClick={() => setConfirmOut(true)}><Icon name="logOut" size={14} />Se déconnecter</button>}
           </div>
         )}
         {step === 'link' && (
@@ -101,7 +140,7 @@ export function ClaudeAccount({ claude, onChange }: { claude: RunnerStatus['clau
               <p className="text-danger">L’adresse reçue n’est pas une adresse web valide.</p>
             )}
             <div className="flex gap-2">
-              <button type="button" className={btn} onClick={() => setStep('code')}>J’ai le code</button>
+              <button type="button" autoFocus className={btn} onClick={() => setStep('code')}>J’ai le code</button>
               <button type="button" className={ghost} onClick={() => setStep('idle')}>Annuler</button>
             </div>
           </div>
@@ -109,7 +148,7 @@ export function ClaudeAccount({ claude, onChange }: { claude: RunnerStatus['clau
         {step === 'code' && (
           <form onSubmit={submit('code')} className="space-y-2 text-sm">
             <label htmlFor="claude-code" className="block">2. Collez le code de connexion</label>
-            <input id="claude-code" ref={codeRef} type="password" autoComplete="off" spellCheck={false} className={input} />
+            <input id="claude-code" ref={codeRef} autoFocus type="password" autoComplete="off" spellCheck={false} className={input} />
             <div className="flex gap-2">
               <button type="submit" className={btn} disabled={busy}>Valider</button>
               <button type="button" className={ghost} onClick={() => setStep('idle')}>Annuler</button>
@@ -124,7 +163,7 @@ export function ClaudeAccount({ claude, onChange }: { claude: RunnerStatus['clau
             <button type="submit" className={btn} disabled={busy}>Enregistrer</button>
           </form>
         </Fallback>
-      </div>
+      </AccountDialog>
       {confirmOut && (
         <Confirm
           title="Se déconnecter de Claude ?"
@@ -132,13 +171,13 @@ export function ClaudeAccount({ claude, onChange }: { claude: RunnerStatus['clau
           onCancel={() => setConfirmOut(false)}
           onConfirm={() => {
             setConfirmOut(false);
-            void run(() => action(`${BASE}/claude/signout`), onChange);
+            void run(() => action(`${BASE}/claude/signout`), () => { onChange(); onClose(); });
           }}
         >
           Les jobs qui appellent Claude échoueront tant que vous ne vous reconnectez pas.
         </Confirm>
       )}
-    </Card>
+    </>
   );
 }
 
@@ -148,7 +187,8 @@ interface IgLine {
   message?: string;
 }
 
-export function InstagramAccount({ ig, onChange }: { ig: RunnerStatus['instagram']; onChange: () => void }) {
+export function InstagramDialog({ ig, onChange, onClose }: { ig: RunnerStatus['instagram']; onChange: () => void; onClose: () => void }) {
+  const [reconnect, setReconnect] = useState(false); // a valid session hides the credential fields until asked
   const [codeKind, setCodeKind] = useState<'2fa' | 'challenge' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -157,11 +197,14 @@ export function InstagramAccount({ ig, onChange }: { ig: RunnerStatus['instagram
   const passRef = useRef<HTMLInputElement>(null);
   const cookieRef = useRef<HTMLInputElement>(null);
   const codeRef = useRef<HTMLInputElement>(null);
+  const checkRef = useRef<HTMLButtonElement>(null);
 
   const handle = (r: IgLine) => {
     if (r.status === 'ok') {
       setCodeKind(null);
+      setReconnect(false);
       onChange();
+      onClose();
     } else if (r.status === 'code_required') {
       setCodeKind(r.kind === '2fa' ? '2fa' : 'challenge');
     } else {
@@ -203,45 +246,36 @@ export function InstagramAccount({ ig, onChange }: { ig: RunnerStatus['instagram
   };
 
   return (
-    <Card className="space-y-4 p-6">
-      <div id="instagram-account" className="scroll-mt-8 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-lg">Compte Instagram</h2>
-          {ig.ok ? (
-            <Dot tone="ok" label={`Session valide${ig.username ? ` (@${ig.username})` : ''}`} />
-          ) : ig.checkedAt ? (
-            <Dot tone="danger" label={`Déconnecté (vérifié ${when(ig.checkedAt)})`} />
-          ) : (
-            <Dot tone="idle" label="Non vérifié" />
-          )}
-        </div>
+    <>
+      <AccountDialog name="Compte Instagram" glyph="instagram" state={igState(ig)} onClose={onClose} initialFocus={ig.ok && !reconnect ? checkRef : userRef}>
         <div className="flex flex-wrap gap-2">
-          <button type="button" className={ghost} disabled={busy} onClick={() => void run(() => action(`${BASE}/ig/check`), onChange)}>Vérifier maintenant</button>
-          {ig.ok && <button type="button" className={ghost} disabled={busy} onClick={() => setConfirmForget(true)}>Oublier la session</button>}
+          <button type="button" ref={checkRef} className={ghost} disabled={busy} onClick={() => void run(() => action(`${BASE}/ig/check`), onChange)}>Vérifier maintenant</button>
+          {ig.ok && !reconnect && <button type="button" className={ghost} disabled={busy} onClick={() => setReconnect(true)}><Icon name="refresh" size={14} />Se reconnecter</button>}
+          {ig.ok && <button type="button" className={ghost} disabled={busy} onClick={() => setConfirmForget(true)}><Icon name="logOut" size={14} />Oublier la session</button>}
         </div>
         {codeKind ? (
           <form onSubmit={code} className="space-y-2 text-sm">
             <label htmlFor="ig-code" className="block">
               {codeKind === '2fa' ? 'Double authentification activée : saisissez le code de votre application.' : 'Instagram vous a envoyé un code de sécurité par e-mail ou SMS : saisissez-le.'}
             </label>
-            <input id="ig-code" ref={codeRef} type="password" autoComplete="off" inputMode="numeric" className={input} />
+            <input id="ig-code" ref={codeRef} autoFocus type="password" autoComplete="off" inputMode="numeric" className={input} />
             <div className="flex gap-2">
               <button type="submit" className={btn} disabled={busy}>Valider</button>
               <button type="button" className={ghost} onClick={() => setCodeKind(null)}>Recommencer</button>
             </div>
           </form>
-        ) : (
+        ) : (!ig.ok || reconnect) && (
           <form onSubmit={login} className="grid gap-2 text-sm sm:grid-cols-2">
             <label className="space-y-1">
               <span className="text-muted">Nom d’utilisateur</span>
-              <input ref={userRef} type="text" autoComplete="off" autoCapitalize="none" spellCheck={false} className={input} />
+              <input ref={userRef} autoFocus type="text" autoComplete="off" autoCapitalize="none" spellCheck={false} className={input} />
             </label>
             <label className="space-y-1">
               <span className="text-muted">Mot de passe</span>
               <input ref={passRef} type="password" autoComplete="off" className={input} />
             </label>
             <div className="sm:col-span-2">
-              <button type="submit" className={btn} disabled={busy}>Se connecter</button>
+              <button type="submit" className={btn} disabled={busy}><Icon name="refresh" size={14} />Se connecter</button>
             </div>
           </form>
         )}
@@ -253,7 +287,7 @@ export function InstagramAccount({ ig, onChange }: { ig: RunnerStatus['instagram
             <button type="submit" className={btn} disabled={busy}>Enregistrer</button>
           </form>
         </Fallback>
-      </div>
+      </AccountDialog>
       {confirmForget && (
         <Confirm
           title="Oublier la session Instagram ?"
@@ -261,12 +295,12 @@ export function InstagramAccount({ ig, onChange }: { ig: RunnerStatus['instagram
           onCancel={() => setConfirmForget(false)}
           onConfirm={() => {
             setConfirmForget(false);
-            void run(() => action(`${BASE}/ig/forget`), onChange);
+            void run(() => action(`${BASE}/ig/forget`), () => { onChange(); onClose(); });
           }}
         >
           La session enregistrée est supprimée ; il faudra se reconnecter pour relire les reels.
         </Confirm>
       )}
-    </Card>
+    </>
   );
 }

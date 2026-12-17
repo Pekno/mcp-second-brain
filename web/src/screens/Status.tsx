@@ -1,34 +1,15 @@
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { useApi, type Me, type RunnerStatus, type StatusView } from '../api';
 import { Loading } from '../Loading';
-import { Dot, claudeTone, jobState, minutes, nf, tokensText, usd, when, type Tone } from '../runner-kit';
+import { ToneBadge, claudeTone, igState, nf, tokensText, usd, type Tone } from '../runner-kit';
 import { Link } from '../router';
-import { Card, RollingNumber, Stagger, Title } from '../motion-kit';
+import { Icon, type IconName } from '../icons';
+import { Card, CountUp, Kpi, RollingNumber, Stagger, Title } from '../motion-kit';
+import { Bar as FillBar } from '../portfolio/ui';
+import { failing, jobMeta } from '../jobs/model';
 
 const dayLabel = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 const uptime = (s: number) => (s >= 86_400 ? `${Math.floor(s / 86_400)} j ${Math.floor((s % 86_400) / 3600)} h` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`);
-
-/** Sign-in lives on the Jobs screen. */
-function AccountHead({ title, anchor, healthy }: { title: string; anchor: string; healthy: boolean }) {
-  return (
-    <p className="mb-1 flex justify-between gap-3 text-sm text-muted">
-      {title}
-      <Link to={`/jobs#${anchor}`} className={healthy ? 'hover:text-fg' : 'font-medium text-accent hover:underline'}>
-        {healthy ? 'Gérer' : 'Reconnecter →'}
-      </Link>
-    </p>
-  );
-}
-
-function Kpi({ label, children, note }: { label: string; children: ReactNode; note?: string }) {
-  return (
-    <Card className="p-5">
-      <p className="text-sm text-muted">{label}</p>
-      <div className="big-number whitespace-nowrap">{children}</div>
-      {note && <p className="mt-1 text-xs text-muted">{note}</p>}
-    </Card>
-  );
-}
 
 /** Zero-filled series over the `days` ending at `end` (UTC `YYYY-MM-DD`). */
 export function lastDays(end: string, days: number): string[] {
@@ -41,6 +22,9 @@ interface Bar {
   value: number;
   errors?: number;
 }
+
+// Bars grow from the baseline on first paint (CSS only, static under reduced motion).
+const GROW = 'origin-bottom [transform-box:fill-box] transition-transform duration-500 ease-out starting:scale-y-0 motion-reduce:transition-none';
 
 /** Plain SVG bars; `errors` (when set) is the part of `value` drawn in the danger colour. */
 function BarChart({ bars, label, unit, format = nf.format }: { bars: Bar[]; label: string; unit: string; format?: (n: number) => string }) {
@@ -82,8 +66,8 @@ function BarChart({ bars, label, unit, format = nf.format }: { bars: Bar[]; labe
             <g key={b.day} onPointerEnter={() => setHover(i)} className={`cursor-default transition-opacity duration-150 ${dim ? 'opacity-40' : ''}`}>
               <rect x={i * step} y={0} width={step} height={H} fill="transparent" />
               {hover === i && <rect x={i * step} y={0} width={step} height={H} rx="2" className="fill-surface-2" />}
-              <rect x={i * step + 1} y={H - h} width={Math.max(1, step - 2)} height={h} rx="1.5" className="fill-accent" />
-              {he > 0 && <rect x={i * step + 1} y={H - he} width={Math.max(1, step - 2)} height={he} rx="1.5" className="fill-danger" />}
+              <rect x={i * step + 1} y={H - h} width={Math.max(1, step - 2)} height={h} rx="1.5" className={`fill-accent ${GROW}`} />
+              {he > 0 && <rect x={i * step + 1} y={H - he} width={Math.max(1, step - 2)} height={he} rx="1.5" className={`fill-danger ${GROW}`} />}
             </g>
           );
         })}
@@ -95,104 +79,90 @@ function BarChart({ bars, label, unit, format = nf.format }: { bars: Bar[]; labe
   );
 }
 
-function HBars({ rows, unit }: { rows: Array<{ name: string; value: number; errors: number; extra?: string }>; unit: string }) {
+function HBars({ rows, unit = '', format = nf.format, empty = 'Aucun appel enregistré.', className = '' }: { rows: Array<{ name: string; value: number; errors?: number; extra?: string }>; unit?: string; format?: (n: number) => string; empty?: string; className?: string }) {
   const max = Math.max(1, ...rows.map((r) => r.value));
-  if (rows.length === 0) return <p className="text-sm text-muted">Aucun appel enregistré.</p>;
+  if (rows.length === 0) return <p className="text-sm text-muted">{empty}</p>;
   return (
-    <ul className="space-y-2">
+    <ul className={`space-y-2 ${className}`}>
       {rows.slice(0, 12).map((r) => (
         <li key={r.name} className="text-sm">
-          <div className="flex justify-between gap-3">
+          <div className="flex flex-wrap justify-between gap-x-3">
             <span className="truncate font-medium">{r.name}</span>
             <span className="shrink-0 text-muted">
-              {nf.format(r.value)} {unit}
-              {r.errors > 0 && <span className="text-danger"> · {r.errors} err.</span>}
+              {format(r.value)}{unit && ` ${unit}`}
+              {!!r.errors && <span className="text-danger"> · {r.errors} err.</span>}
               {r.extra && ` · ${r.extra}`}
             </span>
           </div>
-          <div className="mt-1 h-1.5 rounded-full bg-surface-2" aria-hidden>
-            <div className="h-full rounded-full bg-accent-2" style={{ width: `${(r.value / max) * 100}%` }} />
-          </div>
+          <div className="mt-1"><FillBar value={(r.value / max) * 100} /></div>
         </li>
       ))}
     </ul>
   );
 }
 
-function RunnerSection({ runner }: { runner: RunnerStatus | 'unavailable' }) {
-  if (runner === 'unavailable') {
-    return (
-      <Card className="p-6">
-        <h2 className="text-lg">Runner</h2>
-        <p className="mt-2 text-sm text-muted">Runner indisponible : ses jobs et sa consommation ne sont pas lisibles pour l’instant.</p>
-      </Card>
-    );
+type Avail = 'loading' | 'absent' | 'failed' | RunnerStatus;
+
+const ADAPTER_ICON: Record<string, IconName> = { obsidian: 'notebook', paperless: 'fileStack', github: 'gitBranch', immich: 'images', runner: 'chartLine' };
+
+interface ServiceTile {
+  key: string;
+  icon: IconName;
+  name: string;
+  tone: Tone;
+  text: string;
+  to?: string;
+  chip?: string;
+  detail?: string;
+  caps?: string;
+}
+
+function tiles(data: StatusView, runner: Avail): ServiceTile[] {
+  const out: ServiceTile[] = data.services.map((s) => ({
+    key: s.id,
+    icon: ADAPTER_ICON[s.id] ?? 'plug',
+    name: s.id,
+    tone: s.probe === null ? 'idle' : s.probe.ok ? 'ok' : 'danger',
+    text: s.probe === null ? 'non vérifié' : s.probe.ok ? `joignable · ${s.probe.ms} ms` : 'en échec',
+    chip: s.external ? 'externe' : 'local',
+    detail: s.probe?.detail,
+    caps: s.capabilities.join(' · ') || 'aucune capacité',
+    to: `/graph#adapter:${s.id}`, // the graph opens focused on this source
+  }));
+  // Named "Jobs", not "Runner": the brain lists its own `runner` adapter among the services above.
+  if (runner === 'absent') out.push({ key: 'jobs', icon: 'server', name: 'Jobs', tone: 'idle', text: 'Non disponible pour cette session' });
+  else if (runner === 'failed') out.push({ key: 'jobs', icon: 'server', name: 'Jobs', tone: 'danger', text: 'Runner indisponible', to: '/jobs' });
+  else if (runner !== 'loading') {
+    const bad = runner.jobs.filter(failing).length;
+    const n = runner.jobs.length;
+    out.push({ key: 'jobs', icon: 'server', name: 'Jobs', tone: bad ? 'warn' : 'ok', text: bad ? `${bad} en erreur sur ${n}` : `${n} job${n > 1 ? 's' : ''}, aucun en erreur`, to: '/jobs' });
+    out.push({ key: 'claude', icon: 'claude', name: 'Claude', ...claudeTone(runner.claude), to: '/jobs#claude-account' });
+    out.push({ key: 'instagram', icon: 'instagram', name: 'Instagram', ...igState(runner.instagram), to: '/jobs#instagram-account' });
   }
-  const claude = claudeTone(runner.claude);
-  const ig = runner.instagram;
+  return out;
+}
+
+function TileView({ t }: { t: ServiceTile }) {
+  const body = (
+    <>
+      <ToneBadge glyph={t.icon} tone={t.tone} small lift={!!t.to} />
+      <span className="min-w-0 flex-1">
+        <span className="flex flex-wrap items-center justify-between gap-x-2">
+          <span className="font-medium capitalize">{t.name}</span>
+          {t.chip && <span className="rounded-full border border-border px-2 py-0.5 text-xs text-muted">{t.chip}</span>}
+        </span>
+        <span className="block text-sm text-muted">{t.text}</span>
+        {t.detail && <span className="mt-1 block text-xs break-words text-muted">{t.detail}</span>}
+        {t.caps && <span className="mt-1 block text-xs text-muted">{t.caps}</span>}
+      </span>
+      {t.to && <Icon name="arrowRight" size={16} className="shrink-0 text-muted" />}
+    </>
+  );
+  const cls = 'flex min-w-0 flex-1 items-center gap-3 rounded-xl border border-transparent bg-surface-2 p-4';
   return (
-    <Card className="space-y-5 p-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-lg">Runner</h2>
-        <Link to="/jobs" className="rounded-full border border-border px-4 py-1.5 text-sm hover:text-accent">Gérer les jobs</Link>
-      </div>
-      <div className="grid gap-4 sm:grid-cols-2">
-        <div className="rounded-xl bg-surface-2 p-4">
-          <AccountHead title="Compte Claude" anchor="claude-account" healthy={claude.tone === 'ok'} />
-          <Dot tone={claude.tone} label={claude.text} />
-        </div>
-        <div className="rounded-xl bg-surface-2 p-4">
-          <AccountHead title="Instagram" anchor="instagram-account" healthy={ig.ok} />
-          {ig.ok ? (
-            <Dot tone="ok" label={`Session valide${ig.username ? ` (@${ig.username})` : ''}`} />
-          ) : ig.checkedAt ? (
-            <Dot tone="danger" label={`Déconnecté (vérifié ${when(ig.checkedAt)})`} />
-          ) : (
-            <Dot tone="idle" label="Non vérifié" />
-          )}
-        </div>
-      </div>
-      <div className="overflow-x-auto">
-        <table className="w-full text-left text-sm">
-          <caption className="sr-only">Jobs du runner : état, dernier et prochain passage, consommation sur 30 jours</caption>
-          <thead className="text-muted">
-            <tr>
-              <th scope="col" className="py-2 pr-3 font-normal">Job</th>
-              <th scope="col" className="pr-3 font-normal">État</th>
-              <th scope="col" className="pr-3 font-normal">Dernier passage</th>
-              <th scope="col" className="pr-3 font-normal">Prochain</th>
-              <th scope="col" className="pr-3 text-right font-normal">30 j : passages</th>
-              <th scope="col" className="pr-3 text-right font-normal">temps</th>
-              <th scope="col" className="pr-3 text-right font-normal">tokens</th>
-              <th scope="col" className="text-right font-normal">≈ $</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-border">
-            {runner.jobs.map((j) => {
-              const st = jobState(j);
-              const sp = runner.spend30[j.id];
-              return (
-                <tr key={j.id}>
-                  <td className="py-2 pr-3 font-medium">{j.id}</td>
-                  <td className="pr-3">
-                    <Dot tone={st.tone} label={st.text} />
-                    {st.tone === 'danger' && j.lastResult?.message && (
-                      <p className="mt-0.5 max-w-xs truncate text-xs text-danger" title={j.lastResult.message}>{j.lastResult.message}</p>
-                    )}
-                  </td>
-                  <td className="pr-3" title={j.lastResult?.message || undefined}>{when(j.lastRunAt)}</td>
-                  <td className="pr-3">{j.manual ? 'manuel' : when(j.nextRunAt)}</td>
-                  <td className="pr-3 text-right">{sp ? nf.format(sp.runs) : '0'}</td>
-                  <td className="pr-3 text-right">{sp ? minutes(sp.ms) : '—'}</td>
-                  <td className="pr-3 text-right">{sp ? tokensText(sp.tokensIn + sp.tokensOut) : '—'}</td>
-                  <td className="text-right">{sp ? sp.costUsd.toFixed(2) : '—'}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-    </Card>
+    <li className="flex">
+      {t.to ? <Link to={t.to} className={`btn group ${cls} hover:border-accent/50`}>{body}</Link> : <div className={cls}>{body}</div>}
+    </li>
   );
 }
 
@@ -201,8 +171,7 @@ export function StatusScreen({ me = null, meFailed = false }: { me?: Me | null; 
   const wantRunner = me?.runner === true;
   const runnerReq = useApi<RunnerStatus>(wantRunner ? '/ui/runner/status.json' : null);
   const forbidden = error?.endsWith(': 403') === true;
-  const runner: RunnerStatus | 'unavailable' | null =
-    meFailed || (me && !wantRunner) || runnerReq.error ? 'unavailable' : !me ? null : runnerReq.data;
+  const runner: Avail = meFailed ? 'failed' : !me ? 'loading' : !wantRunner ? 'absent' : runnerReq.error ? 'failed' : (runnerReq.data ?? 'loading');
 
   return (
     <div className="space-y-6">
@@ -215,25 +184,32 @@ export function StatusScreen({ me = null, meFailed = false }: { me?: Me | null; 
   );
 }
 
-function StatusBody({ data, runner }: { data: StatusView; runner: RunnerStatus | 'unavailable' | null }) {
-  const up = data.services.filter((s) => s.probe?.ok).length;
-  const r = runner && runner !== 'unavailable' ? runner : null;
-  const spend = r ? Object.values(r.spend30) : [];
-  const tokens = spend.reduce((a, s) => a + s.tokensIn + s.tokensOut, 0);
-  const cost = spend.reduce((a, s) => a + s.costUsd, 0);
-  const inError = r ? r.jobs.filter((j) => j.lastResult && !j.lastResult.ok).length : 0;
+function StatusBody({ data, runner }: { data: StatusView; runner: Avail }) {
+  const r = typeof runner === 'string' ? null : runner;
+  const list = tiles(data, runner);
+  const services = list.filter((t) => t.key !== 'jobs'); // the Jobs tile is a summary link, not a service
+  const up = services.filter((t) => t.tone === 'ok' || t.tone === 'warn').length;
+  const spend = r ? Object.entries(r.spend30) : [];
+  const tokens = spend.reduce((a, [, s]) => a + s.tokensIn + s.tokensOut, 0);
+  const cost = spend.reduce((a, [, s]) => a + s.costUsd, 0);
   const calls = data.tools.daily.reduce((a, d) => a + d.calls, 0);
   const costBars: Bar[] = r
     ? lastDays(r.at.slice(0, 10), 30).map((day) => ({ day, value: r.daily.find((d) => d.day === day)?.costUsd ?? 0 }))
     : [];
+  const byJob = spend
+    .sort(([, a], [, b]) => b.costUsd - a.costUsd)
+    .map(([id, s]) => {
+      const job = r!.jobs.find((j) => j.id === id);
+      // Runs and minutes per job are on its Jobs card; tokens are shown nowhere else.
+      return { name: job ? jobMeta(job).title : id, value: s.costUsd, extra: `${tokensText(s.tokensIn + s.tokensOut)} tokens` };
+    });
   return (
     <Stagger className="space-y-5">
-      <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-5">
-        <Kpi label="Services joignables">{up}/{data.services.length}</Kpi>
-        <Kpi label="Jobs en erreur">{r ? <RollingNumber value={inError} pad={1} /> : '—'}</Kpi>
-        <Kpi label="Tokens Claude, 30 j" note="runs du runner uniquement">{r ? tokensText(tokens) : '—'}</Kpi>
-        <Kpi label="Coût ≈, 30 j" note="prix API, payé par l’abonnement">{r ? usd(cost) : '—'}</Kpi>
+      <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+        <Kpi label="Services opérationnels">{`${up}/${services.length}`}</Kpi>
         <Kpi label="Appels d’outils, 30 j"><RollingNumber value={calls} pad={1} /></Kpi>
+        <Kpi label="Tokens Claude, 30 j" note="runs du runner uniquement">{r ? <CountUp value={tokens} format={tokensText} /> : '—'}</Kpi>
+        <Kpi label="Coût ≈, 30 j" note="prix API, payé par l’abonnement">{r ? <CountUp value={cost} format={usd} /> : '—'}</Kpi>
       </div>
 
       <Card className="p-6">
@@ -244,53 +220,56 @@ function StatusBody({ data, runner }: { data: StatusView; runner: RunnerStatus |
             {data.memory.enabled ? `activée (${nf.format(data.memory.notes ?? 0)} notes)` : 'désactivée'}
           </p>
         </div>
-        <ul className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {data.services.map((s) => {
-            const tone: Tone = s.probe === null ? 'idle' : s.probe.ok ? 'ok' : 'danger';
-            return (
-              <li key={s.id} className="rounded-xl bg-surface-2 p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-medium">{s.id}</span>
-                  <span className="rounded-full border border-border px-2 py-0.5 text-xs text-muted">{s.external ? 'externe' : 'local'}</span>
-                </div>
-                <div className="mt-2">
-                  <Dot tone={tone} label={s.probe === null ? 'non vérifié' : s.probe.ok ? `joignable · ${s.probe.ms} ms` : 'en échec'} />
-                </div>
-                {s.probe?.detail && <p className="mt-1 text-xs break-words text-muted">{s.probe.detail}</p>}
-                <p className="mt-2 text-xs text-muted">{s.capabilities.join(' · ') || 'aucune capacité'}</p>
-              </li>
-            );
-          })}
+        {/* grid-cols-1: an implicit column grows to its widest tile and overflows a phone */}
+        <ul className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {list.map((t) => <TileView key={t.key} t={t} />)}
+          {runner === 'loading' && [0, 1, 2].map((i) => <li key={i} aria-hidden className="skeleton h-[88px] rounded-xl" />)}
         </ul>
       </Card>
 
-      {runner === null ? <Loading /> : <RunnerSection runner={runner} />}
+      {runner !== 'absent' && (
+        <section className="space-y-3">
+          <h2 className="text-lg">Runner · consommation sur 30 jours</h2>
+          {runner === 'loading' ? (
+            <Loading />
+          ) : !r ? (
+            <Card className="p-6"><p className="text-sm text-muted">Runner indisponible : ses jobs et sa consommation ne sont pas lisibles pour l’instant.</p></Card>
+          ) : (
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+              <Card className="p-6">
+                <h3 className="mb-3 font-medium">Coût quotidien</h3>
+                <BarChart bars={costBars} label="Coût quotidien estimé du runner" unit="$" format={(n) => n.toFixed(2)} />
+              </Card>
+              <Card className="p-6">
+                <h3 className="mb-3 font-medium">Par job</h3>
+                <HBars rows={byJob} format={usd} empty="Aucune consommation enregistrée." />
+              </Card>
+            </div>
+          )}
+        </section>
+      )}
 
-      <div className="grid gap-5 lg:grid-cols-2">
+      <section className="space-y-3">
+        <h2 className="text-lg">Brain · appels d’outils sur 30 jours</h2>
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+          <Card className="p-6">
+            <h3 className="mb-3 font-medium">Par jour</h3>
+            <BarChart
+              bars={data.tools.daily.map((d) => ({ day: d.day, value: d.calls, errors: d.errors }))}
+              label="Appels d’outils du brain par jour (erreurs en rouge)"
+              unit="appels"
+            />
+          </Card>
+          <Card className="p-6">
+            <h3 className="mb-3 font-medium">Par client</h3>
+            <HBars unit="appels" rows={data.tools.byClient.map((c) => ({ name: c.client, value: c.calls, errors: c.errors }))} />
+          </Card>
+        </div>
         <Card className="p-6">
-          <h2 className="mb-3 text-lg">Coût quotidien du runner</h2>
-          {r ? <BarChart bars={costBars} label="Coût quotidien estimé du runner" unit="$" format={(n) => n.toFixed(2)} /> : <p className="text-sm text-muted">Runner indisponible.</p>}
+          <h3 className="mb-3 font-medium">Par outil</h3>
+          <HBars unit="appels" className="lg:grid lg:grid-cols-2 lg:gap-x-8 lg:gap-y-2 lg:space-y-0" rows={data.tools.byTool.map((t) => ({ name: t.tool, value: t.calls, errors: t.errors, extra: `moy. ${t.avgMs} ms` }))} />
         </Card>
-        <Card className="p-6">
-          <h2 className="mb-3 text-lg">Appels d’outils par jour</h2>
-          <BarChart
-            bars={data.tools.daily.map((d) => ({ day: d.day, value: d.calls, errors: d.errors }))}
-            label="Appels d’outils du brain par jour (erreurs en rouge)"
-            unit="appels"
-          />
-        </Card>
-      </div>
-
-      <div className="grid gap-5 lg:grid-cols-2">
-        <Card className="p-6">
-          <h2 className="mb-3 text-lg">Par outil</h2>
-          <HBars unit="appels" rows={data.tools.byTool.map((t) => ({ name: t.tool, value: t.calls, errors: t.errors, extra: `moy. ${t.avgMs} ms` }))} />
-        </Card>
-        <Card className="p-6">
-          <h2 className="mb-3 text-lg">Par client</h2>
-          <HBars unit="appels" rows={data.tools.byClient.map((c) => ({ name: c.client, value: c.calls, errors: c.errors }))} />
-        </Card>
-      </div>
+      </section>
     </Stagger>
   );
 }
