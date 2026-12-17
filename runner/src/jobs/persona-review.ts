@@ -28,7 +28,6 @@ export const PERSONA_MAX = 1200;
 export const MATERIAL_MAX = 30_000;
 export const REVIEW_AFTER_DAYS = 180;
 export const GUIDE_MAX = 20_000;
-const PERSONA_RETRY = 1_100;
 const MIN_NOTE_QUOTE = 20;
 
 const answerSchema = z.object({
@@ -133,6 +132,9 @@ interface Proposal {
   stale: number;
 }
 
+/** A review never lengthens a persona: at most the current length, and never over the cap. */
+export const personaLimit = (current: string): number => Math.min(PERSONA_MAX, current.trim().length);
+
 /**
  * The code checks, shared by the dry run and the apply (which re-runs them on the stored proposal):
  * length, guide cap and existing title, links resolve, no URL that is neither in the current persona
@@ -146,7 +148,8 @@ function vet(a: {
   allowedUrls: string[];
 }): { ok: true; persona: string; guide?: { title: string; body: string }; warns: string[] } | { ok: false; why: string } {
   const persona = a.persona.trim();
-  if (!persona || persona.length > PERSONA_MAX) return { ok: false, why: `proposed persona is ${persona.length} characters (max ${PERSONA_MAX})` };
+  const max = personaLimit(a.current);
+  if (!persona || persona.length > max) return { ok: false, why: `proposed persona is ${persona.length} characters (max ${max}: never longer than the current one)` };
   const warns: string[] = [];
   let guide = a.guide;
   const existingKeys = new Set(a.listed.map((p) => base(p).toLowerCase()));
@@ -230,7 +233,7 @@ export async function reviewPersonas(deps: PersonaDeps): Promise<JobResult> {
           '',
           `Topic: ${d.label}${d.routes_when ? ` — ${d.routes_when}` : ''}`,
           '',
-          '<current_persona>',
+          `<current_persona length="${persona.length}">`,
           persona,
           '</current_persona>',
           '',
@@ -257,13 +260,14 @@ export async function reviewPersonas(deps: PersonaDeps): Promise<JobResult> {
         ].join('\n');
 
         let parsed = answerSchema.safeParse(firstJsonObject(await deps.claude(prompt)));
-        if (parsed.success && parsed.data.persona.trim().length > PERSONA_MAX) {
-          // One retry, dry run only: the model treats the cap as a target.
+        const limit = personaLimit(persona);
+        if (parsed.success && parsed.data.persona.trim().length > limit) {
+          // One retry, dry run only: the model treats any limit as a target.
           const n = parsed.data.persona.trim().length;
           parsed = answerSchema.safeParse(
             firstJsonObject(
               await deps.claude(
-                `${prompt}\n\nYour previous answer proposed a persona of ${n} characters, over the limit of ${PERSONA_MAX}. Answer again with the same JSON object, with a persona under ${PERSONA_RETRY} characters: fewer, shorter rules. Previous persona, for reference:\n${parsed.data.persona}`,
+                `${prompt}\n\nYour previous answer proposed a persona of ${n} characters, over the limit of ${limit} (the current persona's length). Answer again with the same JSON object, with a persona under ${Math.floor(limit * 0.9)} characters: fewer, shorter rules. Previous persona, for reference:\n${parsed.data.persona}`,
               ),
             ),
           );
