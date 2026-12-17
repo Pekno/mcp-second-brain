@@ -48,7 +48,7 @@ if (!process.env.OBSIDIAN_API_KEY) {
 const cases = (JSON.parse(readFileSync(casesPath, 'utf8')) as { cases: Case[] }).cases;
 const folders = JSON.parse(existsSync(foldersArg) ? readFileSync(foldersArg, 'utf8') : foldersArg) as Record<string, string>;
 const taxonomy = (
-  JSON.parse(readFileSync(new URL('../test/evals/routing.cases.json', import.meta.url), 'utf8')) as {
+  JSON.parse(readFileSync(new URL('../test/evals/routing.cases.local.json', import.meta.url), 'utf8')) as {
     taxonomy: { slug: string; label: string; routes_when: string | null; sensitivity: Sensitivity; tags: string[] }[];
   }
 ).taxonomy;
