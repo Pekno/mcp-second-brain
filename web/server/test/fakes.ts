@@ -26,7 +26,9 @@ export const MEDIA = Buffer.from(Array.from({ length: 100 }, (_, i) => i));
 export async function startFakeBrain(tokens: Map<string, string>) {
   const seen: Seen[] = [];
   const srv = await listen((req, res) => {
-    seen.push({ method: req.method ?? '', url: req.url ?? '', headers: req.headers, body: '' });
+    const entry: Seen = { method: req.method ?? '', url: req.url ?? '', headers: req.headers, body: '' };
+    seen.push(entry);
+    req.on('data', (c: Buffer) => (entry.body += c.toString()));
     const token = (req.headers.authorization ?? '').replace(/^Bearer /, '');
     const scope = tokens.get(token);
     const send = (status: number, body: unknown, extra: Record<string, string> = {}) => {
@@ -37,6 +39,7 @@ export async function startFakeBrain(tokens: Map<string, string>) {
     const unscoped = scope.split(' ').includes('mcp:access');
     const url = new URL(req.url ?? '/', 'http://localhost');
     if (url.pathname === '/ui/api/me') return send(200, { unscoped, scope: unscoped ? null : ['work'] });
+    if (req.method === 'POST' && url.pathname.startsWith('/ui/api/veille/')) return req.on('end', () => send(200, { from: 'a', to: 'b' }));
     if (url.pathname === '/ui/api/graph') return send(200, { scope, query: url.search });
     if ((req.url ?? '').startsWith('/ui/media/')) {
       const m = /^bytes=(\d+)-(\d*)$/.exec(String(req.headers.range ?? ''));

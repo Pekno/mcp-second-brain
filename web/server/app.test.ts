@@ -222,6 +222,34 @@ describe('forwarding to the brain', () => {
     expect((await fetch(`${base}/ui/api/graph`, { headers: { cookie } })).status).toBe(502);
   });
 
+  it('forwards only the two veille actions, behind the action gate and an unscoped session', async () => {
+    const { base, brain, idp, login } = await boot();
+    const cookie = await login();
+    const trash = (headers: Record<string, string>, path = '/ui/api/veille/trash') =>
+      fetch(`${base}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: '{"path":"a.md","confirm":true}' });
+    const before = brain.seen.length;
+    expect((await trash({ cookie, origin: ORIGIN })).status).toBe(403); // no action header
+    expect((await trash({ cookie, origin: 'https://evil.example', 'x-sb-action': '1' })).status).toBe(403);
+    expect((await trash({ ...act(cookie), 'sec-fetch-site': 'cross-site' })).status).toBe(403);
+    expect((await trash({ origin: ORIGIN, 'x-sb-action': '1' })).status).toBe(401); // no session
+    expect((await trash({ cookie: await login('?client=work-ui'), origin: ORIGIN, 'x-sb-action': '1' })).status).toBe(403); // managed session
+    for (const p of ['/ui/api/graph', '/ui/api/veille', '/ui/api/veille/other', '/ui/api/me', '/ui/media/x.mp4']) {
+      expect((await trash(act(cookie), p)).status, p).toBe(405);
+    }
+    expect((await fetch(`${base}/ui/api/veille/trash`, { method: 'DELETE', headers: act(cookie) })).status).toBe(405);
+    expect(brain.seen.slice(before).filter((s) => s.method !== 'GET')).toEqual([]); // nothing reached the brain
+    const ok = await trash(act(cookie));
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({ from: 'a', to: 'b' });
+    const call = brain.seen.filter((s) => s.method === 'POST').at(-1)!;
+    expect(call).toMatchObject({ url: '/ui/api/veille/trash', body: '{"path":"a.md","confirm":true}' });
+    expect(call.headers.authorization).toBe(`Bearer ${[...idp.tokens.keys()][0]}`);
+    expect(call.headers.cookie).toBeUndefined();
+    const big = await fetch(`${base}/ui/api/veille/restore`, { method: 'POST', headers: act(cookie), body: 'x'.repeat(20_000) }).then((r) => r.status, () => 'closed'); // too large: refused or cut
+    expect([413, 'closed']).toContain(big);
+    expect(brain.seen.filter((s) => s.url.endsWith('/restore'))).toEqual([]);
+  });
+
   it('a rejected token with no refresh token drops the session: 401 for the app, then a new login', async () => {
     const { base, idp, login } = await boot();
     const cookie = await login();

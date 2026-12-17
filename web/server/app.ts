@@ -22,6 +22,9 @@ export interface AppDeps {
 }
 
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
+const MAX_ACTION_BODY_BYTES = 16 * 1024;
+/** The brain write routes the browser may reach (all behind the action gate). */
+const BRAIN_ACTIONS = new Set(['/ui/api/veille/trash', '/ui/api/veille/restore']);
 const GRANT_TTL_MS = 60_000;
 const EXPIRY_SKEW_MS = 10_000;
 /** Brain response headers the browser needs (ranges for video seeking, caching). Nothing else leaks through. */
@@ -37,13 +40,13 @@ const DENIED_HTML =
   '<!doctype html><meta charset="utf-8"><title>Second Brain</title>' +
   '<p style="font-family:system-ui;padding:2rem">Access not allowed. <a href="/ui">Try again</a>.</p>';
 
-function readBody(req: IncomingMessage): Promise<Buffer> {
+function readBody(req: IncomingMessage, max = MAX_BODY_BYTES): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks: Buffer[] = [];
     req.on('data', (chunk: Buffer) => {
       size += chunk.length;
-      if (size > MAX_BODY_BYTES) {
+      if (size > max) {
         req.destroy();
         reject(new Error('request body too large'));
         return;
@@ -135,8 +138,23 @@ export function createApp(cfg: WebConfig, deps: AppDeps = {}): http.RequestListe
 
   async function handleBrainRoute(req: IncomingMessage, res: ServerResponse, url: URL, session: Session | undefined): Promise<void> {
     if (!session) return sendJson(res, 401, { error: 'unauthorized' });
-    if (isStateChanging(req.method)) return sendJson(res, 405, { error: 'method not allowed' }); // actions arrive via the gate, per route
     const rawPath = (req.url ?? '').split('?')[0]!;
+    if (isStateChanging(req.method)) {
+      // The brain's only write routes; every other state-changing call under /ui/api and /ui/media stays refused.
+      if (req.method !== 'POST' || !BRAIN_ACTIONS.has(rawPath)) return sendJson(res, 405, { error: 'method not allowed' });
+      // Unscoped only: the brain would scope a managed session itself, but trashing is the owner's housekeeping,
+      // so a managed (narrowed) UI session never gets the action (fail-closed, and the app hides the button).
+      const gate = await authorizeAction(req, { origin: cfg.origin, session, need: 'unscoped', isUnscoped: () => isUnscoped(session) });
+      if (!gate.ok) return sendJson(res, gate.status, { error: gate.error });
+      const body = await readBody(req, MAX_ACTION_BODY_BYTES).catch(() => null);
+      if (!body) return sendJson(res, 413, { error: 'request body too large' });
+      const upstream = await asUser(session, (token) =>
+        fetchImpl(cfg.brainUrl + (req.url ?? rawPath), { method: 'POST', body, redirect: 'manual', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` } }),
+      ).catch((e: Error) => (log.warn('brain unreachable', { error: e.message }), undefined));
+      if (upstream === null) return sendJson(res, 401, { error: 'unauthorized' });
+      if (!upstream) return sendJson(res, 502, { error: 'brain unreachable' });
+      return relay(upstream, res).catch(() => void (res.writableEnded || res.destroy()));
+    }
     // The brain parses media paths from the raw URL so `..` reaches its path guard; fetch would
     // collapse dot segments before it got there, so refuse them here.
     if (/(^|\/)(\.|%2e){1,2}(\/|$)/i.test(rawPath) || /\\|%5c|%00/i.test(rawPath)) return sendJson(res, 400, { error: 'bad_request' });
