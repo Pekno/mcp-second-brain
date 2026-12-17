@@ -54,7 +54,15 @@ export function validQuote(q: string): boolean {
   return q.length > 0 && q.length <= MAX_QUOTE && !/["\r\n]/.test(q);
 }
 
+/** A real calendar day (`2026-02-30` and `2026-13-45` are not). */
+export function validDay(d: string | undefined): d is string {
+  if (!d || !DATE.test(d)) return false;
+  const t = new Date(`${d}T00:00:00Z`);
+  return !Number.isNaN(t.getTime()) && t.toISOString().slice(0, 10) === d;
+}
+
 export function addDays(date: string, days: number): string {
+  if (!validDay(date)) return date; // never throws on a bad value
   const d = new Date(`${date}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
@@ -245,7 +253,7 @@ export function applyOps(before: Learned, ops: readonly Op[], input: ApplyInput)
         : !m.includes(quote) ? `quote not found in ${e.path}`
         : '';
       if (why) evidenceDropped.push(why);
-      else ev.push({ date: input.dates?.get(e.path) ?? today, quote, path: e.path });
+      else ev.push({ date: ((d) => (validDay(d) ? d : today))(input.dates?.get(e.path)), quote, path: e.path });
     }
     return ev.length ? { ok: true, ev } : { ok: false, reason: 'no verified evidence' };
   };
@@ -308,7 +316,8 @@ export function applyOps(before: Learned, ops: readonly Op[], input: ApplyInput)
       continue;
     }
     // last + 180, but never already past: old source notes would otherwise be due the day they are written.
-    const due = addDays(dates(o).at(-1)!, REVIEW_DAYS);
+    const last = dates(o).at(-1)!;
+    const due = addDays(validDay(last) ? last : today, REVIEW_DAYS);
     o.reviewBy ??= due < today ? addDays(today, REVIEW_DAYS) : due;
     kept.push(o);
   }

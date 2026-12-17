@@ -17,6 +17,7 @@ import {
   parseLearned,
   proofOf,
   renderLearned,
+  validDay,
   type ApplyResult,
   type Learned,
   type Op,
@@ -122,8 +123,13 @@ interface Item {
 
 const DAY = /^\d{4}-\d{2}-\d{2}/;
 const sourceDate = (p: string, front: Record<string, unknown>): string | undefined => {
-  const c = typeof front.created === 'string' ? front.created : front.created instanceof Date ? front.created.toISOString() : '';
-  return DAY.exec(c)?.[0] ?? DAY.exec(p.split('/').pop() ?? '')?.[0];
+  const c = front.created;
+  // Each candidate is checked on its own: a bad `created` falls through to the file name.
+  const fromCreated =
+    typeof c === 'string' ? DAY.exec(c)?.[0]
+    : c instanceof Date && !Number.isNaN(c.getTime()) ? `${c.getUTCFullYear().toString().padStart(4, '0')}-${String(c.getUTCMonth() + 1).padStart(2, '0')}-${String(c.getUTCDate()).padStart(2, '0')}`
+    : undefined;
+  return [fromCreated, DAY.exec(p.split('/').pop() ?? '')?.[0]].find(validDay);
 };
 
 const fm = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {});
@@ -185,7 +191,7 @@ export async function consolidate(deps: ConsolidateDeps): Promise<JobResult> {
 
   let changedTopics = 0;
   let deferred = 0;
-  const hashOf = (i: Item): string => itemHash(`${i.kind ?? ''}\0${i.text}`);
+  const hashOf = (i: Item): string => itemHash(`${i.kind ?? ''}\0${i.date ?? ''}\0${i.text}`);
   for (const t of topics) {
     if (t.sensitivity === 'high' || !t.sources.includes('obsidian')) continue;
     try {

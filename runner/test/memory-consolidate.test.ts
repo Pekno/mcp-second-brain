@@ -149,6 +149,35 @@ describe('memory-consolidate', () => {
     expect(dry).toContain('evidence: 2026-12-16 ·');
   });
 
+  it('malformed source dates never throw: they fall through to the file name, then the run date', async () => {
+    const mk = (name: string, created: unknown) => [`Cuisine/${name}.md`, { frontmatter: { type: 'lesson', kind: 'k', created }, body: `quote ${name.slice(-1)}` }] as const;
+    const notes = new Map<string, FakeNote>([
+      mk('a', '2026-13-45'),
+      mk('b', '2026-02-30'),
+      mk('c', 12345),
+      mk('d', new Date('nope')),
+      mk('2026-04-05 e', 'bad'),
+      mk('f', new Date('2026-06-07T23:30:00Z')),
+    ]);
+    const ops = ['a', 'b', 'c', 'd', 'e', 'f'].map((x) => ({ op: 'create', text: x, evidence: [{ path: x === 'e' ? 'Cuisine/2026-04-05 e.md' : `Cuisine/${x}.md`, quote: `quote ${x}` }] }));
+    const { run, stateDir } = await setup(notes, answer(ops));
+    await run(false);
+    const dry = await fs.readFile(path.join(stateDir, 'consolidate-dry', 'cuisine.md'), 'utf8');
+    expect(dry.match(/evidence: (\S+) ·/g)).toEqual([
+      'evidence: 2026-12-16 ·', 'evidence: 2026-12-16 ·', 'evidence: 2026-12-16 ·', 'evidence: 2026-12-16 ·',
+      'evidence: 2026-04-05 ·', 'evidence: 2026-06-07 ·',
+    ]);
+  });
+
+  it('a source date changed between the dry run and the apply drops that item from the apply', async () => {
+    const notes = new Map<string, FakeNote>([['Cuisine/l1.md', { frontmatter: { type: 'lesson', kind: 'k', created: '2026-03-02' }, body: 'pas de coriandre' }]]);
+    const { run, calls } = await setup(notes, answer([createOp]));
+    await run(false);
+    notes.get('Cuisine/l1.md')!.frontmatter.created = '2026-04-04';
+    await run(true);
+    expect(calls.some((c) => c.name === 'create_note')).toBe(false);
+  });
+
   it('apply makes zero Claude calls and writes exactly what the dry run showed; a second apply is a no-op', async () => {
     const notes = new Map([['Cuisine/l1.md', lesson('preference', 'pas de coriandre. Et aussi le four.')]]);
     const { run, calls, prompts, stateDir, pushes } = await setup(notes, answer([createOp]));

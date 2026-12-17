@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  addDays,
   applyOps,
+  validDay,
   feedbackSections,
   LearnedParseError,
   parseLearned,
@@ -193,6 +195,18 @@ describe('duplicates and source dates', () => {
     expect((r.accepted[0] as { evidence: unknown[] }).evidence).toHaveLength(3); // replaying the stored op gives the same note
     const again = applyOps(base, r.accepted, { today: TODAY, material: new Map(Object.entries(mat)), notes: noteTexts });
     expect(renderLearned(again.learned)).toBe(renderLearned(r.learned));
+  });
+
+  it('a bad date never throws: addDays leaves it, a bad dates entry falls back to today', () => {
+    expect(addDays('2026-13-45', 5)).toBe('2026-13-45');
+    expect(validDay('2026-02-30')).toBe(false);
+    const r = applyOps(base, [{ op: 'create', text: 'N', evidence: [ev('le four : adoré')] }], {
+      today: TODAY,
+      material: new Map(Object.entries(mat)),
+      dates: new Map([['Cuisine/new.md', '2026-13-45']]),
+      notes: noteTexts,
+    });
+    expect(r.learned.observations.at(-1)!.evidence[0]!.date).toBe(TODAY);
   });
 
   it('evidence carries the source date; review_by is last + 180, or today + 180 when that is already past', () => {
