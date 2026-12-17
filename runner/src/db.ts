@@ -437,6 +437,18 @@ export class RunnerDb {
     return Object.fromEntries(rows.map(({ job, ...rest }) => [job, rest]));
   }
 
+  /** Per-UTC-day totals of runs since `since` (ISO), oldest first — days without a run are absent. */
+  spendByDay(since: string): Array<{ day: string; runs: number; ms: number; tokensIn: number; tokensOut: number; costUsd: number }> {
+    return this.db
+      .prepare(
+        `SELECT substr(at, 1, 10) AS day, COUNT(*) AS runs, COALESCE(SUM(ms), 0) AS ms,
+                COALESCE(SUM(tokens_in), 0) AS tokensIn, COALESCE(SUM(tokens_out), 0) AS tokensOut,
+                COALESCE(SUM(cost_usd), 0) AS costUsd
+         FROM job_runs WHERE at >= ? GROUP BY day ORDER BY day`,
+      )
+      .all(since) as Array<{ day: string; runs: number; ms: number; tokensIn: number; tokensOut: number; costUsd: number }>;
+  }
+
   /** Per-item rows of one run, in processing order. */
   runItems(runId: number): JobItem[] {
     const rows = this.db

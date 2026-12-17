@@ -24,6 +24,21 @@ import { fetchYahooClose } from './yahoo.js';
  * job grid, account cards). Server-rendered; the only client JS is the guided flows.
  */
 
+/** Claude account state as both the page and /status.json show it — never the token itself. */
+function claudeState(token: Awaited<ReturnType<ClaudeAuth['load']>>) {
+  if (!token) return { signedIn: false, obtainedAt: '', hasRefresh: false, expired: false, daysLeft: null as number | null };
+  return {
+    signedIn: true,
+    obtainedAt: token.obtainedAt,
+    hasRefresh: Boolean(token.refreshToken),
+    // A stored token is not a working one: past expiry the run depends on the refresh
+    // succeeding, and when that fails every job reports "Not signed in" while this card
+    // still said "Signed in". Surface it instead of claiming health we haven't verified.
+    expired: token.expiresAt !== undefined && token.expiresAt < Date.now(),
+    daysLeft: token.expiresAt !== undefined ? Math.floor((token.expiresAt - Date.now()) / 86_400_000) : null,
+  };
+}
+
 export function buildDashboard(
   cfg: RunnerConfig,
   auth: ClaudeAuth,
@@ -53,6 +68,30 @@ export function buildDashboard(
   // IG session health is checked on demand (it spawns python + a network call), cached for display.
   let igStatus: { ok: boolean; username?: string; checkedAt?: string } = { ok: false };
 
+  // Read-only overview for the brain's Status page. Never carries a token, credential or URL.
+  app.get('/status.json', async (_req: Request, res: Response) => {
+    const now = Date.now();
+    const since = new Date(now - 30 * 86_400_000).toISOString();
+    res.json({
+      at: new Date(now).toISOString(),
+      jobs: scheduler.snapshot().map((j) => ({
+        id: j.id,
+        description: j.description,
+        running: j.running,
+        manual: j.manual,
+        schedule: j.atTime ? `chaque jour à ${j.atTime}` : `toutes les ${j.intervalMinutes} min`,
+        nextRunAt: j.nextRunAt ?? null,
+        lastRunAt: j.lastRunAt ?? null,
+        lastResult: j.lastResult ? { ok: j.lastResult.ok, message: (j.lastResult.message ?? '').slice(0, 200) } : null,
+        consecutiveFailures: j.consecutiveFailures,
+      })),
+      claude: claudeState(await auth.load()),
+      instagram: { ok: igStatus.ok, username: igStatus.username ?? null, checkedAt: igStatus.checkedAt ?? null },
+      spend30: db.spendSince(since),
+      daily: db.spendByDay(since),
+    });
+  });
+
   app.get('/', async (req: Request, res: Response) => {
     const token = await auth.load();
     const graphHeader = req.headers['x-brain-graph-url'];
@@ -65,21 +104,7 @@ export function buildDashboard(
       jobs: scheduler.snapshot(),
       runs: db.latestRuns(200),
       spend30: db.spendSince(new Date(Date.now() - 30 * 86_400_000).toISOString()),
-      claude: token
-        ? {
-            signedIn: true,
-            obtainedAt: token.obtainedAt,
-            hasRefresh: Boolean(token.refreshToken),
-            // A stored token is not a working one: past expiry the run depends on the refresh
-            // succeeding, and when that fails every job reports "Not signed in" while this card
-            // still said "Signed in". Surface it instead of claiming health we haven't verified.
-            expired: token.expiresAt !== undefined && token.expiresAt < Date.now(),
-            daysLeft:
-              token.expiresAt !== undefined
-                ? Math.floor((token.expiresAt - Date.now()) / 86_400_000)
-                : null,
-          }
-        : { signedIn: false, obtainedAt: '', hasRefresh: false, expired: false, daysLeft: null },
+      claude: claudeState(token),
       ig: igStatus,
     }));
   });

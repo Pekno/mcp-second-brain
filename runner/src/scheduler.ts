@@ -154,11 +154,16 @@ export class JobScheduler {
     return true;
   }
 
-  snapshot(): Array<{ id: string; description: string; running: boolean; nextRunAt?: string } & JobStatus> {
+  snapshot(): Array<
+    { id: string; description: string; running: boolean; manual: boolean; atTime?: string; intervalMinutes: number; nextRunAt?: string } & JobStatus
+  > {
     return [...this.jobs.values()].map((job) => ({
       id: job.id,
       description: job.description ?? '',
       running: this.running.has(job.id),
+      manual: Boolean(job.manual),
+      atTime: job.atTime,
+      intervalMinutes: job.intervalMinutes,
       nextRunAt: this.nextRunAt.get(job.id),
       ...(this.status.get(job.id) ?? emptyStatus()),
     }));
