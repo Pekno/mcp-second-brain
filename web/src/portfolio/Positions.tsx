@@ -4,6 +4,7 @@ import { eur, lineStats, qty, quoteState, share, shortDate, type PfAccount, type
 import { Badge, Bar, DETAILS, EditButton, Empty, Pnl, Summary } from './ui';
 
 type Sort = 'value' | 'gain' | 'name';
+type GroupBy = 'account' | 'bucket';
 interface Row { p: PfPosition; value: number | null; pnl: number | null; pct: number | null }
 
 const nullsLast = (a: number | null, b: number | null) => (b ?? -Infinity) - (a ?? -Infinity);
@@ -31,7 +32,7 @@ function Price({ p, now }: { p: PfPosition; now: string }) {
   );
 }
 
-function Line({ r, weight, now, onEdit }: { r: Row; weight: number | null; now: string; onEdit: (t: string) => void }) {
+function Line({ r, tag, weight, now, onEdit }: { r: Row; tag: string; weight: number | null; now: string; onEdit: (t: string) => void }) {
   const [open, setOpen] = useState(false);
   const { p } = r;
   return (
@@ -44,7 +45,7 @@ function Line({ r, weight, now, onEdit }: { r: Row; weight: number | null; now: 
             </button>
             <div>
               <div className="font-medium">{p.name}</div>
-              <div className="text-xs text-muted"><span className="font-mono">{p.ticker}</span>{p.role && ` · ${p.role}`}</div>
+              <div className="text-xs text-muted"><span className="font-mono">{p.ticker}</span>{p.role && ` · ${p.role}`}{tag && <> · <Badge>{tag}</Badge></>}</div>
             </div>
           </div>
         </td>
@@ -76,16 +77,24 @@ function Line({ r, weight, now, onEdit }: { r: Row; weight: number | null; now: 
   );
 }
 
-/** Held lines grouped under their account (by value), then "Sans compte"; closed lines folded away. */
-export function Positions({ positions, accounts, instruments, now, sort, onEdit }: { positions: PfPosition[]; accounts: PfAccount[]; instruments: PfInstrument[]; now: string; sort: Sort; onEdit: (t: string) => void }) {
+/**
+ * Held lines in sections, largest first: by account (then "Sans compte") or by group (the Répartition card, with its lines).
+ * Each row carries the other dimension as a label, so both are always readable. Closed lines are folded away.
+ */
+export function Positions({ positions, accounts, instruments, now, sort, by, onEdit }: { positions: PfPosition[]; accounts: PfAccount[]; instruments: PfInstrument[]; now: string; sort: Sort; by: GroupBy; onEdit: (t: string) => void }) {
   if (positions.length === 0) return <Empty>Aucun instrument. Ajoutez-en un avec « + Instrument », puis enregistrez vos achats d’ouverture.</Empty>;
   const rows: Row[] = positions.filter((p) => p.detenu).map((p) => ({ p, ...lineStats(p) }));
   const total = rows.reduce((n, r) => n + (r.value ?? 0), 0); // lines shown, so weights add up to 100 %
-  const ids = new Set(accounts.map((a) => a.id));
-  const groups = [
-    ...[...accounts].sort((a, b) => b.value - a.value).map((a) => ({ key: a.id, label: a.label, total: a.value as number | null, rows: rows.filter((r) => r.p.account === a.id) })),
-    { key: '', label: 'Sans compte', total: null, rows: rows.filter((r) => !ids.has(r.p.account)) },
-  ].filter((g) => g.rows.length > 0);
+  const sum = (rs: Row[]) => rs.reduce((n, r) => n + (r.value ?? 0), 0);
+  const accountLabel = new Map(accounts.map((a) => [a.id, a.label]));
+  const section = (key: string, label: string, rs: Row[], total = sum(rs)) => ({ key, label, total, rows: rs });
+  const groups = (by === 'account'
+    ? [
+        ...[...accounts].sort((a, b) => b.value - a.value).map((a) => section(a.id, a.label, rows.filter((r) => r.p.account === a.id), a.value)),
+        section('', 'Sans compte', rows.filter((r) => !accountLabel.has(r.p.account))),
+      ]
+    : [...new Set(rows.map((r) => r.p.bucket))].map((b) => section(b, b || 'Sans groupe', rows.filter((r) => r.p.bucket === b))).sort((a, b) => b.total - a.total)
+  ).filter((g) => g.rows.length > 0);
   const heldTickers = new Set(rows.map((r) => r.p.ticker));
   const closed = instruments.filter((i) => !heldTickers.has(i.ticker) && i.watch !== 1);
   return (
@@ -100,11 +109,11 @@ export function Positions({ positions, accounts, instruments, now, sort, onEdit 
                   <th colSpan={2} scope="colgroup" className="px-2 py-1.5 text-left text-xs font-normal">
                     <span className="font-medium">{g.label}</span> <span className="text-muted">· {g.rows.length} ligne{g.rows.length > 1 ? 's' : ''}</span>
                   </th>
-                  <td className="px-2 py-1.5 text-right text-xs tabular-nums text-muted">{eur(g.total ?? g.rows.reduce((n, r) => n + (r.value ?? 0), 0))}</td>
+                  <td className="px-2 py-1.5 text-right text-xs tabular-nums text-muted">{eur(g.total)}</td>
                   <td colSpan={3} />
                 </tr>
                 {[...g.rows].sort(SORTS[sort]).map((r) => (
-                  <Line key={r.p.ticker} r={r} weight={r.value !== null && total > 0 ? (r.value / total) * 100 : null} now={now} onEdit={onEdit} />
+                  <Line key={r.p.ticker} r={r} tag={by === 'account' ? r.p.bucket : accountLabel.get(r.p.account) ?? ''} weight={r.value !== null && total > 0 ? (r.value / total) * 100 : null} now={now} onEdit={onEdit} />
                 ))}
               </tbody>
             ))}
@@ -128,4 +137,4 @@ export function Positions({ positions, accounts, instruments, now, sort, onEdit 
   );
 }
 
-export type { Sort };
+export type { GroupBy, Sort };

@@ -410,12 +410,34 @@ describe('Portfolio screen', () => {
     expect(c.getByText('Piste MSCI EM')).toBeTruthy();
     expect(card.textContent).toMatch(/Thèse : Émergents décotés/);
     expect(card.textContent).toMatch(/Entrée : sous 19 €/);
-    expect(card.textContent).toMatch(/1 septembre 2026 · dans 46 j/);
+    expect(card.textContent).toMatch(/L’audit tranche avant le 1 septembre 2026 · dans 46 j/);
     expect(card.textContent).toMatch(/22,00\s€.*\+10 %.*20,00\s€/);
     expect(c.getByText('Journal (1)')).toBeTruthy();
     const table = container.querySelector('table')!;
     expect(within(table).queryByText('WSEM')).toBeNull();
     expect(within(table).queryByText('Piste MSCI EM')).toBeNull();
+  });
+
+  it('several pistes browse as a carousel: counter, arrows off at the ends, next scrolls to the next card', async () => {
+    const second = { ...view.instruments[2]!, ticker: 'OBLI', name: 'Piste obligataire' };
+    stub(withView({ instruments: [...view.instruments, second] }));
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    renderScreen();
+    const card = (await screen.findByRole('heading', { name: 'Pistes' })).closest('section')!;
+    const c = within(card);
+    expect(c.getByText('1 / 2')).toBeTruthy();
+    expect((c.getByLabelText('Piste précédente') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(c.getByLabelText('Piste suivante'));
+    expect(scroll.mock.instances[0]).toBe(c.getByText('Piste obligataire').closest('li'));
+    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+  });
+
+  it('a single piste has no carousel controls', async () => {
+    stub();
+    renderScreen();
+    await screen.findByRole('heading', { name: 'Pistes' });
+    expect(screen.queryByLabelText('Piste suivante')).toBeNull();
   });
 
   it('an overdue piste under watch says so', async () => {
@@ -435,15 +457,101 @@ describe('Portfolio screen', () => {
     expect(card.textContent).not.toMatch(/Sans groupe\s*repère/);
   });
 
-  it('the audit card is clamped when long and expands', async () => {
-    stub(withView({ summary: { date: '2026-07-15', text: 'l1\nl2\nl3\nl4\nl5' } }));
+  it('the audit heads the page: line 1 is the next best action (bold lead as title), the rest is folded', async () => {
+    stub(withView({ summary: { date: '2026-07-15', text: '1. **Action du jour : renforcer le PEA.** Versez 500 EUR avant vendredi.\n2. **PEA : aucun ordre.**\n\n- Marché calme.' } }));
     renderScreen();
-    const card = (await screen.findByRole('heading', { name: 'Dernier audit' })).closest('section')!;
-    expect(card.textContent).toMatch(/15 juillet 2026 · il y a 2 j/);
-    const more = within(card).getByRole('button', { name: 'Lire la suite' });
-    expect(more.getAttribute('aria-expanded')).toBe('false');
-    fireEvent.click(more);
-    expect(within(card).getByRole('button', { name: 'Réduire' }).getAttribute('aria-expanded')).toBe('true');
+    const card = (await screen.findByRole('heading', { name: 'Prochaine meilleure action' })).closest('section')!;
+    const c = within(card);
+    expect(card.textContent).toMatch(/Audit du 15 juillet 2026 · il y a 2 j/);
+    expect(c.getByText('Action du jour : renforcer le PEA.').className).toMatch(/text-2xl/); // markdown and list number gone
+    expect(c.getByText('Versez 500 EUR avant vendredi.')).toBeTruthy();
+    const rest = c.getByText('Reste du résumé (2)').closest('details')!;
+    expect(rest.open).toBe(false);
+    expect(within(rest).getByText('PEA : aucun ordre.').tagName).toBe('STRONG');
+    expect(within(rest).getByText('Marché calme.')).toBeTruthy();
+    expect(card.textContent).not.toMatch(/\*\*|1\. /);
+    // Above the headline figures.
+    expect(card.compareDocumentPosition(screen.getByText('Valeur totale')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(card.querySelector('.bg-accent')).toBeTruthy(); // accent bar: there is something to do
+  });
+
+  it('an audit with nothing to do says so quietly, and a plain first line is the whole title', async () => {
+    stub(withView({ summary: { date: '2026-07-16', text: '**Aucune action requise aujourd’hui.** Portefeuille en ligne avec la stratégie.' } }));
+    const { unmount } = renderScreen();
+    const h = await screen.findByRole('heading', { name: 'Prochaine meilleure action' });
+    expect(h.className).toMatch(/text-ok/);
+    expect(within(h.closest('section')!).queryByText(/Reste du résumé/)).toBeNull();
+    unmount();
+    stub(); // 'Rien à signaler.': no bold lead
+    renderScreen();
+    expect((await screen.findByText('Rien à signaler.')).className).toMatch(/text-2xl/);
+  });
+
+  it('pistes show the audit’s confidence in words; an unknown or missing level shows nothing', async () => {
+    const withConf = (confidence?: string) => withPf({ positions: pf.positions.map((p) => (p.ticker === 'WSEM' ? { ...p, watch_note: { ...p.watch_note!, confidence } } : p)) });
+    stub(withConf('low'));
+    const { unmount } = renderScreen();
+    expect((await screen.findByText('Confiance faible')).className).toMatch(/text-danger/);
+    unmount();
+    stub(withConf('sure'));
+    renderScreen();
+    await screen.findByRole('heading', { name: 'Pistes' });
+    expect(screen.queryByText(/Confiance/)).toBeNull();
+  });
+
+  it('the carousel holds active pistes only, nearest deadline first; dropped ones are folded below, still editable', async () => {
+    const wsem = pf.positions[2]!;
+    const mk = (ticker: string, name: string, o: Partial<NonNullable<typeof wsem.watch_note>>) => ({
+      pos: { ...wsem, ticker, name, watch_note: { ...wsem.watch_note!, ...o } },
+      instr: { ...view.instruments[2]!, ticker, name },
+    });
+    const extra = [mk('LATE', 'Piste en retard', { review_by: '2026-07-10' }), mk('GONE', 'Piste retirée', { status: 'dropped', review_by: '2026-07-01' })];
+    stub({ ...withPf({ positions: [...pf.positions, ...extra.map((e) => e.pos)] }), ...withView({ instruments: [...view.instruments, ...extra.map((e) => e.instr)] }) });
+    renderScreen();
+    const card = (await screen.findByRole('heading', { name: 'Pistes' })).closest('section')!;
+    const c = within(card);
+    expect(c.getByText('1 / 2')).toBeTruthy(); // the dropped one is not a card
+    const rail = card.querySelector('ul')!;
+    expect([...rail.children].map((li) => li.querySelector('p')!.textContent)).toEqual(['Piste en retard', 'Piste MSCI EM']);
+    const fold = c.getByText('Pistes retirées par l’audit (1)').closest('details')!;
+    expect(fold.open).toBe(false);
+    expect(within(fold).getByText('Piste retirée')).toBeTruthy();
+    expect(within(fold).getByLabelText('Modifier l’instrument GONE')).toBeTruthy();
+    expect(rail.textContent).not.toMatch(/Piste retirée/);
+  });
+
+  it('with every piste dropped, the card says none is active and keeps the fold', async () => {
+    stub(withPf({ positions: pf.positions.map((p) => (p.ticker === 'WSEM' ? { ...p, watch_note: { ...p.watch_note!, status: 'dropped' } } : p)) }));
+    renderScreen();
+    const card = (await screen.findByRole('heading', { name: 'Pistes' })).closest('section')!;
+    expect(within(card).getByText('Aucune piste active.')).toBeTruthy();
+    expect(within(card).getByText('Pistes retirées par l’audit (1)')).toBeTruthy();
+    expect(screen.queryByText(/L’audit tranche avant le/)).toBeNull();
+  });
+
+  it('allocation with no group anywhere explains itself instead of one 100 % bar', async () => {
+    stub({ ...withPf({ positions: pf.positions.map((p) => ({ ...p, bucket: '' })) }) });
+    renderScreen();
+    const card = (await screen.findByRole('heading', { name: 'Répartition par groupe' })).closest('section')!;
+    expect(card.textContent).toMatch(/Aucun instrument n’a de groupe/);
+    expect(card.textContent).not.toMatch(/Sans groupe/);
+  });
+
+  it('a row carries its group; "Regrouper : groupe" re-sections the table by group and the row then carries its account', async () => {
+    stub();
+    const { container } = renderScreen();
+    await screen.findByLabelText('Regrouper les lignes');
+    const table = container.querySelector('table')!;
+    const heads = () => [...table.querySelectorAll('tbody > tr:first-child')].map((tr) => tr.textContent!);
+    const air = () => within(table).getByText('Air Liquide').closest('tr')!.textContent!;
+    // By account (default), largest first.
+    expect(heads()).toEqual([expect.stringMatching(/^Assurance vie · 1 ligne1\s050,00\s€/), expect.stringMatching(/^PEA principal · 1 ligne728,00\s€/)]);
+    expect(air()).toMatch(/AI · cœur · Europe/);
+    fireEvent.change(screen.getByLabelText('Regrouper les lignes'), { target: { value: 'bucket' } });
+    // By group: the Répartition card's groups and subtotals, with their lines; nothing is hidden.
+    expect(heads()).toEqual([expect.stringMatching(/^Sans groupe · 1 ligne1\s050,00\s€/), expect.stringMatching(/^Europe · 1 ligne728,00\s€/)]);
+    expect(air()).toMatch(/AI · cœur · PEA principal/);
+    expect(within(table).getByText('Private Equity Fund').closest('tr')!.textContent).toMatch(/FCPR · Assurance vie/);
   });
 
   it('closed lines are folded away but still editable', async () => {
@@ -659,7 +767,7 @@ describe('Portfolio screen', () => {
     await waitFor(() => expect(posts(calls)).toHaveLength(1));
     expect(body(posts(calls)[0]!)).toEqual({
       ticker: 'WSEM', yahooSymbol: 'WSEM.PA', name: 'Piste MSCI EM', watch: true, account: '',
-      watchNote: { introduced: '2026-06-01', introPrice: 20, thesis: 'Nouvelle thèse', entryCondition: 'sous 19 €', reviewBy: '2026-09-01', status: 'watching', log: [{ date: '2026-06-01', note: 'ajout' }] },
+      watchNote: { introduced: '2026-06-01', introPrice: 20, thesis: 'Nouvelle thèse', entryCondition: 'sous 19 €', reviewBy: '2026-09-01', status: 'watching', log: [{ date: '2026-06-01', note: 'ajout' }], confidence: '' },
     });
   });
 

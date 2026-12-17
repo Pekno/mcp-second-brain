@@ -315,6 +315,7 @@ export function InstrumentForm({ instruments, accounts, positions, editing, onDo
         reviewBy,
         status: prev?.status ?? 'watching',
         log: prev?.log ?? [],
+        confidence: prev?.confidence ?? '',
       };
     }
     if (await w.run(`${P}/instrument`, body)) clear();
@@ -362,7 +363,7 @@ export function InstrumentForm({ instruments, accounts, positions, editing, onDo
         <div className="grid gap-3 sm:grid-cols-3">
           <Field label="Thèse"><input className={input} value={thesis} onChange={(e) => setThesis(e.target.value)} /></Field>
           <Field label="Condition d’entrée"><input className={input} value={entry} onChange={(e) => setEntry(e.target.value)} /></Field>
-          <Field label="À trancher avant le"><input type="date" className={input} value={reviewBy} onChange={(e) => setReviewBy(e.target.value)} /></Field>
+          <Field label="L’audit tranche avant le"><input type="date" className={input} value={reviewBy} onChange={(e) => setReviewBy(e.target.value)} /></Field>
         </div>
       )}
       <details open={manualOpen} onToggle={(e) => setManualOpen((e.currentTarget as HTMLDetailsElement).open)} className="text-sm">
