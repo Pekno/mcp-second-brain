@@ -271,13 +271,16 @@ describe('forwarding to the brain', () => {
     const { base, brain, login } = await boot();
     const cookie = await login();
     const before = brain.seen.length;
-    for (const p of ['/ui/media/Bookmarks/../_Private/x.jpg', '/ui/media/%2e%2e/etc/x.jpg', '/ui/media/a/%2E%2E/b.jpg']) {
+    for (const p of [
+      '/ui/media/Bookmarks/../_Private/x.jpg', '/ui/media/%2e%2e/etc/x.jpg', '/ui/media/a/%2E%2E/b.jpg',
+      '/ui/media/..\\..\\mcp', '/ui/media/a%5C..%5C..%5Cmcp', '/ui/api/..\\..\\health',
+    ]) {
       const status = await new Promise<number>((resolve, reject) => {
         http.get({ ...hostOf(base), path: p, headers: { cookie } }, (r) => { r.resume(); resolve(r.statusCode!); }).on('error', reject);
       });
-      expect(status, p).toBe(400);
+      expect([400, 404], p).toContain(status); // refused, or (api routes match the normalized path) never routed
     }
-    expect(brain.seen.length).toBe(before);
+    expect(brain.seen.length).toBe(before); // either way nothing reached the brain
   });
 
   it('/ui/api/me adds `runner` for an unscoped session only, and only when RUNNER_URL is set', async () => {

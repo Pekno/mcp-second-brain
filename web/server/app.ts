@@ -139,7 +139,9 @@ export function createApp(cfg: WebConfig, deps: AppDeps = {}): http.RequestListe
     const rawPath = (req.url ?? '').split('?')[0]!;
     // The brain parses media paths from the raw URL so `..` reaches its path guard; fetch would
     // collapse dot segments before it got there, so refuse them here.
-    if (/(^|\/)(\.|%2e){1,2}(\/|$)/i.test(rawPath) || rawPath.includes('%00')) return sendJson(res, 400, { error: 'bad_request' });
+    if (/(^|\/)(\.|%2e){1,2}(\/|$)/i.test(rawPath) || /\\|%5c|%00/i.test(rawPath)) return sendJson(res, 400, { error: 'bad_request' });
+    // Belt and braces: whatever fetch makes of the path must still be one of the two brain prefixes.
+    if (!/^\/ui\/(api|media)\//.test(new URL(rawPath, 'http://brain').pathname)) return sendJson(res, 400, { error: 'bad_request' });
     const abort = new AbortController();
     res.on('close', () => abort.abort());
     const headers: Record<string, string> = {};
@@ -176,6 +178,7 @@ export function createApp(cfg: WebConfig, deps: AppDeps = {}): http.RequestListe
     }
     // The runner triggers jobs and accepts credentials: an UNSCOPED session only (fail-closed).
     // Reads check it directly; writes go through the action gate, which checks the same thing.
+    // Every runner action must be a POST (or other non-GET): GETs skip the CSRF part of the gate.
     if (isStateChanging(method)) {
       const gate = await authorizeAction(req, { origin: cfg.origin, session, need: 'unscoped', isUnscoped: () => isUnscoped(session) });
       if (!gate.ok) return sendJson(res, gate.status, { error: gate.error });
