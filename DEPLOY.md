@@ -106,6 +106,8 @@ No secret lives in it: the sign-in is a public PKCE client.
    - its `environment`: `OAUTH_ISSUER`, `OAUTH_RESOURCE`, `OAUTH_AUDIENCE`, `OAUTH_JWKS_URI`,
      `BRAIN_URL=http://brain-mcp:8765`, `RUNNER_URL=http://brain-runner:8766`, `WEB_PORT=8780`.
    The values of the first four are the ones `brain-mcp` already has — copy them, nothing to invent.
+   - `brain-mcp`'s image is now `ghcr.io/<owner>/second-brain-mcp` (it used to be named after the repository,
+     `mcp-second-brain`): change it in a pasted compose, or in a `BRAIN_MCP_IMAGE` override.
 2. **Nothing to remove from `brain-mcp`**: it still verifies tokens with `OAUTH_ISSUER`/`OAUTH_RESOURCE`/
    `OAUTH_AUDIENCE`/`OAUTH_JWKS_URI`, and keeps `RUNNER_URL` (it now only enables the `runner` adapter).
    Only the comment lines about the `/ui` proxy are obsolete.
@@ -181,11 +183,11 @@ image (`linux/amd64` + `linux/arm64`). Three channels, newest-wins like Docker's
 
 ```
 # main builds (src/** changed)        → bleeding edge
-ghcr.io/<owner>/mcp-second-brain:edge          # + :sha-<short>
+ghcr.io/<owner>/second-brain-mcp:edge          # + :sha-<short>
 # pre-release tag (e.g. v1.2.3-beta.1) → floating :beta
-ghcr.io/<owner>/mcp-second-brain:beta          # + :1.2.3-beta.1, :sha-<short>
+ghcr.io/<owner>/second-brain-mcp:beta          # + :1.2.3-beta.1, :sha-<short>
 # release tag (e.g. v1.2.3)            → floating :latest
-ghcr.io/<owner>/mcp-second-brain:latest        # + :1.2.3, :1.2, :sha-<short>
+ghcr.io/<owner>/second-brain-mcp:latest        # + :1.2.3, :1.2, :sha-<short>
 ```
 
 `:edge` moves on every src commit to `main`; `:beta` floats to the newest `v*-beta*` tag; `:latest`
@@ -217,7 +219,7 @@ OBSIDIAN_API_KEY=<key from the plugin>           # the key shown in the plugin's
 # OAUTH_AUDIENCE=<client id(s)>                    # token aud; brain-web signs the browser in as the first client id
 # RUNNER_URL=http://brain-runner:8766              # runner adapter (and brain-web's /ui/runner; compose defaults it; empty = off)
 # BRAIN_WEB_IMAGE=ghcr.io/<owner>/second-brain-web:latest     # the browser UI image
-# BRAIN_MCP_IMAGE=ghcr.io/<owner>/mcp-second-brain:latest   # override if your namespace differs
+# BRAIN_MCP_IMAGE=ghcr.io/<owner>/second-brain-mcp:latest   # override if your namespace differs
 # + PAPERLESS_* / GITHUB_* / IMMICH_* for the adapters you use
 # NTFY_URL=http://<nas>:<port>/<topic>             # daily agenda digest (optional; unset = off)
 # NTFY_TOKEN=tk_…                                  # if the ntfy topic requires auth (deny-all)
@@ -248,7 +250,7 @@ searched through the Obsidian plugin as before.
 `127.0.0.1`). Credentials live in `.env` / Portainer secrets / Vaultwarden, **never** in the vault or
 the repo.
 
-> The compose default image is `ghcr.io/pekno/mcp-second-brain:latest`. If your GitHub owner differs,
+> The compose default image is `ghcr.io/pekno/second-brain-mcp:latest`. If your GitHub owner differs,
 > set `BRAIN_MCP_IMAGE` in `.env` (or edit the default in
 > [`docker/docker-compose.yml`](docker/docker-compose.yml)).
 
@@ -290,7 +292,7 @@ root-owned bind mount won't trip SQLite's "unable to open database file". No hos
 **Updating:** the stack default is `:latest` (newest stable release). To ship one, push a `v*` tag,
 then *pull and redeploy* in Portainer. For a release candidate, push a `v*-beta*` tag and run the
 `:beta` channel; to track every `main` commit, run `:edge`. Pin a specific `:1.2.3` for controlled
-rollouts. Set the channel via `BRAIN_MCP_IMAGE=ghcr.io/<owner>/mcp-second-brain:<channel>`.
+rollouts. Set the channel via `BRAIN_MCP_IMAGE=ghcr.io/<owner>/second-brain-mcp:<channel>`.
 
 ---
 

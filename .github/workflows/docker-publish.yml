@@ -61,7 +61,7 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           # metadata-action lowercases the image name, so a mixed-case owner is fine.
-          images: ${{ env.REGISTRY }}/${{ github.repository }}
+          images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/second-brain-mcp
           # latest=auto attaches :latest only to a STABLE semver tag. metadata-action
           # only expands a pre-release (v1.2.3-beta.1) to its full {{version}} — it skips
           # {{major}}.{{minor}} and :latest — so betas never poison the stable channel.
