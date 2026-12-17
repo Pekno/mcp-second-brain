@@ -41,8 +41,8 @@ describe('GET /status.json', () => {
     const db = new RunnerDb(path.join(dir, 'runner.db'));
     db.recordRun('demo', new Date().toISOString(), { ok: true, items: 1, message: 'fait' }, spent(1000, 10, 5, 0.25));
     const dayStart = (back: number) => new Date(Date.now() - back * 86_400_000).toISOString().slice(0, 10) + 'T00:00:00.000Z';
-    db.recordRun('many', new Date().toISOString(), { ok: true, items: 0, notes: Array.from({ length: 80 }, (_, i) => `n${i}.md`) }, spent(1, 1, 1, 0));
     db.recordRun('edge', dayStart(29), { ok: true, items: 0 }, spent(1, 1, 1, 7)); // first day of the window
+    db.recordRun('many', dayStart(29), { ok: true, items: 0, notes: Array.from({ length: 80 }, (_, i) => `n${i}.md`) }, spent(0, 0, 0, 0));
     db.recordRun('old', dayStart(30), { ok: true, items: 0 }, spent(1, 1, 1, 9)); // just outside
     const scheduler = new JobScheduler(db, {});
     scheduler.register({ id: 'demo', description: 'd', intervalMinutes: 60, jitterMinutes: 0, manual: true, run: async () => ({ ok: true, items: 0 }) });
