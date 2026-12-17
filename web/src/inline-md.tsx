@@ -20,14 +20,14 @@ export function renderInline(text: string, keyPrefix = ''): ReactNode[] {
     }
     if (m.index > 0) out.push(rest.slice(0, m.index));
     const key = `${keyPrefix}${n++}`;
-    if (m[1] !== undefined) out.push(<code key={key} className="rounded bg-forest-900/10 px-1 text-[0.9em]">{m[1]}</code>);
+    if (m[1] !== undefined) out.push(<code key={key} className="rounded bg-surface-2 px-1 text-[0.9em]">{m[1]}</code>);
     else if (m[2] !== undefined) out.push(<strong key={key}>{renderInline(m[2], `${key}-`)}</strong>);
     else if (m[3] !== undefined) out.push(<em key={key}>{renderInline(m[3], `${key}-`)}</em>);
     else {
       const href = safeHttpUrl(m[5]!);
       out.push(
         href ? (
-          <a key={key} href={href} target="_blank" rel="noopener noreferrer" className="text-forest-700 underline">
+          <a key={key} href={href} target="_blank" rel="noopener noreferrer" className="text-muted underline">
             {m[4]}
           </a>
         ) : (

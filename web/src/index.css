@@ -10,20 +10,113 @@
   src: url('../node_modules/@fontsource-variable/manrope/files/manrope-latin-wght-normal.woff2') format('woff2-variations');
 }
 
-@theme {
+@theme static {
   --font-sans: 'Manrope Variable', ui-sans-serif, system-ui, sans-serif;
   --font-serif: 'Instrument Serif', ui-serif, Georgia, serif;
-  --color-forest-950: #0a2a1f;
-  --color-forest-900: #0f3d2e;
-  --color-forest-700: #1d5a45;
-  --color-mint-100: #e3f7ec;
-  --color-mint-300: #bff0d4;
-  --color-mint-500: #7fd9a6;
-  --color-peach-100: #fff0e6;
-  --color-peach-300: #ffd3b8;
-  --color-peach-500: #f4a77c;
-  --radius-card: 1.75rem;
-  --shadow-card: 0 10px 40px -12px rgb(15 61 46 / 0.25);
+  --radius-card: 1rem;
+  --shadow-card: var(--c-shadow);
+  /* Semantic colours: the values live in the theme blocks below, so one attribute switches everything. */
+  --color-bg: var(--c-bg);
+  --color-surface: var(--c-surface);
+  --color-surface-2: var(--c-surface-2);
+  --color-border: var(--c-border);
+  --color-fg: var(--c-fg);
+  --color-muted: var(--c-muted);
+  --color-accent: var(--c-accent);
+  --color-accent-fg: var(--c-accent-fg);
+  --color-accent-2: var(--c-accent-2);
+  --color-danger: var(--c-danger);
+  --color-warn: var(--c-warn);
+  --color-ok: var(--c-ok);
+  --color-cat-ai-agents: var(--c-cat-ai-agents);
+  --color-cat-dev-tools: var(--c-cat-dev-tools);
+  --color-cat-self-hosting: var(--c-cat-self-hosting);
+  --color-cat-web-design: var(--c-cat-web-design);
+  --color-cat-finance: var(--c-cat-finance);
+  --color-cat-home: var(--c-cat-home);
+  --color-cat-other: var(--c-cat-other);
+}
+
+/* Light is the base; dark applies for data-theme=dark, or for the system preference when no choice is stored. */
+:root {
+  color-scheme: light;
+  --c-bg: #f6f8fa;
+  --c-surface: #ffffff;
+  --c-surface-2: #eef2f6;
+  --c-border: #d0d7de;
+  --c-fg: #0d1117;
+  --c-muted: #57606a;
+  --c-accent: #0e7490;
+  --c-accent-fg: #ffffff;
+  --c-accent-2: #6d28d9;
+  --c-danger: #be123c;
+  --c-warn: #b45309;
+  --c-ok: #047857;
+  --c-cat-ai-agents: #7c3aed;
+  --c-cat-dev-tools: #0891b2;
+  --c-cat-self-hosting: #16a34a;
+  --c-cat-web-design: #db2777;
+  --c-cat-finance: #d97706;
+  --c-cat-home: #ea580c;
+  --c-cat-other: #64748b;
+  --c-grid: rgb(13 17 23 / 0.05);
+  --c-glow: rgb(14 116 144 / 0.1);
+  --c-shadow: 0 1px 2px rgb(13 17 23 / 0.06), 0 8px 24px -14px rgb(13 17 23 / 0.2);
+}
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+    --c-bg: #0b0f14;
+    --c-surface: #121821;
+    --c-surface-2: #1a2230;
+    --c-border: #1f2a37;
+    --c-fg: #e6edf3;
+    --c-muted: #8b98a5;
+    --c-accent: #22d3ee;
+    --c-accent-fg: #04222a;
+    --c-accent-2: #a78bfa;
+    --c-danger: #fb7185;
+    --c-warn: #fbbf24;
+    --c-ok: #34d399;
+    --c-cat-ai-agents: #a78bfa;
+    --c-cat-dev-tools: #22d3ee;
+    --c-cat-self-hosting: #4ade80;
+    --c-cat-web-design: #f472b6;
+    --c-cat-finance: #fbbf24;
+    --c-cat-home: #fb923c;
+    --c-cat-other: #94a3b8;
+    --c-grid: rgb(230 237 243 / 0.035);
+    --c-glow: rgb(34 211 238 / 0.1);
+    --c-shadow: 0 1px 0 rgb(255 255 255 / 0.03) inset, 0 10px 30px -14px rgb(0 0 0 / 0.7);
+  }
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --c-bg: #0b0f14;
+  --c-surface: #121821;
+  --c-surface-2: #1a2230;
+  --c-border: #1f2a37;
+  --c-fg: #e6edf3;
+  --c-muted: #8b98a5;
+  --c-accent: #22d3ee;
+  --c-accent-fg: #04222a;
+  --c-accent-2: #a78bfa;
+  --c-danger: #fb7185;
+  --c-warn: #fbbf24;
+  --c-ok: #34d399;
+  --c-cat-ai-agents: #a78bfa;
+  --c-cat-dev-tools: #22d3ee;
+  --c-cat-self-hosting: #4ade80;
+  --c-cat-web-design: #f472b6;
+  --c-cat-finance: #fbbf24;
+  --c-cat-home: #fb923c;
+  --c-cat-other: #94a3b8;
+  --c-grid: rgb(230 237 243 / 0.035);
+  --c-glow: rgb(34 211 238 / 0.1);
+  --c-shadow: 0 1px 0 rgb(255 255 255 / 0.03) inset, 0 10px 30px -14px rgb(0 0 0 / 0.7);
 }
 
 html,
@@ -31,18 +124,99 @@ body,
 #root {
   min-height: 100%;
 }
-body {
+body,
+.app-bg {
   font-family: var(--font-sans);
-  color: var(--color-forest-950);
-  background: linear-gradient(135deg, #d6f3e3 0%, #f5f1e6 52%, #fcd9c3 100%) fixed;
+  color: var(--color-fg);
+  background:
+    radial-gradient(60% 40% at 85% -10%, var(--c-glow), transparent),
+    linear-gradient(var(--c-grid) 1px, transparent 1px) 0 0 / 48px 48px,
+    linear-gradient(90deg, var(--c-grid) 1px, transparent 1px) 0 0 / 48px 48px,
+    var(--color-bg);
+  background-attachment: fixed;
+}
+.app-bg {
+  font-family: inherit;
 }
 
-/* The one glass card: screens say `glass-card`, never repeat the recipe. Opaque enough (85%) for text contrast. */
+/* The one card: screens say `glass-card`, never repeat the recipe (name kept, no glass any more). */
 @utility glass-card {
-  background: rgb(255 255 255 / 0.85);
-  border: 1px solid rgb(255 255 255 / 0.7);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-card);
-  box-shadow: var(--shadow-card);
+  box-shadow: var(--c-shadow);
+}
+
+/* Coloured-by-category pill/band: set --c on the element, text stays the theme foreground (AA in both themes). */
+@utility cat-pill {
+  background: color-mix(in oklab, var(--c) 22%, var(--color-surface));
+  border: 1px solid color-mix(in oklab, var(--c) 45%, transparent);
+  color: var(--color-fg);
+}
+@utility cat-band {
+  background: color-mix(in oklab, var(--c) 32%, var(--color-surface));
+  color: var(--color-fg);
+}
+
+/* Veille card pop-out; uses the `scale` property so motion's layout transform is untouched. */
+@utility tile-pop {
+  cursor: pointer;
+  transition:
+    scale 0.2s ease,
+    box-shadow 0.2s ease,
+    border-color 0.2s ease;
+  &:hover,
+  &:focus-visible {
+    scale: 1.035;
+    z-index: 10;
+    border-color: var(--color-accent);
+    box-shadow: 0 14px 34px -10px color-mix(in oklab, var(--color-accent) 45%, transparent);
+  }
+  &:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+    &:hover,
+    &:focus-visible {
+      scale: 1;
+    }
+  }
+}
+
+/* Loading: three pulsing bars, and a shimmer for skeleton cards. Static under reduced motion. */
+.loader-bar {
+  display: inline-block;
+  width: 4px;
+  height: 18px;
+  border-radius: 2px;
+  background: var(--color-accent);
+  transform-origin: center;
+  animation: loader-bar 1s ease-in-out infinite;
+}
+.loader-bar:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.loader-bar:nth-child(3) {
+  animation-delay: 0.3s;
+}
+@keyframes loader-bar {
+  0%, 100% { transform: scaleY(0.35); opacity: 0.5; }
+  50% { transform: scaleY(1); opacity: 1; }
+}
+.skeleton {
+  background: linear-gradient(100deg, var(--color-surface-2) 30%, color-mix(in oklab, var(--color-accent) 12%, var(--color-surface-2)) 50%, var(--color-surface-2) 70%) 0 0 / 200% 100%;
+  animation: shimmer 1.4s linear infinite;
+}
+@keyframes shimmer {
+  to { background-position: -200% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .loader-bar,
+  .skeleton {
+    animation: none;
+  }
 }
 
 /* Large thin numbers. */

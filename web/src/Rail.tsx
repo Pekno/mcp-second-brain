@@ -2,6 +2,7 @@ import { motion, useReducedMotion } from 'motion/react';
 import type { ReactNode } from 'react';
 import { Link } from './router';
 import { Logo } from './Logo';
+import { useTheme } from './theme';
 
 const icon = (d: string) => (
   <svg viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -45,31 +46,52 @@ export function railItems(runner: boolean): Item[] {
   return items;
 }
 
+function ThemeToggle() {
+  const [theme, toggle] = useTheme();
+  const dark = theme === 'dark';
+  return (
+    <button
+      type="button"
+      onClick={toggle}
+      aria-label={dark ? 'Passer au thème clair' : 'Passer au thème sombre'}
+      className="mt-2 grid h-11 w-11 place-items-center rounded-full text-muted transition-colors hover:text-fg"
+    >
+      <svg viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        {dark ? (
+          <path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+        ) : (
+          <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z" />
+        )}
+      </svg>
+    </button>
+  );
+}
+
 export function Rail({ route, runner }: { route: string; runner: boolean }) {
   const reduce = useReducedMotion();
   const items = railItems(runner);
   return (
     <motion.nav
       aria-label="Navigation"
-      className="fixed top-4 left-4 z-20 flex w-16 flex-col items-center gap-2 rounded-full bg-forest-900 px-2 py-4 text-mint-100 shadow-card"
+      className="fixed top-4 left-4 z-20 flex w-16 flex-col items-center gap-2 rounded-full border border-border bg-surface px-2 py-4 text-muted shadow-card"
     >
-      <Logo size={LOGO_SIZE} className="mb-3 text-mint-300" />
+      <Logo size={LOGO_SIZE} className="mb-3 text-accent" />
       {items.map((it, i) => {
         const active = it.to === route;
         const cls =
-          'group relative grid h-11 w-11 place-items-center rounded-full transition-colors hover:text-white ' +
-          (active ? 'text-forest-900' : 'text-mint-100/80');
+          'group relative grid h-11 w-11 place-items-center rounded-full transition-colors hover:text-fg ' +
+          (active ? 'text-accent-fg hover:text-accent-fg' : 'text-muted');
         const inner = (
           <>
             {active && (
               <motion.span
                 layoutId="rail-active"
-                className="absolute inset-0 rounded-full bg-mint-300"
+                className="absolute inset-0 rounded-full bg-accent"
                 transition={reduce ? { duration: 0 } : { type: 'spring', stiffness: 500, damping: 38 }}
               />
             )}
             <span className="relative">{it.icon}</span>
-            <span className="pointer-events-none absolute left-full ml-3 rounded-lg bg-forest-950 px-2.5 py-1 text-xs whitespace-nowrap text-white opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-visible:opacity-100">
+            <span className="pointer-events-none absolute left-full ml-3 rounded-lg border border-border bg-surface-2 px-2.5 py-1 text-xs whitespace-nowrap text-fg opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-visible:opacity-100">
               {it.label}
             </span>
           </>
@@ -94,6 +116,7 @@ export function Rail({ route, runner }: { route: string; runner: boolean }) {
           </motion.div>
         );
       })}
+      <ThemeToggle />
     </motion.nav>
   );
 }

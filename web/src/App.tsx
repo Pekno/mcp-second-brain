@@ -22,7 +22,7 @@ function Dashboard() {
   return (
     <div className="min-h-screen pl-28 pr-6 py-8">
       <Rail route={route} runner={me?.runner === true} />
-      <div className={`relative mx-auto ${route === '/' ? 'max-w-6xl' : route === '/graph' ? 'max-w-7xl' : 'max-w-4xl'}`}>
+      <div className={`relative mx-auto ${route === '/' ? 'max-w-screen-2xl' : route === '/graph' ? 'max-w-7xl' : 'max-w-4xl'}`}>
         <AnimatePresence mode="popLayout" initial={false}>
           {/* Old page blurs and fades while the new one enters (~0.4 s). */}
           <motion.main
@@ -50,8 +50,7 @@ export function App() {
       {phase !== 'splash' && (
         // Growing circle from the corner where the logo landed (skipped when there was no splash).
         <motion.div
-          className="relative z-10 min-h-screen"
-          style={{ background: 'linear-gradient(135deg, #d6f3e3 0%, #f5f1e6 52%, #fcd9c3 100%)' }}
+          className="app-bg relative z-10 min-h-screen"
           initial={phase === 'reveal' ? { clipPath: `circle(0px at ${origin})` } : false}
           animate={{ clipPath: `circle(150vmax at ${origin})` }}
           transition={{ duration: 0.7, ease: 'easeInOut' }}

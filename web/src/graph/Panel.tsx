@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { safeHttpUrl, useApi, withScope, type AgendaItem, type AgendaView, type TopicResources, type TopicSourceResult } from '../api';
+import { Loading } from '../Loading';
 import { parentSlug, type GraphModel, type SimNode } from './engine';
 
 // Presentation copy for the known adapters. UI-only: the brain stays source-agnostic, an unknown id gets a generic label.
@@ -18,28 +19,28 @@ export function agendaItemsFor(items: AgendaItem[], slug: string | null): Agenda
   return items.filter((it) => it.domain.some((d) => d === slug || d.startsWith(`${slug}/`)));
 }
 
-const label = 'text-xs font-semibold uppercase tracking-widest text-forest-700/70';
-const box = 'rounded-2xl bg-white/70 border border-forest-900/10';
+const label = 'text-xs font-semibold uppercase tracking-widest text-muted';
+const box = 'rounded-2xl bg-surface-2 border border-border';
 
 function Dot({ external }: { external: boolean }) {
-  return <span className={`inline-block h-2.5 w-2.5 shrink-0 rounded-full ${external ? 'bg-peach-500' : 'bg-mint-500'}`} />;
+  return <span className={`inline-block h-2.5 w-2.5 shrink-0 rounded-full ${external ? 'bg-warn' : 'bg-ok'}`} />;
 }
 
 /** Link only when the uri is http(s); anything else (vault path, javascript:, data:) stays plain text. */
 function Uri({ uri, children, className = '' }: { uri: string; children?: ReactNode; className?: string }) {
   const url = safeHttpUrl(uri);
   return url ? (
-    <a href={url} target="_blank" rel="noopener noreferrer" className={`text-forest-700 underline ${className}`}>
+    <a href={url} target="_blank" rel="noopener noreferrer" className={`text-muted underline ${className}`}>
       {children ?? uri} ↗
     </a>
   ) : (
-    <span className={`break-all text-forest-700/70 ${className}`}>{children ?? uri}</span>
+    <span className={`break-all text-muted ${className}`}>{children ?? uri}</span>
   );
 }
 
 function Pill({ node, onSelect }: { node: SimNode; onSelect: (id: string) => void }) {
   return (
-    <button type="button" onClick={() => onSelect(node.id)} className={`${box} cursor-pointer px-3 py-1 text-sm font-semibold hover:bg-mint-100`}>
+    <button type="button" onClick={() => onSelect(node.id)} className={`${box} cursor-pointer px-3 py-1 text-sm font-semibold hover:bg-surface-2`}>
       {node.label}
     </button>
   );
@@ -47,7 +48,7 @@ function Pill({ node, onSelect }: { node: SimNode; onSelect: (id: string) => voi
 
 function AgendaList({ items, model, onSelect }: { items: AgendaItem[]; model: GraphModel; onSelect: (id: string) => void }) {
   return (
-    <ul className={`${box} divide-y divide-forest-900/10 px-3`}>
+    <ul className={`${box} divide-y divide-border px-3`}>
       {items.map((it, i) => {
         const slug = it.domain[0];
         const target = slug && model.topicSlug[slug] ? model.topicSlug[slug] : null;
@@ -67,7 +68,7 @@ function AgendaList({ items, model, onSelect }: { items: AgendaItem[]; model: Gr
               )}
               <Uri uri={it.uri} className="block text-xs" />
             </div>
-            <span className={`shrink-0 text-xs font-semibold ${it.daysUntil < 0 ? 'text-peach-500' : 'text-forest-700'}`}>{when}</span>
+            <span className={`shrink-0 text-xs font-semibold ${it.daysUntil < 0 ? 'text-danger' : 'text-muted'}`}>{when}</span>
           </li>
         );
       })}
@@ -90,25 +91,25 @@ export function SourceCard({ s, model }: { s: TopicSourceResult; model: GraphMod
   const meta = !s.available ? 'non configuré' : s.gated ? 'bloqué 🔒' : s.warning ? 'indisponible' : `${s.count ?? 0}${s.capped ? '+' : ''} ${md.unit}`;
   return (
     <div className={`${box} mb-3 overflow-hidden`}>
-      <div className="flex items-center gap-2 border-b border-forest-900/10 px-3 py-2.5">
+      <div className="flex items-center gap-2 border-b border-border px-3 py-2.5">
         <Dot external={external} />
         <span className="font-semibold">{md.label}</span>
-        <span className="ml-auto text-xs text-forest-700">{meta}</span>
+        <span className="ml-auto text-xs text-muted">{meta}</span>
       </div>
-      {s.warning && <p className="px-3 py-2 text-xs text-forest-700">{s.warning}</p>}
+      {s.warning && <p className="px-3 py-2 text-xs text-muted">{s.warning}</p>}
       {!s.warning && s.items && s.items.length > 0 && (
         <ul className="px-2 py-1">
           {s.items.map((it, i) => (
             <li key={`${it.uri}${i}`} className="px-1 py-1.5 text-sm">
               <Uri uri={it.uri} className="font-medium">{it.title}</Uri>
-              {!safeHttpUrl(it.uri) && <p className="break-all text-xs text-forest-700/70">{it.uri}</p>}
-              {it.excerpt && <p className="mt-0.5 text-xs text-forest-950/60">{it.excerpt}</p>}
+              {!safeHttpUrl(it.uri) && <p className="break-all text-xs text-muted">{it.uri}</p>}
+              {it.excerpt && <p className="mt-0.5 text-xs text-muted">{it.excerpt}</p>}
             </li>
           ))}
         </ul>
       )}
       {!s.warning && s.available && !s.gated && !(s.items && s.items.length > 0) && (
-        <p className="px-3 py-2 text-xs text-forest-700">
+        <p className="px-3 py-2 text-xs text-muted">
           Aucun résultat{s.filter && Object.keys(s.filter as object).length ? ` (filtre : ${JSON.stringify(s.filter)})` : ''}.
         </p>
       )}
@@ -119,7 +120,7 @@ export function SourceCard({ s, model }: { s: TopicSourceResult; model: GraphMod
 function Head({ kicker, title, tone = '' }: { kicker: string; title: string; tone?: string }) {
   return (
     <>
-      <p className="text-xs font-semibold text-forest-700/70">{kicker}</p>
+      <p className="text-xs font-semibold text-muted">{kicker}</p>
       <h2 className={`mt-1 text-2xl font-semibold leading-tight ${tone}`}>{title}</h2>
     </>
   );
@@ -135,26 +136,26 @@ export function TopicPanel({ node, model, agenda, onSelect }: { node: SimNode; m
   return (
     <div>
       <Head kicker={node.slug} title={`${node.high ? '🔒 ' : ''}${node.label}`} />
-      {node.high ? badge('bg-peach-300 text-forest-950', 'sensibilité haute · local uniquement') : badge('bg-mint-300 text-forest-950', 'normal')}
-      {!data && !error && <p className="mt-5 text-sm text-forest-700">Chargement…</p>}
+      {node.high ? badge('bg-danger/15 text-danger', 'sensibilité haute · local uniquement') : badge('bg-accent/15 text-accent', 'normal')}
+      {!data && !error && <Loading className="mt-5" />}
       {(error || (data && 'error' in data)) && <p role="alert" className="mt-5 text-sm">{error ?? (data as { error: string }).error}</p>}
       {t && (
         <>
           {t.persona && (
             <Section title="Persona">
-              <p className="border-l-4 border-mint-500 pl-3 text-sm italic leading-relaxed">{t.persona}</p>
+              <p className="border-l-4 border-accent pl-3 text-sm italic leading-relaxed">{t.persona}</p>
             </Section>
           )}
           {t.routes_when && (
             <Section title="Routé quand">
-              <p className="text-sm text-forest-950/70">{t.routes_when}</p>
+              <p className="text-sm text-muted">{t.routes_when}</p>
             </Section>
           )}
           {t.tags.length > 0 && (
             <Section title="Tags canoniques">
               <div className="flex flex-wrap gap-1.5">
                 {t.tags.map((g) => (
-                  <button key={g} type="button" onClick={() => onSelect(`tag:${g}`)} className="rounded-full bg-mint-100 px-2.5 py-0.5 text-xs font-medium hover:bg-mint-300">
+                  <button key={g} type="button" onClick={() => onSelect(`tag:${g}`)} className="rounded-full bg-surface-2 px-2.5 py-0.5 text-xs font-medium hover:bg-accent/20">
                     #{g}
                   </button>
                 ))}
@@ -175,9 +176,9 @@ export function TopicPanel({ node, model, agenda, onSelect }: { node: SimNode; m
             <Section title="Sous-sujets">
               <div className="flex flex-col gap-1.5">
                 {subs.map((s) => (
-                  <button key={s.id} type="button" onClick={() => onSelect(s.id)} className={`${box} flex cursor-pointer items-center gap-2 px-3 py-2 text-left hover:bg-mint-100`}>
+                  <button key={s.id} type="button" onClick={() => onSelect(s.id)} className={`${box} flex cursor-pointer items-center gap-2 px-3 py-2 text-left hover:bg-surface-2`}>
                     <span className="text-sm font-semibold">{s.label}</span>
-                    <span className="ml-auto text-xs text-forest-700/70">{s.slug} ›</span>
+                    <span className="ml-auto text-xs text-muted">{s.slug} ›</span>
                   </button>
                 ))}
               </div>
@@ -204,8 +205,8 @@ function AdapterPanel({ node, model, onSelect }: { node: SimNode; model: GraphMo
   return (
     <div>
       <Head kicker="source" title={md.label} />
-      {node.external ? badge('bg-peach-300 text-forest-950', 'externe · lecture, bloquée pour 🔒') : badge('bg-mint-300 text-forest-950', 'locale')}
-      <p className="mt-4 text-sm leading-relaxed text-forest-950/70">{md.desc}</p>
+      {node.external ? badge('bg-warn/15 text-warn', 'externe · lecture, bloquée pour 🔒') : badge('bg-ok/15 text-ok', 'locale')}
+      <p className="mt-4 text-sm leading-relaxed text-muted">{md.desc}</p>
       <Section title={`Routée par ${node.count} sujet(s)`}>
         <Neighbours ids={model.edges.filter((e) => e.kind === 'source' && e.to === node.id).map((e) => e.from)} model={model} onSelect={onSelect} />
       </Section>
@@ -217,7 +218,7 @@ function TagPanel({ node, model, onSelect }: { node: SimNode; model: GraphModel;
   return (
     <div>
       <Head kicker="tag canonique" title={node.label} />
-      <p className="mt-4 text-sm leading-relaxed text-forest-950/70">Projeté dans chaque plateforme connectée (frontmatter Obsidian, tags Paperless) et posé sur chaque note écrite sous ces sujets.</p>
+      <p className="mt-4 text-sm leading-relaxed text-muted">Projeté dans chaque plateforme connectée (frontmatter Obsidian, tags Paperless) et posé sur chaque note écrite sous ces sujets.</p>
       <Section title={`Porté par ${node.count} sujet(s)`}>
         <Neighbours ids={model.edges.filter((e) => e.kind === 'tag' && e.to === node.id).map((e) => e.from)} model={model} onSelect={onSelect} />
       </Section>
@@ -237,18 +238,18 @@ export function EmptyPanel({ agenda, agendaError, model, onSelect }: { agenda: A
     <div>
       <h2 className="text-2xl font-semibold">À suivre</h2>
       {agendaError && <p role="alert" className="mt-3 text-sm">Agenda indisponible ({agendaError}).</p>}
-      {!agenda && !agendaError && <p className="mt-3 text-sm text-forest-700">Chargement de l’agenda…</p>}
+      {!agenda && !agendaError && <Loading className="mt-3" label="Chargement de l’agenda…" />}
       {agenda && <p className={`${label} mt-2`}>Agenda · {agenda.horizonDays} prochains jours</p>}
       {groups.filter(([, v]) => v.length).map(([title, v]) => (
         <Section key={title} title={`${title} · ${v.length}`}>
           <AgendaList items={v} model={model} onSelect={onSelect} />
         </Section>
       ))}
-      {agenda && agenda.items.length === 0 && <p className="mt-3 text-sm text-forest-950/70">Rien de prévu.</p>}
+      {agenda && agenda.items.length === 0 && <p className="mt-3 text-sm text-muted">Rien de prévu.</p>}
       {agenda?.warnings.map((w) => (
-        <p key={w} className="mt-3 text-xs text-forest-950/60">⚠ {w}</p>
+        <p key={w} className="mt-3 text-xs text-muted">⚠ {w}</p>
       ))}
-      <p className="mt-6 border-t border-forest-900/10 pt-3 text-sm text-forest-950/60">
+      <p className="mt-6 border-t border-border pt-3 text-sm text-muted">
         Cliquez sur un nœud pour l’ouvrir. Un sujet révèle sa persona, son routage, ses tags, ses sous-sujets et les fichiers de chaque source.
       </p>
     </div>

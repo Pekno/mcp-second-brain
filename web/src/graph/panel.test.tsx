@@ -40,7 +40,7 @@ describe('empty panel', () => {
   it('shows an agenda error instead of loading forever', () => {
     render(<EmptyPanel agenda={null} agendaError="/ui/api/agenda: 500" model={model} onSelect={() => {}} />);
     expect(screen.getByRole('alert').textContent).toContain('500');
-    expect(screen.queryByText(/Chargement/)).toBeNull();
+    expect(screen.queryByRole('status')).toBeNull();
   });
   it('shows the horizon caption, warnings and "text — title" for task kinds', () => {
     const item = (kind: AgendaItem['kind']) => ({ title: 'Note T', text: `Texte ${kind}`, kind, date: '2026-06-13', uri: 'n.md', domain: [], source: 'obsidian', daysUntil: 0, high: false }) as AgendaItem;

@@ -3,6 +3,7 @@ import { useReducedMotion } from 'motion/react';
 import { useApi, withScope, type AgendaView } from '../api';
 import { COLORS, DEFAULT_FILTERS, GraphEngine, buildModel, firstMatch, type Filters, type GraphJson, type Mode } from '../graph/engine';
 import { Panel } from '../graph/Panel';
+import { Loading } from '../Loading';
 import { Card, Stagger, Title } from '../motion-kit';
 
 const MODES: Array<[Mode, string]> = [['neural', 'Réseau'], ['constellation', 'Constellation'], ['lineage', 'Lignée']];
@@ -62,30 +63,30 @@ function GraphView({ graph, agenda, agendaError }: { graph: GraphJson; agenda: A
               }}
               placeholder="Chercher un sujet, tag, source…"
               aria-label="Chercher dans le graphe"
-              className="w-64 rounded-full border border-forest-900/15 bg-white/90 px-4 py-1.5 text-sm outline-none focus:border-forest-700"
+              className="w-64 rounded-full border border-border bg-surface/90 px-4 py-1.5 text-sm outline-none focus:border-accent"
             />
-            <div role="group" aria-label="Disposition" className="flex rounded-full border border-forest-900/15 bg-white/90 p-0.5">
+            <div role="group" aria-label="Disposition" className="flex rounded-full border border-border bg-surface/90 p-0.5">
               {MODES.map(([m, l]) => (
-                <button key={m} type="button" aria-pressed={mode === m} onClick={() => setMode(m)} className={`rounded-full px-3 py-1 text-xs font-semibold ${mode === m ? 'bg-forest-900 text-mint-100' : 'text-forest-700'}`}>
+                <button key={m} type="button" aria-pressed={mode === m} onClick={() => setMode(m)} className={`rounded-full px-3 py-1 text-xs font-semibold ${mode === m ? 'bg-accent text-accent-fg' : 'text-muted'}`}>
                   {l}
                 </button>
               ))}
             </div>
             <div role="group" aria-label="Filtres" className="flex flex-col items-start gap-1.5">
               {FILTERS.map(([k, l, c]) => (
-                <button key={k} type="button" aria-pressed={filters[k]} onClick={() => setFilters((f) => ({ ...f, [k]: !f[k] }))} className={`flex items-center gap-2 rounded-full border border-forest-900/15 px-3 py-1 text-xs font-medium ${filters[k] ? 'bg-white/90' : 'bg-white/40 text-forest-950/50'}`}>
+                <button key={k} type="button" aria-pressed={filters[k]} onClick={() => setFilters((f) => ({ ...f, [k]: !f[k] }))} className={`flex items-center gap-2 rounded-full border border-border px-3 py-1 text-xs font-medium ${filters[k] ? 'bg-surface/90 text-fg' : 'bg-surface/50 text-muted'}`}>
                   <span style={{ opacity: filters[k] ? 1 : 0.4 }}><Dot color={c} /></span>
                   {l}
                 </button>
               ))}
             </div>
           </div>
-          <div className="absolute bottom-4 left-4 rounded-2xl border border-forest-900/10 bg-white/80 px-3 py-2 text-xs">
+          <div className="absolute bottom-4 left-4 rounded-2xl border border-border bg-surface/90 px-3 py-2 text-xs">
             {LEGEND.map(([l, c]) => (
               <p key={l} className="flex items-center gap-2 py-0.5"><Dot color={c} />{l}</p>
             ))}
           </div>
-          <p className="absolute bottom-4 right-4 text-xs text-forest-700/60">molette : zoom · glisser : déplacer · clic : ouvrir</p>
+          <p className="absolute bottom-4 right-4 text-xs text-muted">molette : zoom · glisser : déplacer · clic : ouvrir</p>
         </div>
       </Card>
       <Card className="max-h-[68vh] min-h-[480px] overflow-y-auto p-5">
@@ -102,7 +103,7 @@ export function GraphScreen() {
     <div className="space-y-6">
       <Title text="Le" accent="graph" />
       {error && <p role="alert">Graphe indisponible ({error}).</p>}
-      {!graph && !error && <p className="text-forest-700">Chargement…</p>}
+      {!graph && !error && <Loading />}
       {graph && (
         <Stagger>
           <GraphView graph={graph} agenda={agenda} agendaError={agendaError} />

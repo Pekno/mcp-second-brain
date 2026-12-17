@@ -15,7 +15,7 @@ export const markSplashSeen = (): void => sessionStorage.setItem(KEY, '1');
 // Logo box is 160px, centred; the rail's own logo sits at (48,48) with size 32.
 export const LOGO_TARGET = { x: 48, y: 48, size: 32 };
 
-/** Dark screen, logo draws itself, then shrinks to the top-left corner. Calls onFlown when it lands. */
+/** Themed screen, logo draws itself, then shrinks to the top-left corner. Calls onFlown when it lands. */
 export function Splash({ onFlown }: { onFlown: () => void }) {
   const [fly, setFly] = useState(false);
   useEffect(() => {
@@ -27,8 +27,7 @@ export function Splash({ onFlown }: { onFlown: () => void }) {
   return (
     <div
       data-testid="splash"
-      className="fixed inset-0 z-0 grid place-items-center text-mint-300"
-      style={{ background: 'radial-gradient(60% 60% at 50% 45%, #1d5a45 0%, #0f3d2e 55%, #0a2a1f 100%)' }}
+      className="fixed inset-0 z-0 grid place-items-center text-accent app-bg"
     >
       <div className="flex flex-col items-center gap-6">
         <motion.div
@@ -40,7 +39,7 @@ export function Splash({ onFlown }: { onFlown: () => void }) {
           <Logo draw size={160} />
         </motion.div>
         <motion.p
-          className="text-xs uppercase tracking-[0.4em] text-mint-300/80"
+          className="text-xs uppercase tracking-[0.4em] text-accent/80"
           initial={{ opacity: 0 }}
           animate={{ opacity: fly ? 0 : 1 }}
           transition={{ delay: fly ? 0 : 1.2, duration: 0.4 }}

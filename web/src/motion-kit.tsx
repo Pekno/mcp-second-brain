@@ -45,13 +45,13 @@ export function Title({ text, accent }: { text: string; accent: string }) {
   return (
     <motion.h1
       aria-label={`${text} ${accent}`}
-      className="text-4xl font-light tracking-tight text-forest-900 md:text-5xl"
+      className="text-4xl font-light tracking-tight text-fg md:text-5xl"
       initial="hidden"
       animate="show"
       variants={{ hidden: {}, show: { transition: { staggerChildren: reduce ? 0 : 0.03, delayChildren: 0.1 } } }}
     >
       {letters(text + ' ')}
-      {letters(accent, 'font-serif italic font-normal')}
+      {letters(accent, 'font-serif italic font-normal text-accent')}
     </motion.h1>
   );
 }

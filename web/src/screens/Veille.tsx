@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   VEILLE_CATEGORIES,
@@ -12,17 +12,19 @@ import {
   type VeilleCounts,
 } from '../api';
 import { renderInline } from '../inline-md';
+import { Loading } from '../Loading';
 import { Stagger, Title } from '../motion-kit';
 
-const CATEGORY: Record<VeilleCategory, { label: string; band: string }> = {
-  'ai-agents': { label: 'IA & agents', band: 'bg-mint-300 text-forest-950' },
-  'dev-tools': { label: 'Outils dev', band: 'bg-forest-900 text-mint-100' },
-  'self-hosting': { label: 'Self-hosting', band: 'bg-mint-500 text-forest-950' },
-  'web-design': { label: 'Web design', band: 'bg-peach-300 text-forest-950' },
-  finance: { label: 'Finance', band: 'bg-peach-500 text-forest-950' },
-  home: { label: 'Maison', band: 'bg-peach-100 text-forest-900' },
-  other: { label: 'Autre', band: 'bg-mint-100 text-forest-900' },
+const CATEGORY: Record<VeilleCategory, { label: string; color: string }> = {
+  'ai-agents': { label: 'IA & agents', color: 'var(--color-cat-ai-agents)' },
+  'dev-tools': { label: 'Outils dev', color: 'var(--color-cat-dev-tools)' },
+  'self-hosting': { label: 'Self-hosting', color: 'var(--color-cat-self-hosting)' },
+  'web-design': { label: 'Web design', color: 'var(--color-cat-web-design)' },
+  finance: { label: 'Finance', color: 'var(--color-cat-finance)' },
+  home: { label: 'Maison', color: 'var(--color-cat-home)' },
+  other: { label: 'Autre', color: 'var(--color-cat-other)' },
 };
+const tint = (c: VeilleCategory) => ({ '--c': CATEGORY[c].color }) as CSSProperties;
 
 const SEEN_KEY = 'veille-seen';
 /** Read marks live in this browser only (no server write). */
@@ -52,12 +54,12 @@ function Picture({ card, className = '' }: { card: VeilleCard; className?: strin
   if (!card.media || broken) {
     // No still (or it failed to load): a coloured band carrying the category.
     return (
-      <div className={`flex flex-col items-center justify-center gap-3 ${cat.band} ${className}`} data-testid="fallback-band">
+      <div className={`cat-band flex flex-col items-center justify-center gap-3 ${className}`} style={tint(card.category)} data-testid="fallback-band">
         <svg viewBox="0 0 24 24" className="h-10 w-10 opacity-70" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
           <rect x="3" y="5" width="18" height="14" rx="3" />
           <path d="m10 9.5 5 2.5-5 2.5z" fill="currentColor" />
         </svg>
-        <span className="rounded-full bg-white/60 px-3 py-1 text-xs font-medium">{cat.label}</span>
+        <span className="rounded-full bg-surface/90 px-3 py-1 text-xs font-medium">{cat.label}</span>
       </div>
     );
   }
@@ -84,21 +86,21 @@ function Tile({ card, seen, hidden, layoutId, onOpen }: {
       type="button"
       layoutId={layoutId}
       onClick={onOpen}
-      className={`glass-card group flex flex-col overflow-hidden text-left ${hidden ? 'invisible' : ''}`}
+      className={`glass-card group tile-pop flex flex-col overflow-hidden text-left ${hidden ? 'invisible' : ''}`}
       aria-label={card.title}
     >
       <div className={`relative w-full overflow-hidden ${seen ? 'opacity-60' : ''}`} style={{ aspectRatio: '9 / 16' }}>
         <Picture card={card} className="h-full w-full" />
-        {seen && <span className="absolute top-2 right-2 rounded-full bg-white/80 px-2 py-0.5 text-[11px] text-forest-700">vu</span>}
+        {seen && <span className="absolute top-2 right-2 rounded-full bg-surface/90 px-2 py-0.5 text-[11px] text-muted">vu</span>}
       </div>
       <div className="space-y-1 p-3">
         <h3 className="line-clamp-2 text-sm leading-snug font-semibold">{card.title}</h3>
-        {card.description && <p className="line-clamp-2 text-xs text-forest-700">{renderInline(card.description)}</p>}
-        <p className="text-xs text-forest-700/70">
+        {card.description && <p className="line-clamp-2 text-xs text-muted">{renderInline(card.description)}</p>}
+        <p className="text-xs text-muted">
           {[card.author && `@${card.author}`, fmtDate(card.saved)].filter(Boolean).join(' · ')}
         </p>
         {card.captionOnly && (
-          <span className="inline-block rounded-full bg-peach-100 px-2 py-0.5 text-[11px] text-forest-900">résumé tiré de la légende</span>
+          <span className="inline-block rounded-full bg-warn/15 px-2 py-0.5 text-[11px] text-warn">résumé tiré de la légende</span>
         )}
       </div>
     </motion.button>
@@ -109,7 +111,7 @@ function Bullets({ title, items }: { title: string; items: string[] }) {
   if (items.length === 0) return null;
   return (
     <section>
-      <h3 className="mt-5 mb-2 font-serif text-xl italic text-forest-700">{title}</h3>
+      <h3 className="mt-5 mb-2 font-serif text-xl italic text-muted">{title}</h3>
       <ul className="list-disc space-y-1.5 pl-5 text-sm">
         {items.map((b, i) => (
           <li key={i}>{renderInline(b)}</li>
@@ -128,7 +130,7 @@ function Detail({ card, layoutId, onClose }: { card: VeilleCard; layoutId?: stri
   }, [onClose]);
   return (
     <motion.div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-forest-950/50 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
@@ -139,10 +141,10 @@ function Detail({ card, layoutId, onClose }: { card: VeilleCard; layoutId?: stri
         role="dialog"
         aria-modal="true"
         aria-label={card.title}
-        className="glass-card grid max-h-[92vh] w-full max-w-5xl overflow-hidden bg-white md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]"
+        className="glass-card grid max-h-[92vh] w-full max-w-5xl overflow-hidden md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-center bg-forest-950">
+        <div className="flex items-center justify-center bg-black">
           {card.media ? (
             <video
               controls
@@ -159,25 +161,25 @@ function Detail({ card, layoutId, onClose }: { card: VeilleCard; layoutId?: stri
         <div className="overflow-y-auto p-6">
           <div className="flex items-start justify-between gap-4">
             <h2 className="text-2xl leading-tight font-light">{card.title}</h2>
-            <button type="button" onClick={onClose} aria-label="Fermer" className="rounded-full px-3 py-1 text-xl text-forest-700 hover:bg-forest-900/10">
+            <button type="button" onClick={onClose} aria-label="Fermer" className="rounded-full px-3 py-1 text-xl text-muted hover:bg-surface-2">
               ×
             </button>
           </div>
-          <p className="mt-1 text-xs text-forest-700/70">
+          <p className="mt-1 text-xs text-muted">
             {[card.author && `@${card.author}`, fmtDate(card.saved)].filter(Boolean).join(' · ')}
           </p>
           {card.description && <p className="mt-4 font-medium">{renderInline(card.description)}</p>}
-          {card.captionOnly && <p className="mt-2 text-xs text-forest-700">Résumé tiré de la légende (pas de parole détectée).</p>}
+          {card.captionOnly && <p className="mt-2 text-xs text-muted">Résumé tiré de la légende (pas de parole détectée).</p>}
           <Bullets title="Idées & actions" items={card.ideas} />
           <Bullets title="À savoir" items={card.worthKnowing} />
           <div className="mt-5 flex flex-wrap items-center gap-2">
-            <span className={`rounded-full px-3 py-1 text-xs font-medium ${CATEGORY[card.category].band}`}>{CATEGORY[card.category].label}</span>
+            <span style={tint(card.category)} className="cat-pill rounded-full px-3 py-1 text-xs font-medium">{CATEGORY[card.category].label}</span>
             {card.tags.map((t) => (
-              <span key={t} className="rounded-full bg-forest-900/10 px-2.5 py-0.5 text-xs">#{t}</span>
+              <span key={t} className="rounded-full bg-surface-2 px-2.5 py-0.5 text-xs">#{t}</span>
             ))}
           </div>
           {url && (
-            <a href={url} target="_blank" rel="noopener noreferrer" className="mt-5 inline-block text-sm text-forest-700 underline">
+            <a href={url} target="_blank" rel="noopener noreferrer" className="mt-5 inline-block text-sm text-muted underline">
               Ouvrir le reel
             </a>
           )}
@@ -194,6 +196,8 @@ async function pageWithCards(cursor: string | null, category: string | null, liv
   for (let i = 0; i < 10 && live() && page.cards.length === 0 && page.nextCursor; i++) page = await fetchVeille(page.nextCursor, category);
   return page;
 }
+
+const GRID = 'grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-5 2xl:grid-cols-6';
 
 export function VeilleScreen() {
   const reduce = useReducedMotion();
@@ -265,6 +269,20 @@ export function VeilleScreen() {
   const current = cards.find((c) => c.path === selected);
   const id = (c: VeilleCard) => (reduce ? undefined : `reel-${c.path}`);
   const close = useCallback(() => setSelected(null), []);
+  const chipLabel = (c: VeilleCategory | null) => {
+    const n = c ? counts?.categories[c] : counts?.total;
+    return `${c ? CATEGORY[c].label : 'Tout'}${n === undefined ? '' : ` · ${n}`}`;
+  };
+  const sentinel = useRef<HTMLDivElement>(null);
+  const hasIO = typeof IntersectionObserver !== 'undefined';
+  // Infinite scroll: `more` re-guards on loading/cursor and on the epoch, so a stale page never appends.
+  useEffect(() => {
+    const el = sentinel.current;
+    if (!el || !hasIO) return;
+    const io = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && more(), { rootMargin: '600px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [more, hasIO, cursor]);
   const cats = VEILLE_CATEGORIES.filter((c) => !counts || (counts.categories[c] ?? 0) > 0);
 
   return (
@@ -278,46 +296,36 @@ export function VeilleScreen() {
               type="button"
               aria-pressed={category === c}
               onClick={() => setCategory(c)}
-              className={`rounded-full px-3.5 py-1.5 text-sm transition-colors ${
-                category === c ? 'bg-forest-900 text-mint-100' : 'bg-white/70 text-forest-900 hover:bg-white'
+              className={`rounded-full border px-3.5 py-1.5 text-sm transition-colors ${
+                category === c ? 'border-accent bg-accent text-accent-fg' : 'border-border bg-surface text-fg hover:border-accent'
               }`}
             >
-              {c ? CATEGORY[c].label : 'Tout'}
+              {chipLabel(c)}
             </button>
           ))}
         </div>
       </div>
       {error && <p role="alert">Veille indisponible ({error}).</p>}
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_14rem]">
-        <div>
-          {!loading && !error && !cursor && cards.length === 0 && <p className="glass-card p-6">Aucun reel à afficher.</p>}
-          <Stagger className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-4">
-            {cards.map((c) => (
-              <Tile key={c.path} card={c} seen={seen.has(c.path)} hidden={selected === c.path} layoutId={selected === c.path ? undefined : id(c)} onOpen={() => open(c)} />
-            ))}
-          </Stagger>
-          {loading && <p className="mt-4 text-forest-700">Chargement…</p>}
-          {cursor && !loading && (
-            <button type="button" onClick={more} className="mx-auto mt-6 block rounded-full bg-forest-900 px-6 py-2.5 text-sm text-mint-100">
-              Charger la suite
-            </button>
-          )}
+      {!loading && !error && !cursor && cards.length === 0 && <p className="glass-card p-6">Aucun reel à afficher.</p>}
+      {loading && cards.length === 0 && (
+        <div className={GRID} aria-hidden>
+          {Array.from({ length: 10 }, (_, i) => (
+            <div key={i} className="glass-card skeleton overflow-hidden" style={{ aspectRatio: '9 / 16' }} />
+          ))}
         </div>
-        <aside className="glass-card h-fit p-5" aria-label="Catégories">
-          <h2 className="mb-3 font-serif text-xl italic text-forest-700">Catégories</h2>
-          <ul className="space-y-1.5 text-sm">
-            <li className="flex justify-between"><span>Tout</span><span className="tabular-nums">{counts?.total ?? '…'}</span></li>
-            {VEILLE_CATEGORIES.map((c) => (
-              <li key={c} className="flex justify-between">
-                <button type="button" onClick={() => setCategory(c)} className={category === c ? 'font-semibold' : 'hover:underline'}>
-                  {CATEGORY[c].label}
-                </button>
-                <span className="tabular-nums">{counts?.categories[c] ?? '…'}</span>
-              </li>
-            ))}
-          </ul>
-        </aside>
-      </div>
+      )}
+      <Stagger className={GRID}>
+        {cards.map((c) => (
+          <Tile key={c.path} card={c} seen={seen.has(c.path)} hidden={selected === c.path} layoutId={selected === c.path ? undefined : id(c)} onOpen={() => open(c)} />
+        ))}
+      </Stagger>
+      {loading && <Loading className={cards.length > 0 ? 'justify-center' : ''} />}
+      {cursor && <div ref={sentinel} aria-hidden className="h-px" />}
+      {cursor && !loading && !hasIO && (
+        <button type="button" onClick={more} className="mx-auto block rounded-full border border-border px-4 py-1.5 text-xs text-muted">
+          Charger la suite
+        </button>
+      )}
       <AnimatePresence>{current && <Detail key={current.path} card={current} layoutId={id(current)} onClose={close} />}</AnimatePresence>
     </div>
   );

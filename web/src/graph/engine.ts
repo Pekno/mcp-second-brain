@@ -173,18 +173,34 @@ export function firstMatch(model: GraphModel, query: string, f: Filters): SimNod
   return q ? (model.nodes.find((n) => visible(n, f) && matchNode(n, q)) ?? null) : null;
 }
 
-export const COLORS = { topic: '#1d5a45', high: '#c8553d', local: '#4fbf86', external: '#f4a77c', tag: '#7f9a8d' } as const;
-export function colorFor(n: SimNode): string {
-  if (n.type === 'topic') return n.high ? COLORS.high : COLORS.topic;
-  if (n.type === 'adapter') return n.external ? COLORS.external : COLORS.local;
-  return COLORS.tag;
+/** CSS colours for DOM use (legend dots); the canvas resolves the same variables to hex in readPalette. */
+export const COLORS = { topic: 'var(--color-accent)', high: 'var(--color-danger)', local: 'var(--color-ok)', external: 'var(--color-warn)', tag: 'var(--color-muted)' } as const;
+export interface Palette { topic: string; high: string; local: string; external: string; tag: string; ink: string; bg: string }
+const VARS: Record<keyof Palette, [string, string]> = {
+  topic: ['--c-accent', '#0e7490'], high: ['--c-danger', '#be123c'], local: ['--c-ok', '#047857'], external: ['--c-warn', '#b45309'],
+  tag: ['--c-muted', '#57606a'], ink: ['--c-fg', '#0d1117'], bg: ['--c-bg', '#f6f8fa'],
+};
+/** Theme colours from the document's CSS variables (all hex); a missing or non-hex value falls back to the light theme. */
+export function readPalette(): Palette {
+  const cs = typeof getComputedStyle === 'function' ? getComputedStyle(document.documentElement) : null;
+  const out = {} as Palette;
+  for (const k of Object.keys(VARS) as Array<keyof Palette>) {
+    const [name, fallback] = VARS[k];
+    const v = cs?.getPropertyValue(name).trim() ?? '';
+    out[k] = /^#[0-9a-f]{6}$/i.test(v) ? v : fallback;
+  }
+  return out;
+}
+export function colorFor(n: SimNode, p: Palette): string {
+  if (n.type === 'topic') return n.high ? p.high : p.topic;
+  if (n.type === 'adapter') return n.external ? p.external : p.local;
+  return p.tag;
 }
 const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)) as [number, number, number];
 const hexA = (h: string, a: number) => `rgba(${rgb(h).join(',')},${a})`;
 const shade = (h: string, f: number) => `rgb(${rgb(h).map((v) => Math.round(v * f)).join(',')})`;
 
 const FONT = '"Manrope Variable", system-ui, sans-serif';
-const INK = '#0a2a1f';
 
 export class GraphEngine {
   mode: Mode = 'neural';
@@ -197,6 +213,7 @@ export class GraphEngine {
   private ch = 1;
   private dpr = 1;
   private raf = 0;
+  private pal: Palette = readPalette();
   private ctx: CanvasRenderingContext2D | null;
   private cleanup: Array<() => void> = [];
 
@@ -225,6 +242,15 @@ export class GraphEngine {
       c.height = this.ch * this.dpr;
     };
     fit();
+    // Re-read the theme colours when data-theme flips or the system preference changes; the frame loop redraws.
+    const repaint = () => { this.pal = readPalette(); };
+    repaint();
+    const mo = new MutationObserver(repaint);
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    this.cleanup.push(() => mo.disconnect());
+    const mq = window.matchMedia?.('(prefers-color-scheme: dark)');
+    mq?.addEventListener('change', repaint);
+    this.cleanup.push(() => mq?.removeEventListener('change', repaint));
     if (typeof ResizeObserver !== 'undefined') {
       const ro = new ResizeObserver(fit);
       ro.observe(this.wrap);
@@ -358,7 +384,7 @@ export class GraphEngine {
     if (step < 22) return;
     const ox = (((-this.cam.x * z + this.cw / 2) % step) + step) % step;
     const oy = (((-this.cam.y * z + this.ch / 2) % step) + step) % step;
-    ctx.fillStyle = 'rgba(15,61,46,0.09)';
+    ctx.fillStyle = hexA(this.pal.ink, 0.1);
     for (let x = ox; x < this.cw; x += step) for (let y = oy; y < this.ch; y += step) ctx.fillRect(x, y, 1.4, 1.4);
   }
 
@@ -379,7 +405,7 @@ export class GraphEngine {
       if (!a || !b || !visible(a, this.filters) || !visible(b, this.filters)) continue;
       const sa = W2S(a.x, a.y), sb = W2S(b.x, b.y);
       const inc = (hov && (e.from === hov || e.to === hov)) || (sel && (e.from === sel || e.to === sel));
-      const col = e.kind === 'parent' ? '29,90,69' : e.gated ? '200,85,61' : '15,61,46';
+      const col = rgb(e.kind === 'parent' ? this.pal.topic : e.gated ? this.pal.high : this.pal.ink).join(',');
       let alpha = e.kind === 'parent' ? 0.4 : 0.17;
       if (!e.present) alpha = 0.1;
       if (inc) alpha = 0.8;
@@ -397,7 +423,7 @@ export class GraphEngine {
     }
     for (const n of nodes) {
       if (!visible(n, this.filters)) continue;
-      const s = W2S(n.x, n.y), r = Math.max(2, n.r * z), col = colorFor(n);
+      const s = W2S(n.x, n.y), r = Math.max(2, n.r * z), col = colorFor(n, this.pal);
       const m = matchNode(n, q), alpha = q ? (m ? 1 : 0.1) : 1;
       const isSel = sel === n.id, isHov = hov === n.id;
       ctx.save();
@@ -420,7 +446,7 @@ export class GraphEngine {
 
   private drawLock(ctx: CanvasRenderingContext2D, x: number, y: number, sz: number): void {
     ctx.save();
-    ctx.strokeStyle = ctx.fillStyle = 'rgba(255,255,255,0.95)';
+    ctx.strokeStyle = ctx.fillStyle = this.pal.bg;
     ctx.lineWidth = Math.max(1, sz * 0.18);
     const hh = sz * 0.72;
     ctx.fillRect(x - sz / 2, y - hh * 0.1, sz, hh);
@@ -433,13 +459,13 @@ export class GraphEngine {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
     if (n.type === 'tag') {
-      ctx.font = `600 10px ${FONT}`; ctx.fillStyle = '#4a6b5c';
+      ctx.font = `600 10px ${FONT}`; ctx.fillStyle = this.pal.tag;
       ctx.fillText(`#${n.name}`, s.x, s.y + r + 5);
     } else if (n.type === 'adapter') {
-      ctx.font = `700 11px ${FONT}`; ctx.fillStyle = n.external ? '#b4682f' : '#2c8a5a';
+      ctx.font = `700 11px ${FONT}`; ctx.fillStyle = n.external ? this.pal.external : this.pal.local;
       ctx.fillText(n.adId, s.x, s.y + r + 6);
     } else {
-      ctx.font = `${n.sub ? '600 11px' : '700 13px'} ${FONT}`; ctx.fillStyle = INK;
+      ctx.font = `${n.sub ? '600 11px' : '700 13px'} ${FONT}`; ctx.fillStyle = this.pal.ink;
       ctx.fillText(n.label, s.x, s.y + r + 7);
     }
   }
