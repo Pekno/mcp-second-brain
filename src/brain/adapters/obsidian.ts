@@ -23,6 +23,16 @@ import { isSafeVaultPath } from '../security.js';
 import { redact } from '../gates.js';
 
 const SIMILAR_MAX = 5;
+/** Notes that may hold an agenda item, for the plugin's JsonLogic search: a dated field or a 📅 anywhere.
+ *  A superset only — extractAgendaItems still decides (checked boxes, retired notes, bad dates). */
+const AGENDA_CANDIDATES = {
+  or: [
+    { '!!': { var: 'frontmatter.due' } },
+    { '!!': { var: 'frontmatter.remind' } },
+    { '!!': { var: 'frontmatter.review_by' } },
+    { in: ['📅', { var: 'content' }] },
+  ],
+};
 
 /** Frontmatter `tags` as a string array (the form the taxonomy/scaffold writes), or `[]`. */
 export function noteTags(frontmatter: Record<string, unknown>): string[] {
@@ -439,11 +449,11 @@ export class ObsidianAdapter
    * self-declare their topics via `domain` frontmatter, which is richer than per-topic folder
    * routing (it covers inbox notes and multi-topic notes).
    *
-   * ponytail: walk() + one read per note = O(N) REST calls, the same tradeoff relations()
-   *   takes — fine for a personal vault scanned once a day. JsonLogic /search/ if it hurts.
+   * Only the candidate notes are read: one JsonLogic search finds them (~50 ms where reading the
+   * whole vault took ~5 s); a plugin that can't answer it falls back to walking and reading every note.
    */
   async agenda(_scopes: AgendaScope[]): Promise<AgendaEntry[]> {
-    const notes = (await this.walk()).filter((n) => isSafeVaultPath(n.path, this.privatePrefix));
+    const notes = ((await this.agendaCandidates()) ?? (await this.walk())).filter((n) => isSafeVaultPath(n.path, this.privatePrefix));
     const entries: AgendaEntry[] = [];
     await Promise.all(
       notes.map(async (n) => {
@@ -465,6 +475,27 @@ export class ObsidianAdapter
       }),
     );
     return entries;
+  }
+
+  /** The notes AGENDA_CANDIDATES matches, in one request; null when the search is unavailable. */
+  private async agendaCandidates(): Promise<NoteRef[] | null> {
+    try {
+      const res = await this.request('/search/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/vnd.olrapi.jsonlogic+json' },
+        body: JSON.stringify(AGENDA_CANDIDATES),
+      });
+      if (!res.ok) return null;
+      const hits = (await res.json()) as unknown;
+      if (!Array.isArray(hits)) return null;
+      return hits.flatMap((h: { filename?: unknown }) =>
+        typeof h?.filename === 'string' && h.filename.endsWith('.md')
+          ? [{ path: h.filename, title: (h.filename.split('/').pop() ?? h.filename).replace(/\.md$/, '') }]
+          : [],
+      );
+    } catch {
+      return null;
+    }
   }
 
   // ── Tag-write tier ──────────────────────────────────────────────────────────

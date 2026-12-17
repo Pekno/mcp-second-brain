@@ -80,7 +80,7 @@ describe('extractAgendaItems', () => {
 // ── adapter implementations over injected fetch ───────────────────────────────
 
 describe('ObsidianAdapter.agenda', () => {
-  it('walks the vault, extracts both formats, reads domain, and skips _Private', async () => {
+  it('without the plugin search: walks the vault, extracts both formats, reads domain, and skips _Private', async () => {
     const files: Record<string, unknown> = {
       '/vault/': { files: ['a.md', 'sub/', '_Private/'] },
       '/vault/sub/': { files: ['b.md'] },
@@ -107,6 +107,41 @@ describe('ObsidianAdapter.agenda', () => {
     const task = entries.find((e) => e.kind === 'task');
     expect(task).toMatchObject({ text: 'peinture', uri: 'sub/b.md', date: '2026-07-12' });
     expect(entries.some((e) => e.uri.startsWith('_Private/'))).toBe(false);
+  });
+});
+
+describe('ObsidianAdapter.agenda with the plugin search', () => {
+  it('reads only the notes one JsonLogic search returns, never walks, and still skips _Private', async () => {
+    const calls: Array<{ path: string; method: string; type?: string; body?: string }> = [];
+    const notes: Record<string, string> = {
+      '/vault/sub/b.md': '---\ndomain: [house]\n---\n\n- [ ] peinture 📅 2026-07-12',
+      '/vault/c.md': '---\nstatus: done\ndue: 2026-07-09\n---\n', // a candidate the extraction still refuses
+      '/vault/_Private/s.md': '---\ndue: 2026-07-07\n---\n',
+    };
+    const fetchImpl: FetchLike = async (url, init) => {
+      const path = decodeURIComponent(new URL(url).pathname);
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      calls.push({ path, method: init?.method ?? 'GET', type: headers['Content-Type'], body: init?.body as string | undefined });
+      if (path === '/search/') {
+        return new Response(JSON.stringify([
+          { filename: 'sub/b.md', result: true }, { filename: 'c.md', result: true },
+          { filename: '_Private/s.md', result: true }, { filename: 'pic.png', result: true },
+        ]));
+      }
+      if (path in notes) return new Response(notes[path]);
+      return new Response('', { status: 404 });
+    };
+    const adapter = new ObsidianAdapter({ baseUrl: 'http://obs:27123', apiKey: 'k', fetchImpl });
+
+    const entries = await adapter.agenda([]);
+
+    expect(entries).toEqual([
+      { kind: 'task', text: 'peinture', date: '2026-07-12', title: 'b', uri: 'sub/b.md', domain: ['house'] },
+    ]);
+    const search = calls[0]!;
+    expect(search).toMatchObject({ path: '/search/', method: 'POST', type: 'application/vnd.olrapi.jsonlogic+json' });
+    expect(JSON.parse(search.body!)).toEqual({ or: expect.arrayContaining([{ in: ['📅', { var: 'content' }] }]) });
+    expect(calls.map((c) => c.path).sort()).toEqual(['/search/', '/vault/c.md', '/vault/sub/b.md']);
   });
 });
 
