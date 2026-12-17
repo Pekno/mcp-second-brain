@@ -209,7 +209,7 @@ export async function reviewPersonas(deps: PersonaDeps): Promise<JobResult> {
         const children = topics.filter((c) => c.sensitivity !== 'high' && c.slug.startsWith(`${t.slug}/`) && !c.slug.slice(t.slug.length + 1).includes('/'));
         const inherited = take(inheritedPersona(d.layered_persona ?? '', persona, d.label));
         const paths = await listed();
-        const titles = take(paths.map((p) => `- ${base(p)}`).join('\n'));
+        const titles = take(paths.map((p) => `- ${p.replace(/\.md$/, '')}`).join('\n'));
         linked ??= await linkedNotes(brain);
         const outside = (linked.get(t.slug) ?? []).filter((n) => !n.path.startsWith(`${folder.replace(/\/+$/, '')}/`));
         const read = new Map<string, { fm: Record<string, unknown>; body: string }>();
@@ -218,7 +218,9 @@ export async function reviewPersonas(deps: PersonaDeps): Promise<JobResult> {
           read.set(p, { fm: n.frontmatter ?? {}, body: n.body ?? '' });
         }
         const learnedPath = `${folder}/${safeTitle(`${d.label} — learned`)}.md`;
-        const isGuide = (p: string): boolean => / — guide$/i.test(base(p));
+        // A guide is whatever note the current persona points to (by path or title), sent right after the learned note.
+        const pointed = new Set([...persona.matchAll(LINK)].map((m) => m[1]!.trim().replace(/\.md$/, '').split('/').pop()!.toLowerCase()));
+        const isGuide = (p: string): boolean => p !== learnedPath && pointed.has(base(p).toLowerCase());
         const rest = paths.filter((p) => p !== learnedPath && !isGuide(p));
         rest.sort((a, b) => noteDate(b, read.get(b)!.fm).localeCompare(noteDate(a, read.get(a)!.fm)));
         const order = [...paths.filter((p) => p === learnedPath), ...paths.filter(isGuide), ...rest];
@@ -232,6 +234,7 @@ export async function reviewPersonas(deps: PersonaDeps): Promise<JobResult> {
           deps.rules.trim(),
           '',
           `Topic: ${d.label}${d.routes_when ? ` — ${d.routes_when}` : ''}`,
+          `Topic folder (a new guide note is filed here): ${folder.replace(/\/+$/, '')}`,
           '',
           `<current_persona length="${persona.length}">`,
           persona,
@@ -245,9 +248,9 @@ export async function reviewPersonas(deps: PersonaDeps): Promise<JobResult> {
           children.length ? children.map((c) => `- ${c.label}${c.routes_when ? ` — ${c.routes_when}` : ''}`).join('\n') : '(none)',
           '</sub_topics>',
           '',
-          '<note_titles>',
+          '<note_paths>',
           titles,
-          '</note_titles>',
+          '</note_paths>',
           '',
           '<linked_notes>',
           outside.length

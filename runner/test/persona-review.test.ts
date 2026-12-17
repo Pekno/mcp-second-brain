@@ -175,6 +175,9 @@ describe('persona-review checks and writes', () => {
     const good = await setup([BIG], notesA(), { persona: 'Lis d\'abord [[Nouveau guide]] et [[inventaire — guide]]', guide: { title: 'Nouveau guide', body: 'b' }, stale: [] });
     expect((await good.run(true)).warnings).toBeUndefined();
     expect(writes(good.calls)).toEqual(['create_note', 'update_topic']);
+    const byPath = await setup([BIG], notesA(), { persona: 'Pour X : lis [[ALPHA/Nouveau guide]] et [[ALPHA/inventaire — guide]]', guide: { title: 'Nouveau guide', body: 'b' }, stale: [] });
+    expect((await byPath.run(true)).warnings).toBeUndefined();
+    expect(writes(byPath.calls)).toEqual(['create_note', 'update_topic']);
   });
 
   it('does not overwrite an existing guide note, and keeps the persona if its link still resolves', async () => {
@@ -362,12 +365,14 @@ describe('persona-review prompt and retry', () => {
 });
 
 describe('persona-review material', () => {
-  it('sends inherited text without the topic\'s own block, titles, learned and guide notes first, then newest notes, within the cap', async () => {
-    const child = T({ slug: 'parent/kid', label: 'Kid', folder: 'Kid', persona: 'Own rule.', layered: '## Parent\nParent rule.\n\n## Kid\nOwn rule.' });
+  it('sends inherited text without the topic\'s own block, paths, learned and guide notes first, then newest notes, within the cap', async () => {
+    // The guide is the note the persona points to, whatever its title.
+    const child = T({ slug: 'parent/kid', label: 'Kid', folder: 'Kid', persona: 'Own rule. Pour X : lis [[Kid/Repères]].', layered: '## Parent\nParent rule.\n\n## Kid\nOwn rule. Pour X : lis [[Kid/Repères]].' });
     const big = 'y'.repeat(20_000);
     const notes = new Map<string, Note>([
       ['Kid/Kid — learned.md', note('LEARNED', { source: 'memory' })],
-      ['Kid/guide — guide.md', note('GUIDEBODY')],
+      ['Kid/Repères.md', note('GUIDEBODY', { created: '2025-01-01' })],
+      ['Kid/unlinked — guide.md', note('NOTPOINTED', { updated: '2026-12-31' })],
       ['Kid/old.md', note(`OLD ${big}`, { created: '2026-01-01' })],
       ['Kid/new.md', note(`NEW ${big}`, { updated: '2026-12-01' })],
       ['Kid/2026-12-10 dated by name.md', note('BYNAME')],
@@ -375,6 +380,9 @@ describe('persona-review material', () => {
     const { run, prompts } = await setup([child], notes, { persona: 'Own rule.', stale: [] });
     await run(false);
     const p = prompts[0]!;
+    expect(p).toContain('Topic folder (a new guide note is filed here): Kid');
+    expect(p.split('<note_paths>')[1]!.split('</note_paths>')[0]).toContain('- Kid/Repères\n');
+    expect(p.indexOf('GUIDEBODY')).toBeLessThan(p.indexOf('NOTPOINTED')); // an old title pattern no longer counts
     expect(p).toContain('Parent rule.');
     expect(p.split('<inherited_personas>')[1]!.split('</inherited_personas>')[0]).not.toContain('Own rule.');
     expect(p.indexOf('LEARNED')).toBeLessThan(p.indexOf('GUIDEBODY'));
