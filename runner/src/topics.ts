@@ -38,7 +38,10 @@ export function topicsBlock(choices: TopicChoice[]): string {
   return choices.length ? choices.map((c) => `- ${c.slug} — ${c.label}${c.routes_when ? `: ${c.routes_when}` : ''}`).join('\n') : '(none)';
 }
 
-/** Claude's picks, checked: unknown (so also high or excluded) and duplicate slugs dropped, at most MAX_RELATED kept. */
+/**
+ * Claude's picks, checked: unknown (so also high or excluded) and duplicate slugs dropped, a topic dropped
+ * when one of its own sub-topics is picked too (the most specific wins), at most MAX_RELATED kept.
+ */
 export function pickTopics(raw: unknown, choices: TopicChoice[]): string[] {
   if (!Array.isArray(raw)) return [];
   const known = new Set(choices.map((c) => c.slug));
@@ -47,5 +50,5 @@ export function pickTopics(raw: unknown, choices: TopicChoice[]): string[] {
     const slug = typeof r === 'string' ? r.trim().replace(/^[`'"]+|[`'",.]+$/g, '').toLowerCase() : '';
     if (known.has(slug) && !out.includes(slug)) out.push(slug);
   }
-  return out.slice(0, MAX_RELATED);
+  return out.filter((s) => !out.some((o) => o.startsWith(`${s}/`))).slice(0, MAX_RELATED);
 }

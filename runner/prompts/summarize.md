@@ -54,7 +54,10 @@ Write plain Markdown with these parts and nothing else:
 - A "## Related topics" section, placed before Tags: one line holding 0 to 2 slugs from the
   list below, comma-separated, for the topics this reel would help someone working in them
   (for instance a recipe reel and a cooking topic). Copy slugs exactly as listed. Write "none"
-  when no topic clearly fits; a weak match is worse than none.
+  when no topic clearly fits; a weak match is worse than none. Topics form a tree (a slug with
+  `/` is a sub-topic): pick the most specific topic that fits, never a topic with its own
+  sub-topic, and a broad top-level topic only when no sub-topic fits AND the reel would directly
+  help that topic's own work (the same general field is not enough).
   Topics: 
 {{topics}}
 
