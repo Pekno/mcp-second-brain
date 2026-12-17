@@ -17,8 +17,8 @@ const base: RunnerStatus = {
   daily: [],
 };
 const runs: RunnerRun[] = [
-  { id: 2, job: 'briefing', at: '2026-06-13T06:00:00Z', ok: true, items: 2, message: 'fait', notes: ['Projects/note.md', 'https://example.com/x', 'javascript:alert(1)'], ms: 4000, tokensIn: 10, tokensOut: 5, costUsd: 0.25 },
-  { id: 1, job: 'briefing', at: '2026-06-12T06:00:00Z', ok: false, items: 0, message: 'boom', notes: [], ms: 100, tokensIn: 0, tokensOut: 0, costUsd: 0 },
+  { id: 2, job: 'briefing', at: '2026-06-13T06:00:00Z', ok: true, items: 2, message: 'fait', notes: ['Projects/note.md', 'https://example.com/x', 'javascript:alert(1)'], notesTotal: 5, ms: 4000, tokensIn: 10, tokensOut: 5, costUsd: 0.25 },
+  { id: 1, job: 'briefing', at: '2026-06-12T06:00:00Z', ok: false, items: 0, message: 'boom', notes: [], notesTotal: 0, ms: 100, tokensIn: 0, tokensOut: 0, costUsd: 0 },
 ];
 const me = (o: Partial<Me> = {}): Me => ({ unscoped: true, runner: true, scope: null, ...o });
 
@@ -53,6 +53,7 @@ describe('Jobs screen', () => {
     expect(screen.getByText('https://example.com/x').closest('a')?.getAttribute('href')).toBe('https://example.com/x');
     expect(screen.getByText('javascript:alert(1)').closest('a')).toBeNull();
     expect(screen.getByText('boom')).toBeTruthy();
+    expect(screen.getByText('+2 autres')).toBeTruthy();
     expect(container.querySelector('#claude-account')).toBeTruthy();
     expect(container.querySelector('#instagram-account')).toBeTruthy();
   });
@@ -88,15 +89,79 @@ describe('Jobs screen', () => {
     expect(calls.filter((c) => c.path === '/ui/runner/status.json').length).toBe(seen); // polling stopped
   });
 
+  it('never overlaps requests when the runner is slow', async () => {
+    let inFlight = 0;
+    let max = 0;
+    let n = 0;
+    vi.stubGlobal('fetch', async (path: string) => {
+      if (path === '/ui/runner/runs.json') return new Response(JSON.stringify({ runs }));
+      inFlight++;
+      max = Math.max(max, inFlight);
+      await new Promise((r) => setTimeout(r, 60));
+      inFlight--;
+      return new Response(JSON.stringify({ ...base, jobs: [job({ running: ++n < 4 })] }));
+    });
+    render(<JobsScreen me={me()} pollMs={5} />);
+    await waitFor(() => expect(n).toBeGreaterThanOrEqual(4), { timeout: 2000 });
+    expect(max).toBe(1);
+  });
+
+  it('ignores a stale response that lands after a newer one', async () => {
+    let n = 0;
+    const two = { ...base, jobs: [job({ id: 'a', description: 'INIT' }), job({ id: 'b', description: 'INIT-B' })] };
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      if (init?.method === 'POST') return new Response('{"started":true}', { status: 202 });
+      if (path === '/ui/runner/runs.json') return new Response(JSON.stringify({ runs }));
+      const call = ++n;
+      if (call === 1) return new Response(JSON.stringify(two));
+      if (call === 2) {
+        await new Promise((r) => setTimeout(r, 120)); // older request, answers last
+        return new Response(JSON.stringify({ ...two, jobs: [job({ id: 'a', description: 'STALE' })] }));
+      }
+      return new Response(JSON.stringify({ ...two, jobs: [job({ id: 'a', description: 'FRESH' })] }));
+    });
+    render(<JobsScreen me={me()} />);
+    fireEvent.click(await screen.findByLabelText('Lancer a'));
+    await waitFor(() => expect(n).toBe(2));
+    fireEvent.click(screen.getByLabelText('Lancer b'));
+    expect(await screen.findByText('FRESH')).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 250));
+    expect(screen.queryByText('STALE')).toBeNull();
+    expect(screen.getByText('FRESH')).toBeTruthy();
+  });
+
+  it('stops polling on unmount', async () => {
+    const calls = stub({ '/ui/runner/status.json': () => ({ body: { ...base, jobs: [job({ running: true })] } }) });
+    const { unmount } = render(<JobsScreen me={me()} pollMs={10} />);
+    await screen.findByLabelText('Lancer briefing');
+    unmount();
+    await new Promise((r) => setTimeout(r, 30));
+    const seen = calls.length;
+    await new Promise((r) => setTimeout(r, 100));
+    expect(calls.length).toBe(seen);
+  });
+
   it('an -apply job asks for confirmation in-app before posting', async () => {
     const calls = stub({ '/ui/runner/jobs/memory-consolidate-apply/run': () => ({ status: 202, body: { started: true } }) });
     render(<JobsScreen me={me()} />);
-    fireEvent.click(await screen.findByLabelText('Lancer memory-consolidate-apply'));
+    const opener = await screen.findByLabelText('Lancer memory-consolidate-apply');
+    opener.focus();
+    fireEvent.click(opener);
     const dialog = screen.getByRole('dialog');
     expect(dialog.textContent).toMatch(/écrit dans le coffre/);
     expect(posts(calls)).toHaveLength(0);
+    expect(document.activeElement?.textContent).toBe('Annuler'); // safe default
+    fireEvent.keyDown(window, { key: 'Tab' }); // from Annuler to Lancer
+    const confirmBtn = within(dialog).getByRole('button', { name: 'Lancer' });
+    confirmBtn.focus();
+    fireEvent.keyDown(window, { key: 'Tab' }); // wraps
+    expect(document.activeElement?.textContent).toBe('Annuler');
+    fireEvent.keyDown(window, { key: 'Tab', shiftKey: true }); // wraps back
+    expect(document.activeElement).toBe(confirmBtn);
+    within(dialog).getByText('Annuler').focus();
     fireEvent.click(screen.getByText('Annuler'));
     expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(opener); // focus returns to the opener
     expect(posts(calls)).toHaveLength(0);
     fireEvent.click(screen.getByLabelText('Lancer memory-consolidate-apply'));
     fireEvent.click(screen.getByRole('button', { name: 'Lancer' }));
@@ -153,6 +218,7 @@ describe('Claude account', () => {
     fireEvent.submit(field.closest('form')!);
     expect(field.value).toBe('');
     expect((await screen.findByText('Token invalide')).getAttribute('role')).toBe('alert');
+    expect(posts(calls).find((c) => c.path.endsWith('claude/token'))!.init!.body).toBe(JSON.stringify({ token: 'sk-ant-oat01-zzz' }));
     fireEvent.click(screen.getByText('Se déconnecter'));
     expect(screen.getByRole('dialog')).toBeTruthy();
     expect(posts(calls).some((c) => c.path.endsWith('signout'))).toBe(false);
@@ -180,10 +246,11 @@ describe('Instagram account', () => {
     expect(code.type).toBe('password');
     const login = posts(calls).find((c) => c.path === '/ui/runner/auth/ig/login')!;
     expect(login.init!.body).toBe(JSON.stringify({ username: 'moi', password: 'hunter2' }));
+    expect(login.path).toBe('/ui/runner/auth/ig/login');
     fireEvent.change(code, { target: { value: '123456' } });
     fireEvent.click(screen.getByText('Valider'));
     expect(code.value).toBe('');
-    await waitFor(() => expect(posts(calls).some((c) => c.path === '/ui/runner/auth/ig/code')).toBe(true));
+    await waitFor(() => expect(posts(calls).find((c) => c.path === '/ui/runner/auth/ig/code')?.init?.body).toBe(JSON.stringify({ code: '123456' })));
     await waitFor(() => expect(screen.queryByLabelText(/Double authentification/)).toBeNull());
   });
 
@@ -199,7 +266,7 @@ describe('Instagram account', () => {
 
   it('cookie fallback posts the sessionid; "Oublier" only after confirmation', async () => {
     const calls = stub(
-      { '/ui/runner/auth/ig/login': () => ({ body: { status: 'ok', username: 'me' } }), '/ui/runner/auth/ig/forget': () => ({ body: { ok: true } }) },
+      { '/ui/runner/auth/ig/check': () => ({ body: { ok: true } }), '/ui/runner/auth/ig/login': () => ({ body: { status: 'ok', username: 'me' } }), '/ui/runner/auth/ig/forget': () => ({ body: { ok: true } }) },
       { ...base, instagram: { ok: true, username: 'me', checkedAt: null } },
     );
     render(<JobsScreen me={me()} />);
@@ -209,11 +276,13 @@ describe('Instagram account', () => {
     fireEvent.submit(cookie.closest('form')!);
     expect(cookie.value).toBe('');
     await waitFor(() => expect(posts(calls).find((c) => c.path.endsWith('ig/login'))?.init?.body).toBe(JSON.stringify({ sessionid: 'sid123' })));
+    fireEvent.click(screen.getByText('Vérifier maintenant'));
+    await waitFor(() => expect(posts(calls).some((c) => c.path === '/ui/runner/auth/ig/check')).toBe(true));
     fireEvent.click(screen.getByText('Oublier la session'));
     expect(screen.getByRole('dialog')).toBeTruthy();
     expect(posts(calls).some((c) => c.path.endsWith('forget'))).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Oublier' }));
-    await waitFor(() => expect(posts(calls).some((c) => c.path.endsWith('forget'))).toBe(true));
+    await waitFor(() => expect(posts(calls).some((c) => c.path === '/ui/runner/auth/ig/forget')).toBe(true));
   });
 });
 

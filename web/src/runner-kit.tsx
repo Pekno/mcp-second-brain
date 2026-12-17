@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import type { RunnerStatus } from './api';
 
 // Formatting and small widgets shared by the Status and Jobs screens.
@@ -37,18 +37,37 @@ export function jobState(j: RunnerStatus['jobs'][number]): { tone: Tone; text: s
 
 /** In-app confirmation (no window.confirm). Escape or "Annuler" closes. */
 export function Confirm({ title, children, confirmLabel, onConfirm, onCancel }: { title: string; children: ReactNode; confirmLabel: string; onConfirm: () => void; onCancel: () => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const latestCancel = useRef(onCancel);
+  latestCancel.current = onCancel;
   useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && onCancel();
+    const opener = document.activeElement as HTMLElement | null;
+    cancelRef.current?.focus(); // the safe default for a write
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') return latestCancel.current();
+      if (e.key !== 'Tab') return;
+      const f = [...(box.current?.querySelectorAll<HTMLElement>('button, [href], input, [tabindex]:not([tabindex="-1"])') ?? [])];
+      const first = f[0];
+      const last = f[f.length - 1];
+      if (!first || !last) return;
+      if (e.shiftKey && document.activeElement === first) (e.preventDefault(), last.focus());
+      else if (!e.shiftKey && document.activeElement === last) (e.preventDefault(), first.focus());
+      else if (!box.current?.contains(document.activeElement)) (e.preventDefault(), first.focus());
+    };
     window.addEventListener('keydown', key);
-    return () => window.removeEventListener('keydown', key);
-  }, [onCancel]);
+    return () => {
+      window.removeEventListener('keydown', key);
+      opener?.focus?.();
+    };
+  }, []);
   return (
     <div className="fixed inset-0 z-40 grid place-items-center bg-black/40 p-4">
-      <div role="dialog" aria-modal="true" aria-label={title} className="glass-card w-full max-w-md space-y-4 p-6">
+      <div ref={box} role="dialog" aria-modal="true" aria-label={title} className="glass-card w-full max-w-md space-y-4 p-6">
         <h2 className="text-lg">{title}</h2>
         <div className="text-sm text-muted">{children}</div>
         <div className="flex justify-end gap-2">
-          <button type="button" onClick={onCancel} className="rounded-full border border-border px-4 py-1.5 text-sm hover:text-accent">Annuler</button>
+          <button type="button" ref={cancelRef} onClick={onCancel} className="rounded-full border border-border px-4 py-1.5 text-sm hover:text-accent">Annuler</button>
           <button type="button" onClick={onConfirm} className="rounded-full bg-accent px-4 py-1.5 text-sm text-accent-fg">{confirmLabel}</button>
         </div>
       </div>

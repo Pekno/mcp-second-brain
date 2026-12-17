@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { action, reloadForSignIn, safeHttpUrl, type Me, type RunnerRun, type RunnerStatus } from '../api';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ActionError, action, reloadForSignIn, safeHttpUrl, type Me, type RunnerRun, type RunnerStatus } from '../api';
 import { Loading } from '../Loading';
 import { Card, Stagger, Title } from '../motion-kit';
 import { Confirm, Dot, jobState, minutes, nf, tokensText, when } from '../runner-kit';
@@ -88,6 +88,7 @@ function RunsCard({ runs }: { runs: RunnerRun[] | null }) {
               </div>
               {r.message && <p className={`mt-0.5 text-xs break-words ${r.ok ? 'text-muted' : 'text-danger'}`}>{r.message}</p>}
               {r.notes.length > 0 && <NoteList notes={r.notes} />}
+              {r.notesTotal > r.notes.length && <p className="mt-0.5 text-xs text-muted">+{r.notesTotal - r.notes.length} autres</p>}
             </li>
           ))}
         </ul>
@@ -105,14 +106,25 @@ export function JobsScreen({ me = null, meFailed = false, pollMs = 3000 }: { me?
   const [jobError, setJobError] = useState<{ id: string; message: string } | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
 
-  const refresh = useCallback(async () => {
+  // Only the newest request may write state: an older (slow) response is dropped.
+  const seq = useRef(0);
+  const failures = useRef(0);
+  const refresh = useCallback(async (): Promise<boolean> => {
+    const mine = ++seq.current;
     try {
       const [s, r] = await Promise.all([getJson<RunnerStatus>(`${RUNNER}/status.json`), getJson<{ runs: RunnerRun[] }>(`${RUNNER}/runs.json`)]);
+      if (mine !== seq.current) return true;
+      failures.current = 0;
       setStatus(s);
       setRuns(r.runs);
       setError(null);
+      return true;
     } catch (e) {
-      setError((e as Error).message);
+      if (mine === seq.current) {
+        failures.current++;
+        setError((e as Error).message);
+      }
+      return false;
     }
   }, []);
 
@@ -122,10 +134,22 @@ export function JobsScreen({ me = null, meFailed = false, pollMs = 3000 }: { me?
 
   // Poll while any job runs; the interval disappears as soon as none does.
   const anyRunning = status?.jobs.some((j) => j.running) === true;
+  // Chained timeout: the next poll is scheduled only once the previous one settled; errors back off to 30 s.
   useEffect(() => {
     if (!anyRunning) return;
-    const t = setInterval(() => void refresh(), pollMs);
-    return () => clearInterval(t);
+    let live = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = async () => {
+      await refresh();
+      if (!live) return;
+      const delay = Math.min(pollMs * 2 ** Math.min(failures.current, 10), Math.max(pollMs, 30_000));
+      timer = setTimeout(() => void tick(), delay);
+    };
+    timer = setTimeout(() => void tick(), pollMs);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
   }, [anyRunning, pollMs, refresh]);
 
   // Deep links from the Status page (#claude-account / #instagram-account).
@@ -142,7 +166,7 @@ export function JobsScreen({ me = null, meFailed = false, pollMs = 3000 }: { me?
       await action(`${RUNNER}/jobs/${encodeURIComponent(id)}/run`);
     } catch (e) {
       // 409 answers {started:false}: the runner refused (already running).
-      setJobError({ id, message: /409/.test((e as Error).message) ? 'Ce job est déjà en cours.' : (e as Error).message });
+      setJobError({ id, message: e instanceof ActionError && e.status === 409 ? 'Ce job est déjà en cours.' : (e as Error).message });
     } finally {
       setStarting(null);
       await refresh();

@@ -194,10 +194,19 @@ export interface RunnerRun {
   items: number;
   message: string;
   notes: string[];
+  /** Real count; `notes` is capped by the runner. */
+  notesTotal: number;
   ms: number;
   tokensIn: number;
   tokensOut: number;
   costUsd: number;
+}
+
+/** A refused action: carries the HTTP status so callers branch on it, not on the message. */
+export class ActionError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
 }
 
 /**
@@ -215,7 +224,7 @@ export async function action<T = Record<string, unknown>>(path: string, body: Re
   const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (!res.ok) {
     const msg = json.error ?? json.message;
-    throw new Error(typeof msg === 'string' && msg ? msg : `${path}: ${res.status}`);
+    throw new ActionError(typeof msg === 'string' && msg ? msg : `${path}: ${res.status}`, res.status);
   }
   return json as T;
 }
