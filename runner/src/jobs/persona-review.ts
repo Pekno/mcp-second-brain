@@ -27,6 +27,8 @@ export const PERSONA_MAX = 1200;
 export const MATERIAL_MAX = 30_000;
 export const REVIEW_AFTER_DAYS = 180;
 export const GUIDE_MAX = 20_000;
+const PERSONA_RETRY = 1_100;
+const MIN_NOTE_QUOTE = 20;
 
 const answerSchema = z.object({
   persona: z.string(),
@@ -174,6 +176,7 @@ export async function reviewPersonas(deps: PersonaDeps): Promise<JobResult> {
           left -= out.length;
           return out;
         };
+        const children = topics.filter((c) => c.sensitivity !== 'high' && c.slug.startsWith(`${t.slug}/`) && !c.slug.slice(t.slug.length + 1).includes('/'));
         const inherited = take(inheritedPersona(d.layered_persona ?? '', persona, d.label));
         const paths = await listed();
         const titles = take(paths.map((p) => `- ${base(p)}`).join('\n'));
@@ -206,6 +209,10 @@ export async function reviewPersonas(deps: PersonaDeps): Promise<JobResult> {
           inherited || '(none)',
           '</inherited_personas>',
           '',
+          '<sub_topics>',
+          children.length ? children.map((c) => `- ${c.label}${c.routes_when ? ` — ${c.routes_when}` : ''}`).join('\n') : '(none)',
+          '</sub_topics>',
+          '',
           '<note_titles>',
           titles,
           '</note_titles>',
@@ -214,7 +221,18 @@ export async function reviewPersonas(deps: PersonaDeps): Promise<JobResult> {
           ...[...material].map(([p, text]) => `<note path=${JSON.stringify(p)}>\n${text}\n</note>`),
         ].join('\n');
 
-        const parsed = answerSchema.safeParse(firstJsonObject(await deps.claude(prompt)));
+        let parsed = answerSchema.safeParse(firstJsonObject(await deps.claude(prompt)));
+        if (parsed.success && parsed.data.persona.trim().length > PERSONA_MAX) {
+          // One retry, dry run only: the model treats the cap as a target.
+          const n = parsed.data.persona.trim().length;
+          parsed = answerSchema.safeParse(
+            firstJsonObject(
+              await deps.claude(
+                `${prompt}\n\nYour previous answer proposed a persona of ${n} characters, over the limit of ${PERSONA_MAX}. Answer again with the same JSON object, with a persona under ${PERSONA_RETRY} characters: fewer, shorter rules. Previous persona, for reference:\n${parsed.data.persona}`,
+              ),
+            ),
+          );
+        }
         if (!parsed.success) {
           warnings.push(`${t.slug}: Claude's answer was not valid persona JSON, skipped`);
           continue;
@@ -233,7 +251,8 @@ export async function reviewPersonas(deps: PersonaDeps): Promise<JobResult> {
         const dropped: string[] = [];
         for (const s of parsed.data.stale) {
           const text = material.get(s.path);
-          if (!norm(s.persona_quote) || !norm(persona).includes(norm(s.persona_quote))) dropped.push(`persona quote not found: ${JSON.stringify(s)}`);
+          if (norm(s.note_quote).length < MIN_NOTE_QUOTE || norm(s.note_quote) === norm(s.persona_quote)) dropped.push(`note quote too weak (under ${MIN_NOTE_QUOTE} characters or the persona's own words): ${JSON.stringify(s)}`);
+          else if (!norm(s.persona_quote) || !norm(persona).includes(norm(s.persona_quote))) dropped.push(`persona quote not found: ${JSON.stringify(s)}`);
           else if (text === undefined) dropped.push(`path not in this run's material: ${JSON.stringify(s)}`);
           else if (!norm(s.note_quote) || !norm(text).includes(norm(s.note_quote))) dropped.push(`note quote not found: ${JSON.stringify(s)}`);
           else verified.push(s);
@@ -262,7 +281,7 @@ export async function reviewPersonas(deps: PersonaDeps): Promise<JobResult> {
             v.persona,
             '',
             '## Guide note',
-            proposal.guide ? `# ${proposal.guide.title}\n\n${proposal.guide.body}` : '(none)',
+            proposal.guide ? (proposal.guide.body.startsWith('# ') ? proposal.guide.body : `# ${proposal.guide.title}\n\n${proposal.guide.body}`) : '(none)',
             '',
             '## Stale entries (verified)',
             ...(verified.length ? verified.map((x) => `- "${x.persona_quote}" ⇄ ${x.path}: "${x.note_quote}"`) : ['(none)']),

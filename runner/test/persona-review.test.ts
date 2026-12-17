@@ -81,7 +81,7 @@ async function setup(
       stateDir,
       today,
       apply,
-      claude: async (p) => (prompts.push(p), typeof answer === 'string' ? answer : reply(answer)),
+      claude: async (p) => (prompts.push(p), typeof answer === 'string' ? answer : reply(Array.isArray(answer) ? answer[Math.min(prompts.length, answer.length) - 1] : answer)),
       push: async (b) => void pushes.push(b),
     });
   // run(true) = the dry run, then the apply (warnings of both, dry first)
@@ -168,12 +168,18 @@ describe('persona-review checks and writes', () => {
 
   it('drops stale entries whose quotes do not verify', async () => {
     const stale = [
-      { persona_quote: 'Toujours citer la source', path: 'ALPHA/2026-01-05 recette.md', note_quote: 'bébé est prévu' },
-      { persona_quote: 'phrase inventée', path: 'ALPHA/2026-01-05 recette.md', note_quote: 'bébé est prévu' },
-      { persona_quote: 'Toujours citer la source', path: 'ALPHA/2026-01-05 recette.md', note_quote: 'texte absent' },
-      { persona_quote: 'Toujours citer la source', path: 'OTHER/x.md', note_quote: 'bébé' },
+      { persona_quote: 'Toujours citer la source', path: 'ALPHA/2026-01-05 recette.md', note_quote: 'Le bébé est prévu septembre' },
+      { persona_quote: 'phrase inventée', path: 'ALPHA/2026-01-05 recette.md', note_quote: 'Le bébé est prévu septembre' },
+      { persona_quote: 'Toujours citer la source', path: 'ALPHA/2026-01-05 recette.md', note_quote: 'un texte qui est absent de la note' },
+      { persona_quote: 'Toujours citer la source', path: 'OTHER/x.md', note_quote: 'Le bébé est prévu septembre' },
     ];
-    const { run, stateDir } = await setup([A], notesA(), { persona: 'Nouvelle règle.', stale });
+    stale.push(
+      { persona_quote: 'Toujours citer la source', path: 'ALPHA/2026-01-05 recette.md', note_quote: 'bébé est prévu' }, // under 20 chars
+      { persona_quote: 'Toujours citer la source', path: 'ALPHA/lien.md', note_quote: 'Toujours citer la source' }, // the persona's own words
+    );
+    const notes = notesA();
+    notes.set('ALPHA/lien.md', note('Toujours citer la source'));
+    const { run, stateDir } = await setup([A], notes, { persona: 'Nouvelle règle.', stale });
     await run(false);
     const dry = await fs.readFile(path.join(stateDir, 'persona-review-dry', 'alpha.md'), 'utf8');
     expect(dry).toContain('stale 1');
@@ -181,6 +187,7 @@ describe('persona-review checks and writes', () => {
     expect(dry).toMatch(/persona quote not found/);
     expect(dry).toMatch(/note quote not found/);
     expect(dry).toMatch(/path not in this run's material/);
+    expect(dry.match(/note quote too weak/g)).toHaveLength(2);
   });
 
   it('the dry run makes no write, leaves the state untouched and sends nothing; it records both lengths', async () => {
@@ -294,6 +301,45 @@ describe('persona-review proposal file', () => {
     const good = await setup([A], notes, { persona: 'Voir https://ok.example/doc.', stale: [] });
     expect((await good.run(true)).warnings).toBeUndefined();
     expect(writes(good.calls)).toEqual(['update_topic']);
+  });
+});
+
+describe('persona-review prompt and retry', () => {
+  it('a proposal over 1,200 characters gets ONE retry; the stored proposal is the retry output; still too long = skipped', async () => {
+    const short = 'Règle courte.';
+    const ok = await setup([A], notesA(), [{ persona: 'x'.repeat(PERSONA_MAX + 50), stale: [] }, { persona: short, stale: [] }]);
+    const r = await ok.go(false);
+    expect(ok.prompts).toHaveLength(2);
+    expect(ok.prompts[1]).toMatch(/1250 characters.*under 1100 characters/s);
+    expect(r.warnings).toBeUndefined();
+    const prop = JSON.parse(await fs.readFile(path.join(ok.stateDir, 'persona-review-dry', 'alpha.json'), 'utf8'));
+    expect(prop.persona).toBe(short);
+    const bad = await setup([A], notesA(), { persona: 'x'.repeat(PERSONA_MAX + 50), stale: [] });
+    const b = await bad.go(false);
+    expect(bad.prompts).toHaveLength(2);
+    expect(b.warnings?.[0]).toMatch(/max 1200/);
+  });
+
+  it('the direct sub-topics (label and routes_when) are in the prompt, grandchildren and high ones are not', async () => {
+    const topics = [
+      T({ slug: 'alpha' }),
+      T({ slug: 'alpha/kid', label: 'KidLabel' }),
+      T({ slug: 'alpha/kid/grand', label: 'GrandLabel' }),
+      T({ slug: 'alpha/vault', label: 'VaultLabel', sensitivity: 'high' }),
+    ];
+    const { run, prompts } = await setup(topics, new Map(), { persona: 'ok', stale: [] });
+    await run(false);
+    const sub = prompts[0]!.split('<sub_topics>')[1]!.split('</sub_topics>')[0]!;
+    expect(sub).toContain('KidLabel — routes');
+    expect(sub).not.toContain('GrandLabel');
+    expect(sub).not.toContain('VaultLabel');
+  });
+
+  it('the dry-run file prints the guide body only, when it already starts with an H1', async () => {
+    const { run, stateDir } = await setup([A], notesA(), { persona: 'Lis [[G]].', guide: { title: 'G', body: '# G\n\ncorps' }, stale: [] });
+    await run(false);
+    const dry = await fs.readFile(path.join(stateDir, 'persona-review-dry', 'alpha.md'), 'utf8');
+    expect(dry.match(/^# G$/gm)).toHaveLength(1);
   });
 });
 
