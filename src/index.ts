@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { loadConfig } from './config.js';
-import { parseScopeRoots, scopeContext } from './context.js';
-import { buildContext, createServer } from './server.js';
+import { loadConfig } from './brain/config.js';
+import { parseScopeRoots, scopeContext } from './brain/context.js';
+import { buildContext, createServer } from './mcp/server.js';
 import { startHttpServer } from './http.js';
-import { startScheduler } from './scheduler.js';
-import { log } from './logging.js';
+import { startScheduler, startReconcileScheduler } from './brain/scheduler.js';
+import { log } from './brain/logging.js';
 
 async function main(): Promise<void> {
   const loaded = loadConfig();
@@ -13,6 +13,7 @@ async function main(): Promise<void> {
   // Topics are created only through the agent (`create_topic`); their Obsidian folders are created
   // lazily by the first note written into them. No startup seeding.
   startScheduler(ctx); // daily ntfy digest — no-op unless NTFY_URL is set
+  startReconcileScheduler(ctx); // nightly vault index reconcile — no-op unless MEMORY_SEARCH
 
   if (loaded.config.MCP_TRANSPORT === 'stdio') {
     // TOPIC_SCOPE turns this connection into a managed view; the scheduler above keeps the

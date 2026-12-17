@@ -4,6 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { log } from './log.js';
 import type { RunnerConfig } from './config.js';
 
@@ -22,8 +23,8 @@ const execFileP = promisify(execFile);
  *   tools, not a documented Anthropic API — if it breaks, the escape hatch is pasting a
  *   token from `claude setup-token` run on any machine (see saveManualToken).
  *
- * Billing stays on the subscription: ANTHROPIC_API_KEY is stripped from the child env, and
- * `--bare` is never used (bare mode skips OAuth-token auth entirely).
+ * Billing stays on the subscription: ANTHROPIC_API_KEY never reaches the child (its env is an
+ * allow-list, see childEnv), and `--bare` is never used (bare mode skips OAuth-token auth entirely).
  */
 
 const OAUTH_CLIENT_ID = '9d1c250a-e61b-44d9-88ed-5944d1962f5e';
@@ -168,10 +169,52 @@ export class ClaudeAuth {
 export interface RunClaudeOptions {
   /** Path to an MCP config JSON — with --strict-mcp-config, ONLY these servers load. */
   mcpConfigPath?: string;
-  /** e.g. "mcp__brain__*" — headless runs need explicit tool permission. */
+  /** Tools the run may call without a prompt, e.g. "mcp__brain__get_note" — a headless run refuses any other MCP tool. */
   allowedTools?: string;
   /** Working directory for file-writing runs (default: neutral homedir, no CLAUDE.md discovery). */
   cwd?: string;
+  /** Built-in tools the run keeps, e.g. "Read,Write". Default: none — a text-in/text-out call. */
+  tools?: string;
+  /** Confine the file tools to `cwd` (CLI `--restricted`) — for a run that works in a directory. */
+  restricted?: boolean;
+}
+
+/**
+ * The CLI argument list. Least privilege by default: `--tools ""` unless the caller names tools,
+ * because a bare headless run keeps the read-only built-ins (Read/Glob/Grep) — text injected
+ * through a reel caption or a fetched page could then read the token files on the state volume.
+ * Exported so tests pin each run's tool surface. Flags verified on CLI 2.1.326 (the pinned version).
+ */
+export function claudeArgs(prompt: string, model: string, opts: RunClaudeOptions = {}): string[] {
+  const args = [
+    '-p', prompt,
+    '--output-format', 'json',
+    '--setting-sources', '',
+    '--strict-mcp-config',
+    '--disable-slash-commands',
+    '--tools', opts.tools ?? '',
+  ];
+  if (opts.restricted) args.push('--restricted');
+  if (model) args.push('--model', model);
+  if (opts.mcpConfigPath) args.push('--mcp-config', opts.mcpConfigPath);
+  if (opts.allowedTools) args.push('--allowedTools', opts.allowedTools);
+  return args;
+}
+
+/**
+ * The child's WHOLE environment: OS basics plus the Claude token. An allow-list, because the
+ * runner's own env holds the vault API key and the /mcp client secret, which no agent run needs.
+ * It also keeps ANTHROPIC_API_KEY out — subscription billing, never the paid API.
+ * shortcut: Linux names only (the runner ships as a container); add SystemRoot/USERPROFILE/APPDATA
+ *   if it ever has to spawn the CLI on Windows.
+ */
+const CHILD_ENV_KEYS = ['PATH', 'HOME', 'USER', 'LANG', 'LC_ALL', 'TZ', 'TMPDIR', 'TERM'];
+export function childEnv(token: string, parent: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { CLAUDE_CODE_OAUTH_TOKEN: token };
+  for (const key of CHILD_ENV_KEYS) {
+    if (parent[key] !== undefined) env[key] = parent[key];
+  }
+  return env;
 }
 
 type BrainMcpConfig = Pick<
@@ -231,8 +274,12 @@ export async function brainMcpToken(cfg: BrainMcpConfig, fetchImpl: typeof fetch
 }
 
 /** Write the brain /mcp client config (holds the bearer, like the other credentials on the state volume); returns its path. */
-export async function writeBrainMcpConfig(cfg: BrainMcpConfig, fetchImpl: typeof fetch = fetch): Promise<string> {
-  const token = await brainMcpToken(cfg, fetchImpl);
+export async function writeBrainMcpConfig(
+  cfg: BrainMcpConfig,
+  fetchImpl: typeof fetch = fetch,
+  mintedToken?: string,
+): Promise<string> {
+  const token = mintedToken ?? (await brainMcpToken(cfg, fetchImpl));
   const mcpConfigPath = path.join(cfg.STATE_DIR, 'brain-mcp.json');
   await fs.writeFile(
     mcpConfigPath,
@@ -250,6 +297,68 @@ export async function writeBrainMcpConfig(cfg: BrainMcpConfig, fetchImpl: typeof
   return mcpConfigPath;
 }
 
+/** What a run spent. `costUsd` is the CLI's API-list-price estimate: notional on a subscription. */
+export interface ClaudeUsage {
+  calls: number;
+  turns: number;
+  tokensIn: number;
+  tokensOut: number;
+  costUsd: number;
+}
+
+export const emptyUsage = (): ClaudeUsage => ({ calls: 0, turns: 0, tokensIn: 0, tokensOut: 0, costUsd: 0 });
+
+/**
+ * Usage meters, nested: a job run holds one, a reel inside it another, and every claude call adds
+ * to all of them. Async-scoped so no job signature has to carry a meter through.
+ */
+const meters = new AsyncLocalStorage<ClaudeUsage[]>();
+
+/** Run `fn` with `usage` collecting every claude call inside it — filled in even when `fn` throws. */
+export function withUsage<T>(usage: ClaudeUsage, fn: () => Promise<T>): Promise<T> {
+  return meters.run([...(meters.getStore() ?? []), usage], fn);
+}
+
+/** Add one call's usage to every meter open around the caller. Exported for tests. */
+export function addUsage(u: ClaudeUsage): void {
+  for (const m of meters.getStore() ?? []) {
+    m.calls += u.calls;
+    m.turns += u.turns;
+    m.tokensIn += u.tokensIn;
+    m.tokensOut += u.tokensOut;
+    m.costUsd += u.costUsd;
+  }
+}
+
+const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+
+/**
+ * The CLI's `--output-format json` result (fields checked on 2.1.326): `result` is the final text,
+ * `is_error` flags a failed run, `modelUsage` has per-model tokens (helper models included, which
+ * `usage` leaves out). Not JSON, or another shape: the whole stdout is the text, with no usage —
+ * so a CLI that changes its output degrades to the old text mode instead of failing every run.
+ */
+export function parseClaudeOutput(stdout: string): { text: string; isError: boolean; usage?: ClaudeUsage } {
+  let j: Record<string, unknown>;
+  try {
+    j = JSON.parse(stdout) as Record<string, unknown>;
+  } catch {
+    return { text: stdout.trim(), isError: false };
+  }
+  if (!j || typeof j !== 'object' || j.type !== 'result') return { text: stdout.trim(), isError: false };
+  const models = Object.values((j.modelUsage ?? {}) as Record<string, Record<string, unknown>>);
+  const u = (j.usage ?? {}) as Record<string, unknown>;
+  const tokensIn = models.length
+    ? models.reduce((n, m) => n + num(m.inputTokens) + num(m.cacheReadInputTokens) + num(m.cacheCreationInputTokens), 0)
+    : num(u.input_tokens) + num(u.cache_read_input_tokens) + num(u.cache_creation_input_tokens);
+  const tokensOut = models.length ? models.reduce((n, m) => n + num(m.outputTokens), 0) : num(u.output_tokens);
+  return {
+    text: typeof j.result === 'string' ? j.result.trim() : '',
+    isError: j.is_error === true,
+    usage: { calls: 1, turns: num(j.num_turns), tokensIn, tokensOut, costUsd: num(j.total_cost_usd) },
+  };
+}
+
 /**
  * What actually went wrong, from a failed execFile. Both streams are included on purpose: the CLI
  * puts usage limits and auth failures on STDOUT, while STDERR carries benign warnings — so
@@ -264,7 +373,9 @@ export function describeClaudeFailure(
     : err.code !== undefined
       ? `exit ${err.code}`
       : '';
-  const detail = [status, err.stdout?.trim(), err.stderr?.trim()].filter(Boolean).join(' · ');
+  // A JSON stdout ends with the cause in `result`, past any useful truncation point: lift it out.
+  const out = err.stdout ? parseClaudeOutput(err.stdout).text : '';
+  const detail = [status, out, err.stderr?.trim()].filter(Boolean).join(' · ');
   return `claude failed: ${(detail || err.message).slice(0, 500)}`;
 }
 
@@ -278,19 +389,8 @@ export async function runClaude(
   const token = await auth.validToken();
   if (!token) throw new Error('Not signed in to Claude — open the dashboard and sign in.');
 
-  const args = [
-    '-p', prompt,
-    '--output-format', 'text',
-    '--setting-sources', '',
-    '--strict-mcp-config',
-    '--disable-slash-commands',
-  ];
-  if (cfg.CLAUDE_MODEL) args.push('--model', cfg.CLAUDE_MODEL);
-  if (opts.mcpConfigPath) args.push('--mcp-config', opts.mcpConfigPath);
-  if (opts.allowedTools) args.push('--allowedTools', opts.allowedTools);
-
-  const env: NodeJS.ProcessEnv = { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: token };
-  delete env.ANTHROPIC_API_KEY; // subscription billing, never the paid API
+  const args = claudeArgs(prompt, cfg.CLAUDE_MODEL, opts);
+  const env = childEnv(token);
 
   let lastErr = '';
   for (let attempt = 1; attempt <= cfg.CLAUDE_ATTEMPTS; attempt++) {
@@ -306,11 +406,16 @@ export async function runClaude(
       // CLI to wait 3s and warn about it on every single run.
       run.child.stdin?.end();
       const { stdout } = await run;
-      const out = stdout.trim();
-      if (out) return out;
-      lastErr = 'claude exited 0 with empty output';
+      const out = parseClaudeOutput(stdout);
+      if (out.usage) addUsage(out.usage);
+      if (out.isError) lastErr = `claude reported an error: ${out.text.slice(0, 500)}`;
+      else if (out.text) return out.text;
+      else lastErr = 'claude exited 0 with empty output';
     } catch (e) {
-      lastErr = describeClaudeFailure(e as Parameters<typeof describeClaudeFailure>[0], timeoutMs);
+      const err = e as Parameters<typeof describeClaudeFailure>[0];
+      const spent = err.stdout ? parseClaudeOutput(err.stdout).usage : undefined;
+      if (spent) addUsage(spent);
+      lastErr = describeClaudeFailure(err, timeoutMs);
     }
     if (attempt < cfg.CLAUDE_ATTEMPTS) {
       const backoffMs = cfg.CLAUDE_BACKOFF_S * 1000 * 2 ** (attempt - 1);

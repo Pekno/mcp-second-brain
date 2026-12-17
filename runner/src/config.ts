@@ -12,8 +12,6 @@ const schema = z.object({
   VAULT_FOLDER: z.string().default('Bookmarks/Instagram'),
   /** Obsidian vault NAME (not path) — set it to make dashboard note links open via obsidian://. */
   OBSIDIAN_VAULT_NAME: z.string().default(''),
-  /** Topic slug stamped into `domain:` frontmatter — must be registered via create_topic first. */
-  TOPIC_SLUG: z.string().default('bookmarks/instagram'),
   STATE_DIR: z.string().default('/state'),
   MODELS_DIR: z.string().default('/models'),
   WHISPER_MODEL: z.string().default('small'),
@@ -24,9 +22,9 @@ const schema = z.object({
   DASHBOARD_PORT: z.coerce.number().int().positive().default(8766),
   /**
    * Credential-accepting endpoints (IG password, Claude code) refuse plain HTTP unless this
-   * is set. The dashboard is reached only through brain-mcp's /ui/runner/ proxy, which
+   * is set. The runner API is reached only through the web container's /ui/runner/ proxy, which
    * forwards x-forwarded-proto from the TLS front (NPM) — override only for a first-boot
-   * setup while brain-mcp is still plain-HTTP LAN.
+   * setup while the web container is still plain-HTTP LAN.
    */
   ALLOW_INSECURE_AUTH: z
     .string()
@@ -41,7 +39,7 @@ const schema = z.object({
   NTFY_TOKEN: z.string().default(''),
   /**
    * Where a run alert opens on tap. Empty = derived from BRAIN_MCP_RESOURCE (the brain's public
-   * URL) + /ui/runner/ — the proxy that is the dashboard's only entry. Set it for a split deploy.
+   * URL) + /ui/jobs — the web app's Jobs screen. Set it for a split deploy.
    */
   DASHBOARD_PUBLIC_URL: z.string().default(''),
   /** Daily enriched briefing (job #2). Empty = job not scheduled. Container-local HH:MM. */
@@ -86,8 +84,6 @@ const schema = z.object({
     .default(''),
   /** Vault folder the daily audit reports land in. */
   INVEST_VAULT_FOLDER: z.string().default('Finance/Investments'),
-  /** Topic slug stamped into the reports' `domain:` frontmatter — register via create_topic. */
-  INVEST_TOPIC_SLUG: z.string().default('finance/investments'),
   /**
    * Deterministic Yahoo quote poller (job #4): minutes between fetches, 0 = disabled.
    * On by default — it is free (no Claude) and dormant while no instrument has a

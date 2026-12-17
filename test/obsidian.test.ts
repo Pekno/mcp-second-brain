@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { ObsidianAdapter, obsidianRouteSchema, type FetchLike } from '../src/adapters/obsidian.js';
+import { ObsidianAdapter, obsidianRouteSchema, type FetchLike } from '../src/brain/adapters/obsidian.js';
 
 interface Recorded {
   url: string;
@@ -115,6 +115,62 @@ describe('ObsidianAdapter', () => {
     expect(uris).not.toContain('Inbox/c.md'); // neither folder nor tag
   });
 
+  it('marks stale hits (retired, expired, superseded), keeps unreadable ones, reads each returned hit once', async () => {
+    const results = ['Fresh', 'Old', 'Expired', 'Replaced', 'Broken'].map((n) => ({ filename: `House/${n}.md`, score: 0.5 }));
+    const fm: Record<string, string> = {
+      Fresh: 'status: active\nvalid_until: 2999-01-01',
+      Old: 'status: archive',
+      Expired: 'valid_until: 2000-01-01',
+      Replaced: 'superseded_by: "[[Fresh]]"',
+    };
+    const { adapter, calls } = harness((rec) => {
+      if (rec.url.includes('/search/simple/')) return new Response(JSON.stringify(results), { status: 200 });
+      const name = /House\/(\w+)\.md$/.exec(rec.url)?.[1] ?? '';
+      return fm[name] ? new Response(`---\n${fm[name]}\n---\nbody`, { status: 200 }) : new Response('', { status: 500 });
+    });
+    const hits = await adapter.search('x', { folder: 'House' }, 10);
+    expect(hits.map((h) => [h.title, h.meta?.stale === true])).toEqual([
+      ['Fresh', false],
+      ['Old', true],
+      ['Expired', true],
+      ['Replaced', true],
+      ['Broken', false],
+    ]);
+    expect(hits[3]?.meta?.superseded_by).toBe('[[Fresh]]');
+    expect(calls.filter((c) => c.method === 'GET')).toHaveLength(5); // one read per returned hit
+  });
+
+  it('coerces and redacts meta.superseded_by (first array element; objects skipped)', async () => {
+    const results = ['A', 'B', 'C'].map((n) => ({ filename: `House/${n}.md`, score: 0.5 }));
+    const fm: Record<string, string> = {
+      A: 'superseded_by:\n  - "[[New]]"\n  - other',
+      B: 'superseded_by: ghp_012345678901234567890123456789012345x',
+      C: 'superseded_by:\n  k: v',
+    };
+    const { adapter } = harness((rec) => {
+      if (rec.url.includes('/search/simple/')) return new Response(JSON.stringify(results), { status: 200 });
+      const name = /House\/(\w+)\.md$/.exec(rec.url)?.[1] ?? '';
+      return new Response(`---\n${fm[name]}\n---\n`, { status: 200 });
+    });
+    const hits = await adapter.search('x', { folder: 'House' }, 10);
+    expect(hits[0]?.meta?.superseded_by).toBe('[[New]]');
+    expect(String(hits[1]?.meta?.superseded_by)).toContain('[REDACTED');
+    expect(hits[2]?.meta?.stale).toBe(true);
+    expect(hits[2]?.meta?.superseded_by).toBeUndefined();
+  });
+
+  it('reuses the tag-check read for staleness (no double read)', async () => {
+    const results = [{ filename: 'Inbox/b.md', score: 0.8 }];
+    const { adapter, calls } = harness((rec) =>
+      rec.url.includes('/search/simple/')
+        ? new Response(JSON.stringify(results), { status: 200 })
+        : new Response('---\ntags:\n  - t\nstatus: obsolete\n---\n', { status: 200 }),
+    );
+    const hits = await adapter.search('x', { folder: 'Finance', tag: 't' }, 10);
+    expect(hits[0]?.meta?.stale).toBe(true);
+    expect(calls.filter((c) => c.method === 'GET')).toHaveLength(1);
+  });
+
   it('walk recurses into subfolders and collects .md notes', async () => {
     const { adapter } = harness((rec) => {
       if (rec.url.endsWith('/vault/Sub/')) {
@@ -137,7 +193,7 @@ describe('ObsidianAdapter', () => {
   });
 
   it('healthcheck reflects HTTP status', async () => {
-    const { adapter } = harness(() => new Response('ok', { status: 200 }));
+    const { adapter } = harness(() => new Response(JSON.stringify({ authenticated: true }), { status: 200 }));
     expect(await adapter.healthcheck()).toEqual({ ok: true });
   });
 

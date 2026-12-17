@@ -87,33 +87,16 @@ describe('portfolio endpoints', () => {
       body: JSON.stringify(body),
     });
 
-  it('GET / still renders the jobs page after the shared-head refactor', async () => {
-    const res = await fetch(`${base}/`);
-    expect(res.status).toBe(200);
-    const html = await res.text();
-    expect(html).toContain('Jobs');
-    expect(html).toContain('PORTFOLIO'); // nav tab to the new page
-    expect(html).toContain('--sans:'); // the shared stylesheet made it into <head>
+  it('the HTML console is gone: GET / and GET /portfolio are 404', async () => {
+    expect((await fetch(`${base}/`)).status).toBe(404);
+    expect((await fetch(`${base}/portfolio`)).status).toBe(404);
   });
 
-  it('GET /portfolio renders the page', async () => {
-    const res = await fetch(`${base}/portfolio`);
-    expect(res.status).toBe(200);
-    const html = await res.text();
-    expect(html).toContain('Portfolio value');
-    expect(html).toContain('Record a transaction');
-  });
-
-  it('GET /portfolio renders chart + P&L once transactions and snapshots exist', async () => {
+  it('seeds a priced line for the view tests', async () => {
     db.upsertInstrument({ ticker: 'AI', name: 'Air Liquide', isin: '', yahooSymbol: 'AI.PA', bucket: 'Europe', role: '', watch: 0 });
     db.addTransaction({ at: '2026-07-01', ticker: 'AI', side: 'buy', quantity: 4, unitPrice: 175.47, fees: 0, note: '' });
     db.upsertSnapshot({ date: '2026-07-15', ticker: 'AI', price: 180, currency: 'EUR', source: 's' });
     db.upsertSnapshot({ date: '2026-07-16', ticker: 'AI', price: 182, currency: 'EUR', source: 's' });
-    const html = await (await fetch(`${base}/portfolio`)).text();
-    expect(html).toContain('<svg'); // ≥2 snapshots → the value chart renders
-    expect(html).toContain('Air Liquide');
-    expect(html).toContain('182.00'); // latest snapshot price in the positions table
-    expect(html).toContain('728.00'); // value = 4 × 182
   });
 
   it('account upsert, then instruments file under it — an unknown id is refused', async () => {
@@ -128,15 +111,28 @@ describe('portfolio endpoints', () => {
     expect(db.instruments().find((i) => i.ticker === 'AVSPDR')?.account).toBe('av-life2');
   });
 
-  it('account row carries a ▲ when latent P&L rose between the last two snapshot days', async () => {
+  it('GET /portfolio/view.json: full instrument rows, a series per envelope, summary and settings', async () => {
     db.upsertAccount({ id: 'av-life2', label: 'Insurer Life 2', kind: 'av', currency: 'EUR', managed: 1 });
     db.upsertInstrument({ ticker: 'AVSPDR', name: 'SPDR Euro Agg', isin: '', yahooSymbol: '', bucket: '', role: '', watch: 0, account: 'av-life2' });
     db.addTransaction({ at: '2026-07-02', ticker: 'AVSPDR', side: 'buy', quantity: 10, unitPrice: 100, fees: 0, note: '' });
     db.upsertSnapshot({ date: '2026-07-15', ticker: 'AVSPDR', price: 100, currency: 'EUR', source: 's' });
     db.upsertSnapshot({ date: '2026-07-16', ticker: 'AVSPDR', price: 105, currency: 'EUR', source: 's' });
-    const html = await (await fetch(`${base}/portfolio`)).text();
-    expect(html).toContain('▲'); // latent went 0 → +50 on the account's series
-    expect(html).toContain('latent +'); // the arrow's title spells out the delta
+    db.setSetting('audit_summary', JSON.stringify({ date: '2026-07-16', text: 'RAS' }));
+    const v = (await (await fetch(`${base}/portfolio/view.json`)).json()) as {
+      instruments: Array<{ ticker: string; watch: number; account?: string }>;
+      series: Array<{ id: string; label: string; points: Array<{ date: string; total: number }>; invested: Array<{ date: string; total: number }> }>;
+      summary: { date: string; text: string } | null;
+      settings: { profile: unknown; reddit_subs: unknown; news_rss: unknown };
+    };
+    expect(v.instruments.find((i) => i.ticker === 'AVSPDR')).toMatchObject({ watch: 0, account: 'av-life2' });
+    const av = v.series.find((x) => x.id === 'av-life2')!;
+    expect(av.label).toBe('Insurer Life 2');
+    expect(av.points.at(-1)).toEqual({ date: '2026-07-16', total: 1050 });
+    expect(av.invested.at(-1)).toEqual({ date: '2026-07-16', total: 1000 });
+    expect(v.summary).toEqual({ date: '2026-07-16', text: 'RAS' });
+    expect(Object.keys(v.settings).sort()).toEqual(['news_rss', 'profile', 'reddit_subs']);
+    // Nothing secret-shaped rides along.
+    expect(JSON.stringify(v)).not.toMatch(/token|password|sessionid/i);
   });
 
   it('loads a whole statement in one call, and rolls the lot back on a bad row', async () => {
@@ -204,21 +200,6 @@ describe('portfolio endpoints', () => {
 
     // Instrument fields the note-only call omitted are untouched (partial merge still applies).
     expect(db.instruments().find((i) => i.ticker === 'WSEM')).toMatchObject({ name: 'Piste', watch: 1 });
-  });
-
-  it('the transaction picker separates the same fund held in two envelopes', async () => {
-    await post('/portfolio/account', { id: 'pea-b', label: 'PEA Boursorama', kind: 'pea' });
-    await post('/portfolio/account', { id: 'av-b', label: 'AV Spirit 2', kind: 'av' });
-    const line = { name: 'Amundi PEA S&P 500', isin: 'FR0011871128', yahooSymbol: 'PSP5.PA' };
-    await post('/portfolio/instrument', { ...line, ticker: 'PEA:PSP5', account: 'pea-b' });
-    await post('/portfolio/instrument', { ...line, ticker: 'AV:PSP5', account: 'av-b' });
-
-    const html = await (await fetch(`${base}/portfolio`)).text();
-    const select = /<select id="tx-ticker"[^>]*>([\s\S]*?)<\/select>/.exec(html)?.[1] ?? '';
-    expect(select).toContain('<optgroup label="PEA Boursorama"><option value="PEA:PSP5">');
-    expect(select).toContain('<optgroup label="AV Spirit 2"><option value="AV:PSP5">');
-    // Lines with no envelope are visibly parked rather than silently mixed in.
-    expect(select).toContain('<optgroup label="No account">');
   });
 
   it('instrument upsert + buy happy path', async () => {
@@ -355,8 +336,8 @@ describe('portfolio endpoints', () => {
   });
 });
 
-/** The value chart, on its own database: one line per envelope, colours pinned to the account. */
-describe('portfolio chart', () => {
+/** The per-envelope value series, on its own database. */
+describe('portfolio view series', () => {
   let server: Server;
   let base: string;
 
@@ -368,8 +349,7 @@ describe('portfolio chart', () => {
       STATE_DIR: dir,
     } as NodeJS.ProcessEnv);
     const db = new RunnerDb(path.join(dir, 'runner.db'));
-    // Ids deliberately out of display order: 'a-av' sorts first, so it takes slot 1 even though
-    // the PER is the bigger and first-listed envelope — hue follows identity, never rank.
+    // Ids deliberately out of display order: series come back sorted by id, whatever the insert order.
     db.upsertAccount({ id: 'z-per', label: 'PER', kind: 'per', currency: 'EUR', managed: 1 });
     db.upsertAccount({ id: 'a-av', label: 'AV', kind: 'av', currency: 'EUR', managed: 1 });
     db.upsertInstrument({ ticker: 'FUND1', name: 'Fund one', isin: '', yahooSymbol: '', bucket: '', role: '', watch: 0, account: 'z-per' });
@@ -386,19 +366,27 @@ describe('portfolio chart', () => {
 
   afterAll(() => server.close());
 
-  it('draws one line per account with a labelled legend, not one summed curve', async () => {
-    const html = await (await fetch(`${base}/portfolio`)).text();
-    const svg = /<svg[\s\S]*?<\/svg>/.exec(html)?.[0] ?? '';
-    // Two accounts → two solid value lines, each shadowed by its dashed invested baseline.
-    expect(svg.match(/<polyline/g)).toHaveLength(4);
-    expect(svg.match(/stroke-dasharray="4 4"/g)).toHaveLength(2);
-    expect(svg).toContain('stroke="var(--s1)"');
-    expect(svg).toContain('stroke="var(--s2)"');
-    expect(svg).toContain('<g id="xh"'); // crosshair hairline the hover tooltip script drives
-    expect(svg).toContain('&#34;2026-07-16&#34;:98'); // AV's per-date value rides in the data-c payload
-    // Identity is never colour-alone: the legend names each series and shows its latest value.
-    expect(html).toContain('1,030.00'); // PER: 10 × 103 (eur() groups en-US)
-    expect(html).toContain('98.00'); // AV: 2 × 49
-    expect(html).not.toContain('All accounts'); // the old filter row is gone
+  it('serves one series per account, ordered by id, each with its invested baseline', async () => {
+    const v = (await (await fetch(`${base}/portfolio/view.json`)).json()) as {
+      series: Array<{ id: string; label: string; points: Array<{ date: string; total: number }>; invested: Array<{ total: number }> }>;
+    };
+    expect(v.series.map((x) => x.id)).toEqual(['a-av', 'z-per']);
+    expect(v.series[0]!.points.at(-1)).toEqual({ date: '2026-07-16', total: 98 }); // AV: 2 × 49
+    expect(v.series[1]!.points.at(-1)).toEqual({ date: '2026-07-16', total: 1030 }); // PER: 10 × 103
+    expect(v.series[1]!.invested.at(-1)!.total).toBe(1000);
+  });
+
+  it('no accounts: the portfolio is a single line', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'runner-chart2-'));
+    const cfg = loadConfig({ OBSIDIAN_API_URL: 'https://vault.example:27124', OBSIDIAN_API_KEY: 'k', STATE_DIR: dir } as NodeJS.ProcessEnv);
+    const db2 = new RunnerDb(path.join(dir, 'runner.db'));
+    const s2 = buildDashboard(cfg, new ClaudeAuth(dir), new JobScheduler(db2, {}), db2).listen(0);
+    try {
+      const v = (await (await fetch(`http://127.0.0.1:${(s2.address() as AddressInfo).port}/portfolio/view.json`)).json()) as { series: Array<{ id: string; label: string }>; summary: unknown };
+      expect(v.series).toMatchObject([{ id: '', label: 'Portefeuille' }]);
+      expect(v.summary).toBeNull();
+    } finally {
+      s2.close();
+    }
   });
 });

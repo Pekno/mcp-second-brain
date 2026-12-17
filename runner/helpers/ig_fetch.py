@@ -13,7 +13,8 @@ Contract (stdout is protocol-only; all logging goes to stderr):
       Downloads up to N new saved reels' mp4s into OUT and prints a JSON array:
         [{"pk": str, "code": str, "caption": str, "author": str,
           "taken_at": iso8601, "file": abs_path}]
-      Reels listed in the --skip JSON file (array of pk strings) are passed over.
+      Reels listed in the --skip JSON file (array of pk strings and/or reel codes) are
+      passed over BEFORE download — codes let the vault's media folder act as the index.
       The TS side owns "processed" state; this helper is stateless about done-ness.
 
   login  --state DIR
@@ -177,7 +178,8 @@ def fetch_new_reels(cl: Client, skip: set, want: int, max_pages: int) -> list:
     for page in range(1, max_pages + 1):
         chunk, max_id = cl.collection_medias_v1_chunk("ALL_MEDIA_AUTO_COLLECTION", max_id=max_id)
         for m in chunk:
-            if (m.media_type == 2 and m.product_type in ("clips", "") and str(m.pk) not in skip):
+            if (m.media_type == 2 and m.product_type in ("clips", "")
+                    and str(m.pk) not in skip and m.code not in skip):
                 reels.append(m)
                 if len(reels) >= want:
                     log.info("collected %d new reel(s) after %d page(s)", len(reels), page)

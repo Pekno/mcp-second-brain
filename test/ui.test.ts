@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { z } from 'zod';
-import { AdapterRegistry } from '../src/adapters/registry.js';
-import { TopicStore } from '../src/taxonomy/store.js';
-import { buildGraph, topicResources, agendaView } from '../src/ui.js';
-import type { ServerContext } from '../src/context.js';
+import { AdapterRegistry } from '../src/brain/adapters/registry.js';
+import { TopicStore } from '../src/brain/taxonomy/store.js';
+import { buildGraph, topicResources, agendaView } from '../src/web/ui.js';
+import type { ServerContext } from '../src/brain/context.js';
 import type {
   Agendable,
   AgendaEntry,
@@ -12,8 +12,8 @@ import type {
   NoteRef,
   Readable,
   Searchable,
-} from '../src/adapters/types.js';
-import { loadConfig } from '../src/config.js';
+} from '../src/brain/adapters/types.js';
+import { loadConfig } from '../src/brain/config.js';
 
 class StubSource implements Searchable {
   calls = 0;
@@ -222,6 +222,7 @@ describe('topicResources — drill-down', () => {
     expect(view.items).toHaveLength(1); // beyond-horizon item dropped
     expect(view.items[0]?.daysUntil).toBe(1);
     expect(view.items[0]?.text).toContain('[REDACTED:aws_access_key]');
+    expect(view.topics).toEqual({ house: { slug: 'house', label: 'House', icon: null, color: 'cyan' } }); // drawn like the graph draws it
   });
 
   it('never queries an external source for a high-sensitivity topic', async () => {

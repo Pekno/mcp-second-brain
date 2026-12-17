@@ -1,15 +1,15 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { z } from 'zod';
-import { AdapterRegistry } from '../src/adapters/registry.js';
-import { TopicStore } from '../src/taxonomy/store.js';
-import { ObsidianAdapter, type FetchLike } from '../src/adapters/obsidian.js';
-import { GitHubAdapter } from '../src/adapters/github.js';
-import { extractAgendaItems, parseNote } from '../src/conventions.js';
-import { collectAgenda, formatDigest, daysBetween, type AgendaItem } from '../src/agenda.js';
-import { msUntilNext, sendDigest, startScheduler } from '../src/scheduler.js';
-import { getAgenda, createReminder, completeTask } from '../src/tools/agenda.js';
-import { loadConfig } from '../src/config.js';
-import type { ServerContext } from '../src/context.js';
+import { AdapterRegistry } from '../src/brain/adapters/registry.js';
+import { TopicStore } from '../src/brain/taxonomy/store.js';
+import { ObsidianAdapter, type FetchLike } from '../src/brain/adapters/obsidian.js';
+import { GitHubAdapter } from '../src/brain/adapters/github.js';
+import { extractAgendaItems, parseNote } from '../src/brain/conventions.js';
+import { collectAgenda, formatDigest, daysBetween, type AgendaItem } from '../src/brain/agenda.js';
+import { msUntilNext, sendDigest, startScheduler } from '../src/brain/scheduler.js';
+import { getAgenda, createReminder, completeTask } from '../src/mcp/tools/agenda.js';
+import { loadConfig } from '../src/brain/config.js';
+import type { ServerContext } from '../src/brain/context.js';
 import type {
   Agendable,
   AgendaEntry,
@@ -18,7 +18,7 @@ import type {
   NoteRef,
   Readable,
   Writable,
-} from '../src/adapters/types.js';
+} from '../src/brain/adapters/types.js';
 
 const NOW = '2026-07-06T12:00:00.000Z'; // midday UTC — localYMD is stable across CI timezones
 const TODAY = '2026-07-06';
@@ -32,6 +32,15 @@ describe('extractAgendaItems', () => {
       { kind: 'due', text: 'CT voiture', date: '2026-07-10' },
       { kind: 'remind', text: 'CT voiture', date: '2026-07-08' },
     ]);
+  });
+
+  it('turns review_by into a review item, and ignores retired notes (incl. the `archive` alias)', () => {
+    expect(extractAgendaItems({ review_by: '2026-07-20' }, '', 'Plan')).toEqual([
+      { kind: 'review', text: 'Plan', date: '2026-07-20' },
+    ]);
+    for (const status of ['archive', 'archived', 'obsolete', 'done', 'closed']) {
+      expect(extractAgendaItems({ due: '2026-07-10', review_by: '2026-07-20', status }, '', 'n')).toEqual([]);
+    }
   });
 
   it('coerces a YAML-parsed Date object', () => {
@@ -71,7 +80,7 @@ describe('extractAgendaItems', () => {
 // ── adapter implementations over injected fetch ───────────────────────────────
 
 describe('ObsidianAdapter.agenda', () => {
-  it('walks the vault, extracts both formats, reads domain, and skips _Private', async () => {
+  it('without the plugin search: walks the vault, extracts both formats, reads domain, and skips _Private', async () => {
     const files: Record<string, unknown> = {
       '/vault/': { files: ['a.md', 'sub/', '_Private/'] },
       '/vault/sub/': { files: ['b.md'] },
@@ -98,6 +107,41 @@ describe('ObsidianAdapter.agenda', () => {
     const task = entries.find((e) => e.kind === 'task');
     expect(task).toMatchObject({ text: 'peinture', uri: 'sub/b.md', date: '2026-07-12' });
     expect(entries.some((e) => e.uri.startsWith('_Private/'))).toBe(false);
+  });
+});
+
+describe('ObsidianAdapter.agenda with the plugin search', () => {
+  it('reads only the notes one JsonLogic search returns, never walks, and still skips _Private', async () => {
+    const calls: Array<{ path: string; method: string; type?: string; body?: string }> = [];
+    const notes: Record<string, string> = {
+      '/vault/sub/b.md': '---\ndomain: [house]\n---\n\n- [ ] peinture 📅 2026-07-12',
+      '/vault/c.md': '---\nstatus: done\ndue: 2026-07-09\n---\n', // a candidate the extraction still refuses
+      '/vault/_Private/s.md': '---\ndue: 2026-07-07\n---\n',
+    };
+    const fetchImpl: FetchLike = async (url, init) => {
+      const path = decodeURIComponent(new URL(url).pathname);
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      calls.push({ path, method: init?.method ?? 'GET', type: headers['Content-Type'], body: init?.body as string | undefined });
+      if (path === '/search/') {
+        return new Response(JSON.stringify([
+          { filename: 'sub/b.md', result: true }, { filename: 'c.md', result: true },
+          { filename: '_Private/s.md', result: true }, { filename: 'pic.png', result: true },
+        ]));
+      }
+      if (path in notes) return new Response(notes[path]);
+      return new Response('', { status: 404 });
+    };
+    const adapter = new ObsidianAdapter({ baseUrl: 'http://obs:27123', apiKey: 'k', fetchImpl });
+
+    const entries = await adapter.agenda([]);
+
+    expect(entries).toEqual([
+      { kind: 'task', text: 'peinture', date: '2026-07-12', title: 'b', uri: 'sub/b.md', domain: ['house'] },
+    ]);
+    const search = calls[0]!;
+    expect(search).toMatchObject({ path: '/search/', method: 'POST', type: 'application/vnd.olrapi.jsonlogic+json' });
+    expect(JSON.parse(search.body!)).toEqual({ or: expect.arrayContaining([{ in: ['📅', { var: 'content' }] }]) });
+    expect(calls.map((c) => c.path).sort()).toEqual(['/search/', '/vault/c.md', '/vault/sub/b.md']);
   });
 });
 
@@ -455,6 +499,14 @@ describe('agenda tools', () => {
       { slug: 'sante', label: 'Santé', tags: ['sante'], sources: { obsidian: { folder: 'Sante' } } },
       NOW,
     );
+  });
+
+  it('get_agenda and the digest carry review_by notes', async () => {
+    obs.notes.set('Sante/Plan.md', '---\ndomain:\n  - sante\nreview_by: 2026-07-06\n---\n\nx');
+    const res = await getAgenda(ctx).handler({});
+    const out = res.structuredContent as { due_today: AgendaItem[] };
+    expect(out.due_today[0]).toMatchObject({ kind: 'review', text: 'Plan' });
+    expect(formatDigest(out.due_today)).toContain('• Plan (à relire) [Sante/Plan.md]');
   });
 
   it('get_agenda groups items and redacts secrets', async () => {

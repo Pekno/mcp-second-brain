@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { loadConfig } from '../src/config.js';
+import { loadConfig } from '../src/brain/config.js';
 
 describe('loadConfig', () => {
   it('treats empty-string env values as unset (compose ${VAR:-} pattern)', () => {

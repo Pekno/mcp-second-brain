@@ -1,5 +1,10 @@
 import Database from 'better-sqlite3';
-import type { JobResult, JobStatus } from './jobs/types.js';
+import type { JobItem, JobResult, JobStatus } from './jobs/types.js';
+import { emptyUsage } from './claude.js';
+import type { ClaudeUsage } from './claude.js';
+
+/** What one run cost: wall time plus the claude usage it metered. */
+export type RunSpend = ClaudeUsage & { ms: number };
 
 /**
  * The runner's SQLite store — portfolio ledger (instruments, transactions, daily quote
@@ -65,6 +70,15 @@ CREATE TABLE IF NOT EXISTS job_runs (
   notes    TEXT NOT NULL DEFAULT '[]'
 );
 CREATE INDEX IF NOT EXISTS idx_job_runs_job ON job_runs (job, id);
+CREATE TABLE IF NOT EXISTS job_items (
+  run_id  INTEGER NOT NULL REFERENCES job_runs (id),
+  key     TEXT NOT NULL,
+  ok      INTEGER NOT NULL,
+  error   TEXT NOT NULL DEFAULT '',
+  ms      INTEGER NOT NULL DEFAULT 0,
+  tokens  INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_job_items_run ON job_items (run_id);
 CREATE TABLE IF NOT EXISTS settings (
   key    TEXT PRIMARY KEY,
   value  TEXT NOT NULL
@@ -178,6 +192,10 @@ export interface RunRow {
   items: number;
   message: string;
   notes: string[];
+  ms: number;
+  tokensIn: number;
+  tokensOut: number;
+  costUsd: number;
 }
 
 interface InstrumentRow {
@@ -218,6 +236,10 @@ interface JobRunRow {
   items: number;
   message: string;
   notes: string;
+  ms: number;
+  tokens_in: number;
+  tokens_out: number;
+  cost_usd: number;
 }
 
 export class RunnerDb {
@@ -227,11 +249,22 @@ export class RunnerDb {
     this.db = new Database(file);
     this.db.pragma('journal_mode = WAL');
     this.db.exec(SCHEMA_SQL);
-    // Only migration the ledger has ever needed: instruments predate accounts.
-    const cols = this.db.prepare('PRAGMA table_info(instruments)').all() as Array<{ name: string }>;
-    if (!cols.some((c) => c.name === 'account')) {
-      this.db.exec(`ALTER TABLE instruments ADD COLUMN account TEXT NOT NULL DEFAULT ''`);
-    }
+    // Columns added after a table shipped: instruments predate accounts, runs predate telemetry.
+    const addColumns = (table: string, defs: Record<string, string>): void => {
+      const have = new Set((this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name));
+      for (const [name, def] of Object.entries(defs)) {
+        if (!have.has(name)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${def}`);
+      }
+    };
+    addColumns('instruments', { account: `TEXT NOT NULL DEFAULT ''` });
+    addColumns('job_runs', {
+      ms: 'INTEGER NOT NULL DEFAULT 0',
+      calls: 'INTEGER NOT NULL DEFAULT 0',
+      turns: 'INTEGER NOT NULL DEFAULT 0',
+      tokens_in: 'INTEGER NOT NULL DEFAULT 0',
+      tokens_out: 'INTEGER NOT NULL DEFAULT 0',
+      cost_usd: 'REAL NOT NULL DEFAULT 0',
+    });
     const seed = this.db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)');
     seed.run('profile', JSON.stringify(DEFAULT_PROFILE));
     seed.run('reddit_subs', JSON.stringify(DEFAULT_REDDIT_SUBS));
@@ -384,10 +417,52 @@ export class RunnerDb {
 
   // --- job run history -----------------------------------------------------------------
 
-  recordRun(job: string, at: string, result: JobResult): void {
-    this.db
-      .prepare('INSERT INTO job_runs (job, at, ok, items, message, notes) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(job, at, result.ok ? 1 : 0, result.items, result.message ?? '', JSON.stringify(result.notes ?? []));
+  recordRun(job: string, at: string, result: JobResult, spent: RunSpend = { ms: 0, ...emptyUsage() }): void {
+    this.db.transaction(() => {
+      const { lastInsertRowid: runId } = this.db
+        .prepare(
+          `INSERT INTO job_runs (job, at, ok, items, message, notes, ms, calls, turns, tokens_in, tokens_out, cost_usd)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          job, at, result.ok ? 1 : 0, result.items, result.message ?? '', JSON.stringify(result.notes ?? []),
+          Math.round(spent.ms), spent.calls, spent.turns, spent.tokensIn, spent.tokensOut, spent.costUsd,
+        );
+      const item = this.db.prepare('INSERT INTO job_items (run_id, key, ok, error, ms, tokens) VALUES (?, ?, ?, ?, ?, ?)');
+      for (const i of result.itemLog ?? []) item.run(runId, i.key, i.ok ? 1 : 0, i.error ?? '', Math.round(i.ms), i.tokens);
+    })();
+  }
+
+  /** Per-job totals of runs since `since` (ISO) — the dashboard's 30-day line. */
+  spendSince(since: string): Record<string, RunSpend & { runs: number }> {
+    const rows = this.db
+      .prepare(
+        `SELECT job, COUNT(*) AS runs, SUM(ms) AS ms, SUM(calls) AS calls, SUM(turns) AS turns,
+                SUM(tokens_in) AS tokensIn, SUM(tokens_out) AS tokensOut, SUM(cost_usd) AS costUsd
+         FROM job_runs WHERE at >= ? GROUP BY job`,
+      )
+      .all(since) as Array<RunSpend & { job: string; runs: number }>;
+    return Object.fromEntries(rows.map(({ job, ...rest }) => [job, rest]));
+  }
+
+  /** Per-UTC-day totals of runs since `since` (ISO), oldest first — days without a run are absent. */
+  spendByDay(since: string): Array<{ day: string; runs: number; ms: number; tokensIn: number; tokensOut: number; costUsd: number }> {
+    return this.db
+      .prepare(
+        `SELECT substr(at, 1, 10) AS day, COUNT(*) AS runs, COALESCE(SUM(ms), 0) AS ms,
+                COALESCE(SUM(tokens_in), 0) AS tokensIn, COALESCE(SUM(tokens_out), 0) AS tokensOut,
+                COALESCE(SUM(cost_usd), 0) AS costUsd
+         FROM job_runs WHERE at >= ? GROUP BY day ORDER BY day`,
+      )
+      .all(since) as Array<{ day: string; runs: number; ms: number; tokensIn: number; tokensOut: number; costUsd: number }>;
+  }
+
+  /** Per-item rows of one run, in processing order. */
+  runItems(runId: number): JobItem[] {
+    const rows = this.db
+      .prepare('SELECT key, ok, error, ms, tokens FROM job_items WHERE run_id = ? ORDER BY rowid')
+      .all(runId) as Array<{ key: string; ok: number; error: string; ms: number; tokens: number }>;
+    return rows.map((r) => ({ key: r.key, ok: r.ok === 1, ms: r.ms, tokens: r.tokens, ...(r.error && { error: r.error }) }));
   }
 
   /** Newest-first run rows (dashboard history + produced-notes list). */
@@ -403,6 +478,10 @@ export class RunnerDb {
       items: r.items,
       message: r.message,
       notes: JSON.parse(r.notes) as string[],
+      ms: r.ms,
+      tokensIn: r.tokens_in,
+      tokensOut: r.tokens_out,
+      costUsd: r.cost_usd,
     }));
   }
 

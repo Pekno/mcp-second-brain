@@ -10,12 +10,11 @@
     "dev": "tsx watch src/index.ts",
     "start": "node dist/src/index.js",
     "test": "vitest run",
-    "test:watch": "vitest",
-    "migrate": "tsx scripts/migrate-flat-layout.ts"
+    "test:watch": "vitest"
   },
   "dependencies": {
     "@fugood/whisper.node": "^1.0.22",
-    "better-sqlite3": "^11.10.0",
+    "better-sqlite3": "^12.11.1",
     "express": "^4.21.2",
     "undici": "^7.3.0",
     "yaml": "^2.9.0",

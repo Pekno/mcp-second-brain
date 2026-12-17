@@ -3,8 +3,8 @@ import Database from 'better-sqlite3';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { AdapterRegistry } from '../src/adapters/registry.js';
-import { TopicStore } from '../src/taxonomy/store.js';
+import { AdapterRegistry } from '../src/brain/adapters/registry.js';
+import { TopicStore } from '../src/brain/taxonomy/store.js';
 
 describe('TopicStore — persona & canonical tags', () => {
   it('persists persona and tags, and leaves persona untouched on a tags-only patch', () => {
@@ -103,6 +103,85 @@ describe('TopicStore — persona & canonical tags', () => {
     expect(store.getTopic('old')!.tags).toEqual(['x']);
     store.close();
 
+    rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe('TopicStore — icon & colour', () => {
+  it('gives each main topic the least-used colour, sub-topics none of their own (they inherit), whole-store count', () => {
+    const store = new TopicStore(':memory:', new AdapterRegistry());
+    store.createTopic({ slug: 'projects', label: 'Projects', icon: 'folderGit' }, 'now');
+    store.createTopic({ slug: 'projects/a', label: 'A' }, 'now');
+    store.createTopic({ slug: 'projects/a/deep', label: 'Deep' }, 'now');
+    store.createTopic({ slug: 'finance', label: 'Finance' }, 'now');
+    expect(store.getTopic('projects')).toMatchObject({ color: 'cyan', icon: 'folderGit' });
+    expect(store.getTopic('finance')!.color).toBe('orange');
+    expect(store.getTopic('projects/a')!.color).toBeNull();
+    expect(store.topicColor('projects/a/deep')).toBe('cyan');
+    // A scoped view still counts colours worn outside its scope.
+    store.scoped(['house']).createTopic({ slug: 'house', label: 'House' }, 'now');
+    expect(store.getTopic('house')!.color).toBe('violet');
+    store.close();
+  });
+
+  it('look: label, own-or-nearest-ancestor icon, main-topic colour; nothing for an out-of-scope topic', () => {
+    const store = new TopicStore(':memory:', new AdapterRegistry());
+    store.createTopic({ slug: 'f', label: 'F', icon: 'wallet' }, 'now');
+    store.createTopic({ slug: 'f/i', label: 'I' }, 'now');
+    store.createTopic({ slug: 'f/i/a', label: 'A', icon: 'clipboardCheck' }, 'now');
+    store.createTopic({ slug: 'g', label: 'G' }, 'now');
+    expect(store.look('f/i')).toEqual({ slug: 'f/i', label: 'I', icon: 'wallet', color: 'cyan' });
+    expect(store.look('f/i/a')!.icon).toBe('clipboardCheck');
+    expect(store.look('g')).toEqual({ slug: 'g', label: 'G', icon: null, color: 'orange' });
+    expect(store.scoped(['g']).look('f')).toBeUndefined();
+    expect(store.look('nope')).toBeUndefined();
+    store.close();
+  });
+
+  it('reuses the least-used colour once every slot is taken', () => {
+    const store = new TopicStore(':memory:', new AdapterRegistry());
+    for (let i = 0; i < 13; i++) store.createTopic({ slug: `t${i}`, label: `T${i}` }, 'now');
+    expect(store.getTopic('t11')!.color).toBe('sky');
+    expect(store.getTopic('t12')!.color).toBe('cyan');
+    store.close();
+  });
+
+  it('accepts only listed icons, on create and update, and keeps the icon on an unrelated patch', () => {
+    const store = new TopicStore(':memory:', new AdapterRegistry());
+    expect(() => store.createTopic({ slug: 'x', label: 'X', icon: 'rocket-ship' }, 'now')).toThrow(/unknown icon 'rocket-ship'/);
+    store.createTopic({ slug: 'x', label: 'X', icon: 'book' }, 'now');
+    expect(() => store.updateTopic('x', { icon: 'nope' }, 'now')).toThrow(/unknown icon/);
+    expect(store.updateTopic('x', { label: 'Y' }, 'now').icon).toBe('book');
+    expect(store.updateTopic('x', { icon: 'music' }, 'now').icon).toBe('music');
+    store.close();
+  });
+
+  it('backfills colours (oldest main topic first) and known icons on a pre-icon topics.db, once', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sb-store-'));
+    const dbPath = join(dir, 'topics.db');
+    const raw = new Database(dbPath);
+    raw.exec(`CREATE TABLE topics (slug TEXT PRIMARY KEY, label TEXT NOT NULL, routes_when TEXT,
+      sensitivity TEXT NOT NULL DEFAULT 'normal', sources TEXT NOT NULL DEFAULT '{}', persona TEXT,
+      tags TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);`);
+    const add = raw.prepare("INSERT INTO topics (slug,label,created_at,updated_at) VALUES (?, ?, ?, 't')");
+    add.run('health', 'Health', '2');
+    add.run('finance', 'Finance', '1');
+    add.run('finance/investissement', 'Investissement', '3');
+    add.run('garden', 'Garden', '4');
+    raw.close();
+
+    let store = new TopicStore(dbPath, new AdapterRegistry());
+    expect(store.getTopic('finance')).toMatchObject({ color: 'cyan', icon: 'wallet' });
+    expect(store.getTopic('health')).toMatchObject({ color: 'orange', icon: 'heartPulse' });
+    expect(store.getTopic('finance/investissement')).toMatchObject({ color: null, icon: 'trendingUp' });
+    expect(store.getTopic('garden')).toMatchObject({ color: 'violet', icon: null });
+    store.updateTopic('garden', { icon: 'sprout' }, 'now');
+    store.close();
+
+    store = new TopicStore(dbPath, new AdapterRegistry()); // reopening changes nothing
+    expect(store.getTopic('finance')!.color).toBe('cyan');
+    expect(store.getTopic('garden')).toMatchObject({ color: 'violet', icon: 'sprout' });
+    store.close();
     rmSync(dir, { recursive: true, force: true });
   });
 });

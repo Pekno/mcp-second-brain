@@ -13,6 +13,15 @@ export interface Position {
   detenu: boolean;
 }
 
+/**
+ * Money one ledger row moves into the envelope: a buy costs amount + fees, a sell returns amount − fees.
+ * Fees are a cost on both sides, so they raise net money in either way.
+ */
+export function cashIn(t: Transaction): number {
+  const amount = t.quantity * t.unitPrice;
+  return t.side === 'buy' ? amount + t.fees : -(amount - t.fees);
+}
+
 /** Current quantity + PRU per ticker, replayed from the dated ledger. */
 export function derivePositions(transactions: Transaction[]): Map<string, Position> {
   const positions = new Map<string, Position>();
@@ -106,7 +115,7 @@ export function investedSeries(
     date,
     total: rows
       .filter((t) => t.at <= date)
-      .reduce((n, t) => n + (t.side === 'buy' ? 1 : -1) * (t.quantity * t.unitPrice + t.fees), 0),
+      .reduce((n, t) => n + cashIn(t), 0),
   }));
 }
 
@@ -212,8 +221,7 @@ export function accountViews(
   for (const t of transactions) {
     const id = accountOf.get(t.ticker);
     if (id === undefined) continue;
-    const flow = t.quantity * t.unitPrice + t.fees;
-    invested.set(id, (invested.get(id) ?? 0) + (t.side === 'buy' ? flow : -flow));
+    invested.set(id, (invested.get(id) ?? 0) + cashIn(t));
   }
   return accounts.map((a) => {
     const mine = positions.filter((p) => p.account === a.id && p.detenu);

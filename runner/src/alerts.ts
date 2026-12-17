@@ -10,7 +10,7 @@ import type { RunnerConfig } from './config.js';
  * failure whose error CHANGED (a different problem), and one reminder at the threshold —
  * then stay quiet until it recovers, so an hourly job stuck on the same error is one alert,
  * not 24. The recovery itself is pushed (low priority): it confirms a reconnect worked.
- * Warnings (a run that succeeded degraded, e.g. the audit without /mcp) push every run —
+ * Warnings (a run that succeeded degraded, e.g. the brain's topic folder differing from the runner's) push every run —
  * reserve them for things a human must fix.
  */
 
@@ -49,6 +49,10 @@ const DIAGNOSES: Array<[RegExp, string]> = [
     "Brain /mcp token refused: check the runner's IdP client (BRAIN_MCP_CLIENT_ID/SECRET, its grant, access to BRAIN_MCP_RESOURCE).",
   ],
   [
+    /brain write failed|brain (create_note|update_note|describe_topic) failed/i,
+    "Brain write failed: check brain-mcp is reachable (BRAIN_MCP_URL), the runner's IdP client holds mcp:access or mcp:access:<root>, and the topic is registered; then Run now.",
+  ],
+  [
     /vault (PUT|GET|LIST|DELETE|write)|Obsidian/i,
     'Obsidian Local REST API unreachable or refusing: check Obsidian is running with the plugin enabled, then Run now.',
   ],
@@ -84,11 +88,11 @@ export function redact(text: string): string {
     .replace(/((?:client_secret|password|access_token|refresh_token|sessionid)["']?\s*[=:]\s*["']?)[^\s"'&,}]+/gi, '$1…');
 }
 
-/** Where alert taps land: an explicit URL, else the dashboard behind brain-mcp's public /ui/runner/ proxy. */
+/** Where alert taps land: an explicit URL, else the web app's Jobs screen (/ui/jobs). */
 export function dashboardUrl(cfg: Pick<RunnerConfig, 'DASHBOARD_PUBLIC_URL' | 'BRAIN_MCP_RESOURCE'>): string | undefined {
   if (cfg.DASHBOARD_PUBLIC_URL) return cfg.DASHBOARD_PUBLIC_URL;
   try {
-    return cfg.BRAIN_MCP_RESOURCE ? new URL('/ui/runner/', cfg.BRAIN_MCP_RESOURCE).href : undefined;
+    return cfg.BRAIN_MCP_RESOURCE ? new URL('/ui/jobs', cfg.BRAIN_MCP_RESOURCE).href : undefined;
   } catch {
     return undefined;
   }

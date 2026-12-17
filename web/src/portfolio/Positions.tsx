@@ -1,0 +1,131 @@
+import { Fragment, useState } from 'react';
+import { Icon } from '../icons';
+import { eur, lineStats, qty, quoteState, share, shortDate, type PfAccount, type PfInstrument, type PfPosition } from '../portfolio-kit';
+import { Badge, Bar, DETAILS, EditButton, Empty, Pnl, Summary } from './ui';
+
+type Sort = 'value' | 'gain' | 'name';
+interface Row { p: PfPosition; value: number | null; pnl: number | null; pct: number | null }
+
+const nullsLast = (a: number | null, b: number | null) => (b ?? -Infinity) - (a ?? -Infinity);
+const SORTS: Record<Sort, (a: Row, b: Row) => number> = {
+  value: (a, b) => nullsLast(a.value, b.value),
+  gain: (a, b) => nullsLast(a.pct, b.pct),
+  name: (a, b) => a.p.name.localeCompare(b.p.name),
+};
+const th = 'px-2 py-2 text-left text-xs font-medium text-muted';
+const num = 'px-2 py-2 text-right tabular-nums';
+
+function Price({ p, now }: { p: PfPosition; now: string }) {
+  const st = quoteState(p.quote, now);
+  if (!p.quote) return <Badge tone="text-warn">sans cours</Badge>;
+  return (
+    <div className="flex flex-col items-end gap-0.5">
+      <span>{eur(p.quote.price)}</span>
+      {st === 'stale' ? (
+        <Badge tone="text-warn"><Icon name="alert" size={10} className="mr-0.5" />cours du {shortDate(p.quote.as_of)}</Badge>
+      ) : (
+        <span className="text-xs text-muted">{shortDate(p.quote.as_of)}</span>
+      )}
+      {st === 'ledger' && <Badge>dernière opération</Badge>}
+    </div>
+  );
+}
+
+function Line({ r, weight, now, onEdit }: { r: Row; weight: number | null; now: string; onEdit: (t: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const { p } = r;
+  return (
+    <Fragment>
+      <tr className="transition-colors duration-150 hover:bg-surface-2/60">
+        <td className="px-2 py-2">
+          <div className="flex items-start gap-1.5">
+            <button type="button" aria-expanded={open} aria-label={`Détails ${p.ticker}`} onClick={() => setOpen((o) => !o)} className="btn mt-0.5 rounded px-1 text-muted hover:text-accent">
+              <Icon name="chevronRight" size={14} className={`transition-transform duration-200 ease-out motion-reduce:transition-none ${open ? 'rotate-90' : ''}`} />
+            </button>
+            <div>
+              <div className="font-medium">{p.name}</div>
+              <div className="text-xs text-muted"><span className="font-mono">{p.ticker}</span>{p.role && ` · ${p.role}`}</div>
+            </div>
+          </div>
+        </td>
+        <td className="px-2 py-2">
+          {weight === null ? <span className="text-muted">—</span> : (
+            <div className="ml-auto w-20">
+              <div className="text-right text-xs tabular-nums">{share(weight)}</div>
+              <Bar value={weight} />
+            </div>
+          )}
+        </td>
+        <td className={`${num} whitespace-nowrap`}>{r.value !== null ? eur(r.value) : '—'}</td>
+        <td className={num}><Pnl pnl={r.pnl} pct={r.pct} /></td>
+        <td className={num}><Price p={p} now={now} /></td>
+        <td className="px-2 py-2"><EditButton label={`Modifier l’instrument ${p.ticker}`} onClick={() => onEdit(p.ticker)} /></td>
+      </tr>
+      {open && (
+        <tr>
+          <td colSpan={6} className="px-2 pb-3">
+            <dl className="pop-in grid grid-cols-2 gap-2 pl-7 text-xs sm:grid-cols-4">
+              {([['Quantité', p.quantite !== null ? qty(p.quantite) : '—'], ['PRU', p.pru !== null ? eur(p.pru) : '—'], ['Groupe', p.bucket || '—'], ['Source du cours', p.quote?.source ?? '—']] as const).map(([k, v]) => (
+                <div key={k}><dt className="text-muted">{k}</dt><dd className="tabular-nums">{v}</dd></div>
+              ))}
+            </dl>
+          </td>
+        </tr>
+      )}
+    </Fragment>
+  );
+}
+
+/** Held lines grouped under their account (by value), then "Sans compte"; closed lines folded away. */
+export function Positions({ positions, accounts, instruments, now, sort, onEdit }: { positions: PfPosition[]; accounts: PfAccount[]; instruments: PfInstrument[]; now: string; sort: Sort; onEdit: (t: string) => void }) {
+  if (positions.length === 0) return <Empty>Aucun instrument. Ajoutez-en un avec « + Instrument », puis enregistrez vos achats d’ouverture.</Empty>;
+  const rows: Row[] = positions.filter((p) => p.detenu).map((p) => ({ p, ...lineStats(p) }));
+  const total = rows.reduce((n, r) => n + (r.value ?? 0), 0); // lines shown, so weights add up to 100 %
+  const ids = new Set(accounts.map((a) => a.id));
+  const groups = [
+    ...[...accounts].sort((a, b) => b.value - a.value).map((a) => ({ key: a.id, label: a.label, total: a.value as number | null, rows: rows.filter((r) => r.p.account === a.id) })),
+    { key: '', label: 'Sans compte', total: null, rows: rows.filter((r) => !ids.has(r.p.account)) },
+  ].filter((g) => g.rows.length > 0);
+  const heldTickers = new Set(rows.map((r) => r.p.ticker));
+  const closed = instruments.filter((i) => !heldTickers.has(i.ticker) && i.watch !== 1);
+  return (
+    <>
+      {groups.length === 0 ? <Empty>Aucune ligne détenue pour l’instant.</Empty> : (
+        <div className="relative overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead><tr><th className={th}>Ligne</th><th className={`${th} text-right`}>Poids</th><th className={`${th} text-right`}>Valeur</th><th className={`${th} text-right`}>Plus-value</th><th className={`${th} text-right`}>Cours</th><th><span className="sr-only">Actions</span></th></tr></thead>
+            {groups.map((g) => (
+              <tbody key={g.key} className="divide-y divide-border">
+                <tr className="bg-surface-2">
+                  <th colSpan={2} scope="colgroup" className="px-2 py-1.5 text-left text-xs font-normal">
+                    <span className="font-medium">{g.label}</span> <span className="text-muted">· {g.rows.length} ligne{g.rows.length > 1 ? 's' : ''}</span>
+                  </th>
+                  <td className="px-2 py-1.5 text-right text-xs tabular-nums text-muted">{eur(g.total ?? g.rows.reduce((n, r) => n + (r.value ?? 0), 0))}</td>
+                  <td colSpan={3} />
+                </tr>
+                {[...g.rows].sort(SORTS[sort]).map((r) => (
+                  <Line key={r.p.ticker} r={r} weight={r.value !== null && total > 0 ? (r.value / total) * 100 : null} now={now} onEdit={onEdit} />
+                ))}
+              </tbody>
+            ))}
+          </table>
+        </div>
+      )}
+      {closed.length > 0 && (
+        <details className={`${DETAILS} mt-4 text-sm`}>
+          <Summary>Lignes soldées ({closed.length})</Summary>
+          <ul className="mt-2 divide-y divide-border">
+            {closed.map((i) => (
+              <li key={i.ticker} className="flex items-center justify-between gap-3 py-2">
+                <span><span className="font-mono text-xs font-medium">{i.ticker}</span> <span className="text-muted">{i.name}</span></span>
+                <EditButton label={`Modifier l’instrument ${i.ticker}`} onClick={() => onEdit(i.ticker)} />
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </>
+  );
+}
+
+export type { Sort };

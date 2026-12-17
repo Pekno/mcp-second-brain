@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { RunnerAdapter } from '../src/adapters/runner.js';
-import { isExternalAdapter, isSearchable, isTaggable, isWritable } from '../src/adapters/types.js';
-import type { FetchLike } from '../src/adapters/obsidian.js';
+import { RunnerAdapter } from '../src/brain/adapters/runner.js';
+import { isExternalAdapter, isSearchable, isTaggable, isWritable } from '../src/brain/adapters/types.js';
+import type { FetchLike } from '../src/brain/adapters/obsidian.js';
 
 const PORTFOLIO = {
   positions: [

@@ -1,15 +1,20 @@
 import { describe, it, expect } from 'vitest';
 import { z } from 'zod';
-import { AdapterRegistry } from '../src/adapters/registry.js';
-import { TopicStore } from '../src/taxonomy/store.js';
-import { parseScopeRoots, scopeContext, type ServerContext } from '../src/context.js';
-import { scopedRouteTags, tagInScope, vaultPathInScope } from '../src/routing/scope.js';
-import { searchKnowledge } from '../src/routing/engine.js';
-import { collectAgenda } from '../src/agenda.js';
-import { loadConfig } from '../src/config.js';
-import { PaperlessAdapter } from '../src/adapters/paperless.js';
-import { getNote } from '../src/tools/notes.js';
-import { searchDocumentsTool, getDocumentTool, getRelatedTool } from '../src/tools/search.js';
+import { AdapterRegistry } from '../src/brain/adapters/registry.js';
+import { TopicStore } from '../src/brain/taxonomy/store.js';
+import { parseScopeRoots, scopeContext, type ServerContext } from '../src/brain/context.js';
+import { scopedRouteTags, tagInScope, vaultPathInScope } from '../src/brain/routing/scope.js';
+import { searchKnowledge } from '../src/brain/routing/engine.js';
+import { relatedResources } from '../src/brain/core.js';
+import { MemoryIndex } from '../src/brain/memory/index.js';
+import { chunkNote } from '../src/brain/memory/chunk.js';
+import { ObsidianAdapter } from '../src/brain/adapters/obsidian.js';
+import { collectAgenda } from '../src/brain/agenda.js';
+import { loadConfig } from '../src/brain/config.js';
+import { PaperlessAdapter } from '../src/brain/adapters/paperless.js';
+import { getNote } from '../src/mcp/tools/notes.js';
+import { searchDocumentsTool, getDocumentTool, getRelatedTool } from '../src/mcp/tools/search.js';
+import { tagResourceTool } from '../src/mcp/tools/resources.js';
 import type {
   KnowledgeHit,
   NoteContent,
@@ -20,8 +25,8 @@ import type {
   Readable,
   Writable,
   Agendable,
-} from '../src/adapters/types.js';
-import type { FetchLike } from '../src/adapters/obsidian.js';
+} from '../src/brain/adapters/types.js';
+import type { FetchLike } from '../src/brain/adapters/obsidian.js';
 
 const NOW = '2026-06-13T00:00:00.000Z';
 
@@ -62,6 +67,11 @@ class StubVault implements Searchable, Readable, Writable, Agendable {
   }
   async agenda(_scopes: AgendaScope[]): Promise<AgendaEntry[]> {
     return this.entries;
+  }
+  tagged: string[] = [];
+  async ensureTag(): Promise<void> {}
+  async tagResource(ref: string): Promise<void> {
+    this.tagged.push(ref);
   }
 }
 
@@ -264,6 +274,27 @@ describe('tool containment on a scoped connection', () => {
     expect(okRes.isError).toBeUndefined();
   });
 
+  it('tag_resource refuses vault notes outside the in-scope topic folders', async () => {
+    const { ctx, vault } = buildCtx();
+    const tool = tagResourceTool(scopeContext(ctx, ['work']));
+    const blocked = await tool.handler({ topic: 'work', source: 'obsidian', ref: 'Personal/secret.md', tags: ['work'] });
+    expect(blocked.isError).toBe(true);
+    expect(blocked.structuredContent).toMatchObject({ code: 'scope_blocked' });
+    expect(vault.tagged).toEqual([]);
+    const okRes = await tool.handler({ topic: 'work', source: 'obsidian', ref: 'Work/note.md', tags: ['work'] });
+    expect(okRes.isError).toBeUndefined();
+    expect(vault.tagged).toEqual(['Work/note.md']);
+  });
+
+  it('tag_resource cannot pull an external document into the scope by tagging it', async () => {
+    const { ctx, urls } = buildCtx([2]); // doc 10 is tagged 'personal' — out of scope
+    const scoped = scopeContext(ctx, ['work']);
+    const res = await tagResourceTool(scoped).handler({ topic: 'work', source: 'paperless', ref: '10', tags: ['work'] });
+    expect(res.isError).toBe(true);
+    expect(res.structuredContent).toMatchObject({ code: 'scope_blocked' });
+    expect(urls).toEqual([]); // never reached Paperless
+  });
+
   it('get_related on an external source is blocked (relations cannot be route-verified)', async () => {
     const { ctx } = buildCtx();
     const res = await getRelatedTool(scopeContext(ctx, ['work'])).handler({ ref: '10', source: 'paperless' });
@@ -297,5 +328,34 @@ describe('tool containment on a scoped connection', () => {
     expect(scoped.items.map((i) => i.uri)).toEqual(['Work/a.md']);
     const unscoped = await collectAgenda(ctx, '2026-06-13', 7);
     expect(unscoped.items).toHaveLength(3);
+  });
+
+  it('a similar neighbour outside the scope is dropped from relations', async () => {
+    const files = new Map([
+      ['Work/a.md', 'alpha text'],
+      ['Work/b.md', 'beta text'],
+      ['Personal/c.md', 'gamma text'],
+    ]);
+    const fetchImpl: FetchLike = async (url) => {
+      const p = decodeURIComponent(new URL(url).pathname).replace(/^\/vault\//, '');
+      const f = files.get(p);
+      return f === undefined ? new Response('', { status: 404 }) : new Response(f);
+    };
+    const index = new MemoryIndex(':memory:');
+    const same = { available: async () => true, embed: async (t: string[]) => t.map(() => Float32Array.from([1, 0])) };
+    for (const [path, body] of files) {
+      await index.put({ path, hash: path, tags: [], chunks: chunkNote(body), syncedAt: 'now' }, same);
+    }
+    const registry = new AdapterRegistry();
+    registry.register(new ObsidianAdapter({ baseUrl: 'http://x', apiKey: 'k', fetchImpl, index, embedder: same }));
+    const store = new TopicStore(':memory:', registry);
+    store.createTopic({ slug: 'work', label: 'Work', sources: { obsidian: { folder: 'Work' } } }, NOW);
+    store.createTopic({ slug: 'personal', label: 'Personal', sources: { obsidian: { folder: 'Personal' } } }, NOW);
+    const config = loadConfig({ OBSIDIAN_API_KEY: 'k' }).config;
+    const ctx: ServerContext = { config, registry, store, now: () => NOW };
+    const all = await relatedResources(ctx, { ref: 'Work/a.md', source: 'obsidian', limit: 20 });
+    expect(all.related.map((h) => h.uri).sort()).toEqual(['Personal/c.md', 'Work/b.md']);
+    const scoped = await relatedResources(scopeContext(ctx, ['work']), { ref: 'Work/a.md', source: 'obsidian', limit: 20 });
+    expect(scoped.related.map((h) => h.uri)).toEqual(['Work/b.md']);
   });
 });

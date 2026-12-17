@@ -1,11 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
-import { AdapterRegistry } from '../src/adapters/registry.js';
-import { TopicStore } from '../src/taxonomy/store.js';
+import { AdapterRegistry } from '../src/brain/adapters/registry.js';
+import { TopicStore } from '../src/brain/taxonomy/store.js';
 import { startHttpServer } from '../src/http.js';
-import { loadConfig } from '../src/config.js';
-import type { ServerContext } from '../src/context.js';
+import { loadConfig } from '../src/brain/config.js';
+import type { ServerContext } from '../src/brain/context.js';
 import { startOidcMock, type OidcMock } from './oidc-mock.js';
 
 let server: Server;

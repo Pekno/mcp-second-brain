@@ -5,7 +5,7 @@ import {
   scanForSecrets,
   assertExternalSendAllowed,
   SecurityError,
-} from '../src/security.js';
+} from '../src/brain/security.js';
 
 describe('normalizeVaultPath — path safety (the hard gate)', () => {
   it('accepts a plain relative path', () => {
@@ -59,6 +59,14 @@ describe('scanForSecrets — outbound redaction', () => {
     const r = scanForSecrets('ghp_abcdefghijklmnopqrstuvwxyz0123456789 and password=hunter2xyz');
     expect(r.clean).toContain('[REDACTED:github_token]');
     expect(r.clean).toContain('[REDACTED:password_assignment]');
+  });
+
+  it('redacts a Claude OAuth token and an Anthropic API key', () => {
+    const oauth = 'sk-ant-oat01-' + 'aB3_dE-'.repeat(8);
+    const api = 'sk-ant-api03-' + 'Zz9-_qQ'.repeat(12);
+    const r = scanForSecrets(`runner token ${oauth} and key ${api}.`);
+    expect(r.clean).toBe('runner token [REDACTED:anthropic_key] and key [REDACTED:anthropic_key].');
+    expect(scanForSecrets('placeholder sk-ant-oat01-… in the docs').redacted).toBe(false);
   });
 
   it('redacts a PEM private key block', () => {

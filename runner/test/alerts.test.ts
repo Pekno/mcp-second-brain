@@ -22,6 +22,9 @@ describe('diagnose', () => {
     expect(diagnose('client_credentials token request failed (400): {"error":"unauthorized_client"}')).toMatch(
       /IdP client/,
     );
+    // A brain failure must not send the owner to Obsidian.
+    expect(diagnose('brain write failed for Finance/x.md (brain create_note failed (unknown_topic): Unknown topic x — register the topic in the brain first)')).toMatch(/Brain write failed/);
+    expect(diagnose('brain create_note failed: HTTP 502 bad gateway')).toMatch(/Brain write failed/);
     expect(diagnose('vault write failed for Finance/x.md (fetch failed) — check the Obsidian Local REST API')).toMatch(
       /Obsidian/,
     );
@@ -108,7 +111,7 @@ describe('dashboardUrl', () => {
       'https://x.example/r/',
     );
     expect(dashboardUrl({ DASHBOARD_PUBLIC_URL: '', BRAIN_MCP_RESOURCE: 'https://brain.example.com/mcp' })).toBe(
-      'https://brain.example.com/ui/runner/',
+      'https://brain.example.com/ui/jobs',
     );
     expect(dashboardUrl({ DASHBOARD_PUBLIC_URL: '', BRAIN_MCP_RESOURCE: '' })).toBeUndefined();
     expect(dashboardUrl({ DASHBOARD_PUBLIC_URL: '', BRAIN_MCP_RESOURCE: 'not a url' })).toBeUndefined();

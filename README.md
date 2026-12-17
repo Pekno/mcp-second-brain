@@ -30,12 +30,13 @@ there.
 
 ### Per-topic routing and persona
 
-Each topic carries a **persona** — a short domain prompt (voice, priorities, what to double-check,
-how to cite) that the agent adopts when working in that domain. A finance query gets "be exact with
-figures, cite the source invoice, stay conservative"; a health query gets "be careful, never
+Each topic carries a **persona** — a short list of rules (3 to 8, at most 1,200 characters, plus
+pointers to guide notes) that the agent follows when working in that domain. A finance query gets "be
+exact with figures, cite the source invoice, stay conservative"; a health query gets "be careful, never
 speculate clinically, keep it local." The persona is delivered **in-band**: it rides along in every
-`search_knowledge` result (and `describe_topic`), and the server `instructions` mandate that the
-agent adopt it before answering. (Personas are advisory by MCP nature — the hard guarantees below
+`search_knowledge` result (and `describe_topic`), and the server `instructions` tell the agent to
+follow it before answering. Replacing an existing persona needs `confirm: true` and the old text is
+kept in history. (Personas are advisory by MCP nature — the hard guarantees below
 live in code.)
 
 Alongside the persona, each topic also defines:
@@ -108,7 +109,7 @@ milestone inside one. GitHub contributes its own deadlines (open milestones with
 
 - `get_agenda` returns overdue / today / upcoming across every time-aware source, each item citing
   its origin; `create_reminder` and `complete_task` write and close them through the vault.
-- An in-process scheduler ([`src/scheduler.ts`](src/scheduler.ts)) POSTs a **factual daily digest**
+- An in-process scheduler ([`src/brain/scheduler.ts`](src/brain/scheduler.ts)) POSTs a **factual daily digest**
   (no LLM involved) to a self-hosted [ntfy](https://ntfy.sh) topic at `DIGEST_TIME` (default 07:30).
   Timed items also get an individual push at their `HH:MM`, scheduled via ntfy's native delayed
   delivery. High-sensitivity items never leave the box; the digest body is secret-scanned.
@@ -175,14 +176,14 @@ adding one is in [`docs/adding-an-adapter.md`](docs/adding-an-adapter.md).
   vault root; refuses a topic that still has sub-topics)
 
 The routing map and the persona mandate are rendered into the MCP server `instructions` at startup,
-so a connecting agent gets routing guidance and is told to adopt each topic's persona before answering.
+so a connecting agent gets routing guidance and is told to follow each topic's persona rules before answering.
 
 ---
 
 ## Conventions & security (enforced in code)
 
-Frontmatter is built on every write ([`src/conventions.ts`](src/conventions.ts)) so the rules can't
-be forgotten. Security gates ([`src/security.ts`](src/security.ts)) are hard:
+Frontmatter is built on every write ([`src/brain/conventions.ts`](src/brain/conventions.ts)) so the rules can't
+be forgotten. Security gates ([`src/brain/security.ts`](src/brain/security.ts)) are hard:
 
 - **`_Private/` + path safety** — traversal (`..`), absolute paths, and null bytes are rejected on
   every read/list/search/write; `_Private/` is excluded everywhere.
@@ -214,7 +215,7 @@ Requirements: Node.js ≥ 20 (developed on 24). Native module `better-sqlite3` b
 ```bash
 cp .env.example .env      # fill in the adapters you have credentials for
 npm install
-npm test                  # 188 tests
+npm test                  # vitest run
 npm run build
 npm start                 # stdio transport (default)
 ```
@@ -238,15 +239,15 @@ into `DATA_DIR/topics.db`; each topic's source slices are pruned to the adapters
 | Storage | `DATA_DIR` (holds `topics.db`), `VAULT_PRIVATE_PREFIX` |
 
 An adapter is constructed only when its required keys are present
-([`loadConfig` availability](src/config.ts)). For Obsidian, point `OBSIDIAN_API_URL` at an instance
+([`loadConfig` availability](src/brain/config.ts)). For Obsidian, point `OBSIDIAN_API_URL` at an instance
 you already run that has the **Local REST API** plugin enabled, and set `OBSIDIAN_API_KEY` to the
 key shown in that plugin's settings.
 
-When `MCP_TRANSPORT=http`, the server also serves a **read-only web dashboard** at `GET /ui` — an
-interactive graph of the taxonomy (topics, personas, tags, sources) with lazy per-topic drill-down to
-the backing files. MCP access = UI access: browsers sign in through the same OIDC provider as the
-same client `/mcp` trusts (the first client id in `OAUTH_AUDIENCE`), and the session's token scopes
-what the dashboard shows; see [`DEPLOY.md`](DEPLOY.md).
+Browsers use the **web container** (`web/`, image `second-brain-web`) at `/ui` — a React app with a
+reel-card Veille screen, the Agenda, the graph of the taxonomy with per-topic drill-down, and the runner's
+Jobs and Portfolio screens. It signs the user in (OIDC, same client `/mcp` trusts) and calls the brain's bearer-only
+`/ui/api/*` with the user's access token, so the token's scope bounds what the UI shows
+(MCP access = UI access); see [`DEPLOY.md`](DEPLOY.md).
 
 ### Connect from Claude Code / Cowork (stdio)
 

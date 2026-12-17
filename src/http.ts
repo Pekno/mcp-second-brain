@@ -1,12 +1,17 @@
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { JWTPayload } from 'jose';
-import { parseScopeRoots, scopeContext, type ServerContext } from './context.js';
-import { createServer } from './server.js';
-import { buildGraph, topicResources, agendaView, UI_HTML, UI_DENIED_HTML } from './ui.js';
+import { parseScopeRoots, scopeContext, type ServerContext } from './brain/context.js';
+import { createServer, SERVER_VERSION } from './mcp/server.js';
+import { statusView } from './brain/status.js';
+import { buildGraph, topicResources, agendaView, healthView } from './web/ui.js';
 import { createVerifier, MCP_ACCESS_SCOPE as ACCESS_SCOPE, type TokenVerifier } from './oauth.js';
-import { createUiAuth, type UiAuth } from './uiauth.js';
-import { log } from './logging.js';
+import { log } from './brain/logging.js';
+import { BrainError } from './brain/gates.js';
+import { SecurityError } from './brain/security.js';
+import { veillePage, veilleCounts, veilleTrash, trashVeilleNote, restoreVeilleNote, mediaTarget, readVaultMedia } from './brain/veille.js';
+import { createMediaCache, sendMedia, type MediaCache } from './web/media.js';
+import { join } from 'node:path';
 
 /**
  * Streamable HTTP transport (M5 deploy path). Stateless + JSON: every POST /mcp gets a
@@ -26,18 +31,6 @@ import { log } from './logging.js';
 
 const MAX_BODY_BYTES = 4 * 1024 * 1024; // 4 MiB guard on request bodies
 
-/**
- * GRAPH/JOBS/PORTFOLIO tab group injected next to the brand for unscoped viewers when RUNNER_URL is
- * set — the runner's proxied pages render the same navbar (their own tab active), so the three
- * screens read as one app.
- */
-const RUNNER_TABS_HTML =
-  '<nav class="mono" style="display:flex;gap:2px;background:#0b1017;border:1px solid #1a232f;border-radius:10px;padding:3px;flex:none">' +
-  '<span style="padding:7px 13px;border-radius:7px;font-weight:600;font-size:11px;letter-spacing:.1em;background:#0f2a2b;color:#5ee9d8;box-shadow:inset 0 0 0 1px rgba(94,233,216,.35)">GRAPH</span>' +
-  '<a href="/ui/runner/" style="padding:7px 13px;border-radius:7px;font-weight:600;font-size:11px;letter-spacing:.1em;color:#7c8a9a;text-decoration:none">JOBS</a>' +
-  '<a href="/ui/runner/portfolio" style="padding:7px 13px;border-radius:7px;font-weight:600;font-size:11px;letter-spacing:.1em;color:#7c8a9a;text-decoration:none">PORTFOLIO</a>' +
-  '</nav>';
-
 /** Resolved auth gate, assembled once at startup from config. */
 interface HttpAuth {
   verifier?: TokenVerifier;
@@ -45,8 +38,6 @@ interface HttpAuth {
   resourceMetadata?: { resource: string; authorization_servers: string[]; scopes_supported: string[] };
   /** URL advertised in the WWW-Authenticate challenge; set only in OAuth mode. */
   metadataUrl?: string;
-  /** Browser sign-in for /ui, run as the first client-id audience; unset = bearer-only dashboard. */
-  ui?: UiAuth;
 }
 
 function sendJson(res: ServerResponse, status: number, payload: unknown): void {
@@ -147,9 +138,12 @@ function readBody(req: IncomingMessage): Promise<string> {
   });
 }
 
+const STARTED_AT = new Date().toISOString();
+
 async function handle(
   ctx: ServerContext,
   auth: HttpAuth,
+  mediaCache: MediaCache,
   req: IncomingMessage,
   res: TaggedResponse,
 ): Promise<void> {
@@ -173,123 +167,149 @@ async function handle(
     return;
   }
 
-  // brain-runner ops dashboard, proxied under the SAME sign-in as /ui — but ONLY for an
-  // UNSCOPED (full) session: it triggers jobs and accepts credentials, so a managed session
-  // must never reach it (fail-closed: no session, a scoped one, or no RUNNER_URL = no proxy).
-  // Session-only by design — this is a browser surface; bearer tokens have no business here.
-  if (path === '/ui/runner' || path.startsWith('/ui/runner/')) {
-    if (!ctx.config.RUNNER_URL) {
-      sendJson(res, 404, { error: 'not found' });
+  // Browser-facing data API: /ui/api/* and /ui/media/*. Bearer-only: the web container (web/) runs
+  // the browser sign-in and calls these with the user's access token, so the topic scope below is
+  // derived from the token exactly like /mcp's. No cookie, no page, no redirect lives here.
+  // The ONLY write routes of the browser API: move a reel to / back from the veille trash. Same bearer
+  // and scope derivation as the GET views; the core applies guardPath + confirm (the web container's
+  // action gate sits in front, this is the brain's own check).
+  if (method === 'POST' && (path === '/ui/api/veille/trash' || path === '/ui/api/veille/restore')) {
+    const payload = await verifyBearer(auth, req.headers.authorization, res);
+    if (!payload) {
+      unauthorized(res, auth);
       return;
     }
-    const session = auth.ui?.session(req.headers.cookie);
-    if (!session) {
-      if (method === 'GET' && auth.ui) {
-        res.writeHead(302, { Location: '/ui' }); // sign in on the graph, come back via its link
-        res.end();
-      } else {
-        unauthorized(res, auth);
-      }
+    const effective = narrowScope(tokenScopeRoots(payload), url.searchParams.get('scope'));
+    res.scope = scopeLabel(effective);
+    if (effective !== undefined) {
+      sendJson(res, 403, { error: 'forbidden' }); // the web container already refuses managed sessions; fail closed here too
       return;
     }
-    res.caller = 'ui-session';
-    if (session.roots !== undefined) {
-      if (method === 'GET') {
-        res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' });
-        res.end(UI_DENIED_HTML);
-      } else {
-        sendJson(res, 403, { error: 'forbidden' });
-      }
-      return;
-    }
-    if (path === '/ui/runner') {
-      res.writeHead(302, { Location: '/ui/runner/' }); // trailing slash so the page's relative URLs resolve
-      res.end();
-      return;
-    }
-    const target = ctx.config.RUNNER_URL.replace(/\/+$/, '') + path.slice('/ui/runner'.length) + url.search;
-    const headers: Record<string, string> = { 'x-brain-graph-url': '/ui' };
-    if (req.headers['content-type']) headers['content-type'] = String(req.headers['content-type']);
-    if (req.headers['x-forwarded-proto']) headers['x-forwarded-proto'] = String(req.headers['x-forwarded-proto']);
+    let args: { path?: unknown; confirm?: unknown };
     try {
-      const upstream = await fetch(target, {
-        method,
-        headers,
-        body: method === 'GET' || method === 'HEAD' ? undefined : await readBody(req),
-      });
-      res.writeHead(upstream.status, { 'Content-Type': upstream.headers.get('content-type') ?? 'text/plain' });
-      res.end(Buffer.from(await upstream.arrayBuffer()));
+      args = JSON.parse((await readBody(req)) || '{}') as typeof args;
+    } catch {
+      sendJson(res, 400, { error: 'bad_request' });
+      return;
+    }
+    if (typeof args.path !== 'string') {
+      sendJson(res, 400, { error: 'bad_request' });
+      return;
+    }
+    try {
+      const op = path.endsWith('/trash') ? trashVeilleNote : restoreVeilleNote;
+      const r = await op(scopeContext(ctx, effective), { path: args.path, confirm: args.confirm === true });
+      log.info('veille note moved', { op: path.slice('/ui/api/veille/'.length), from: r.from, to: r.to });
+      sendJson(res, 200, r);
     } catch (e) {
-      log.warn('runner proxy failed', { error: (e as Error).message });
-      sendJson(res, 502, { error: 'runner dashboard unreachable' });
+      if (e instanceof BrainError || e instanceof SecurityError) sendJson(res, e.code === 'adapter_unavailable' ? 503 : 400, { error: e.code, message: e.message });
+      else if (/not found/i.test((e as Error).message)) sendJson(res, 404, { error: 'not_found' });
+      else {
+        log.warn('veille move failed', { error: (e as Error).message });
+        sendJson(res, 502, { error: 'upstream_error' });
+      }
     }
     return;
   }
 
-  // Read-only web dashboard — always on in http mode (this handler only runs under http transport).
-  // MCP access = UI access: browsers sign in through the same OIDC provider AS THE SAME CLIENT
-  // /mcp trusts (auth.ui, built from OAUTH_AUDIENCE): no session = redirect to the IdP, and the
-  // topic scope sealed into the session drives the view. With no client-id audience, the
-  // dashboard's data endpoints accept only a bearer token.
   if (method === 'GET' && path.startsWith('/ui')) {
-    if (path === '/ui' || path === '/ui/') {
-      const session = auth.ui?.session(req.headers.cookie);
-      const payload = session ? null : await verifyBearer(auth, req.headers.authorization, res);
-      if (session) res.caller = 'ui-session';
-      if (!session && !payload) {
-        if (auth.ui) {
-          // ?client=<id> signs in as another configured audience client (see buildAuth).
-          const { location, cookie } = await auth.ui.loginRedirect(url.search, url.searchParams.get('client'));
-          res.writeHead(302, { Location: location, 'Set-Cookie': cookie });
-          res.end();
-          return;
-        }
-        res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' });
-        res.end(UI_DENIED_HTML);
+    // Vault media (reel stills + videos). Parsed from the RAW url so `..` reaches guardPath instead
+    // of being collapsed by URL parsing. Only .jpg/.mp4 ever leave (mediaTarget), cached on disk so
+    // byte ranges work although the vault plugin ignores Range.
+    const rawPath = (req.url ?? '').split('?')[0]!;
+    if (rawPath.startsWith('/ui/media/')) {
+      const payload = await verifyBearer(auth, req.headers.authorization, res);
+      if (!payload) {
+        unauthorized(res, auth);
         return;
       }
-      // The jobs link renders only when the viewer could actually open /ui/runner: unscoped view.
-      const unscoped = session ? session.roots === undefined : tokenScopeRoots(payload!) === undefined;
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(ctx.config.RUNNER_URL && unscoped ? UI_HTML.replace('<!--NAV_TABS-->', RUNNER_TABS_HTML) : UI_HTML);
-      return;
-    }
-    if (path === '/ui/callback' && auth.ui) {
-      const result = await auth.ui.handleCallback(url, req.headers.cookie);
-      if (!result) {
-        res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' });
-        res.end(UI_DENIED_HTML);
+      const roots = tokenScopeRoots(payload);
+      res.scope = scopeLabel(roots);
+      let vaultPath: string;
+      try {
+        vaultPath = decodeURIComponent(rawPath.slice('/ui/media/'.length));
+      } catch {
+        sendJson(res, 400, { error: 'bad_request' });
         return;
       }
-      res.writeHead(302, { Location: result.location, 'Set-Cookie': result.cookies });
-      res.end();
+      try {
+        const mctx = scopeContext(ctx, roots);
+        const target = mediaTarget(mctx, vaultPath);
+        const cached = await mediaCache.ensure(target.path, () => readVaultMedia(mctx, target.path));
+        sendMedia(res, cached.file, cached.size, target.type, req.headers.range);
+      } catch (e) {
+        const code = e instanceof BrainError ? e.code : 'upstream_error'; // not a refusal: the vault failed
+        if (!(e instanceof BrainError)) log.warn('media fetch failed', { error: (e as Error).message });
+        if (res.headersSent) res.end();
+        else sendJson(res, !(e instanceof BrainError) ? 502 : code === 'not_found' ? 404 : code === 'adapter_unavailable' ? 503 : 400, { error: code });
+      }
       return;
     }
     if (path.startsWith('/ui/api/')) {
-      // A signed-in session or a bearer token; the scope it granted bounds the view.
-      let granted: string[] | undefined;
-      const session = auth.ui?.session(req.headers.cookie);
-      if (session) {
-        granted = session.roots;
-        res.caller = 'ui-session';
-      } else {
-        const payload = await verifyBearer(auth, req.headers.authorization, res);
-        if (!payload) {
-          unauthorized(res, auth);
-          return;
-        }
-        granted = tokenScopeRoots(payload);
+      // A bearer token; the scope it carries bounds the view.
+      const payload = await verifyBearer(auth, req.headers.authorization, res);
+      if (!payload) {
+        unauthorized(res, auth);
+        return;
       }
+      const granted = tokenScopeRoots(payload);
       // Optional ?scope= narrows the dashboard within the granted scope (never widens it).
       const effective = narrowScope(granted, url.searchParams.get('scope'));
       res.scope = scopeLabel(effective);
       const uiCtx = scopeContext(ctx, effective);
+      if (path === '/ui/api/me') {
+        // The web container adds `runner` (it owns the runner proxy) before the app sees this.
+        sendJson(res, 200, { unscoped: effective === undefined, scope: effective ?? null });
+        return;
+      }
+      if (path === '/ui/api/veille') {
+        sendJson(
+          res,
+          200,
+          await veillePage(uiCtx, {
+            cursor: url.searchParams.get('cursor') ?? undefined,
+            category: url.searchParams.get('category') ?? undefined,
+            limit: Number(url.searchParams.get('limit')) || undefined,
+          }),
+        );
+        return;
+      }
+      if (path === '/ui/api/veille/trash') {
+        sendJson(res, 200, await veilleTrash(uiCtx));
+        return;
+      }
+      if (path === '/ui/api/veille/counts') {
+        sendJson(res, 200, await veilleCounts(uiCtx));
+        return;
+      }
       if (path === '/ui/api/graph') {
         sendJson(res, 200, buildGraph(uiCtx));
         return;
       }
       if (path === '/ui/api/agenda') {
         sendJson(res, 200, await agendaView(uiCtx));
+        return;
+      }
+      if (path === '/ui/api/health') {
+        // The lint walks the WHOLE vault, so its samples would leak out-of-scope paths: unscoped only.
+        if (effective !== undefined) {
+          sendJson(res, 403, { error: 'health is available to unscoped sessions only' });
+          return;
+        }
+        try {
+          sendJson(res, 200, await healthView(uiCtx));
+        } catch (e) {
+          sendJson(res, 503, { error: (e as Error).message });
+        }
+        return;
+      }
+      if (path === '/ui/api/status') {
+        // Names every adapter, client and job: unscoped sessions only.
+        if (effective !== undefined) {
+          sendJson(res, 403, { error: 'status is available to unscoped sessions only' });
+          return;
+        }
+        sendJson(res, 200, await statusView(uiCtx, { version: SERVER_VERSION, startedAt: STARTED_AT }));
         return;
       }
       const prefix = '/ui/api/topic/';
@@ -349,7 +369,7 @@ async function handle(
   await transport.handleRequest(req, res, body);
 }
 
-/** Build the auth gate from config: an OAuth Resource Server, plus optional /ui browser sign-in. */
+/** Build the auth gate from config: an OAuth Resource Server (the browser sign-in lives in the web container). */
 function buildAuth(ctx: ServerContext): HttpAuth {
   const { config } = ctx;
   const auth: HttpAuth = {};
@@ -377,27 +397,6 @@ function buildAuth(ctx: ServerContext): HttpAuth {
       scopes_supported: ['openid', 'profile', 'email', ACCESS_SCOPE],
     };
     auth.metadataUrl = `${new URL(config.OAUTH_RESOURCE).origin}/.well-known/oauth-protected-resource`;
-    // MCP access = UI access: the browser flow runs as an IdP client /mcp trusts — any
-    // client-id-looking OAUTH_AUDIENCE entry (the unset default is the OAUTH_RESOURCE URL,
-    // which can't start an authorize flow → the dashboard stays bearer-only). The first is the
-    // default; /ui?client=<id> signs in as another (e.g. a scoped client on a work machine —
-    // which people may use which client is enforced at the IdP). Add <origin>/ui/callback as a
-    // callback URL on each such client at the IdP.
-    const uiClientIds = (config.OAUTH_AUDIENCE ?? '')
-      .split(',')
-      .map((a) => a.trim())
-      .filter((a) => a && !a.includes('://'));
-    if (uiClientIds.length > 0) {
-      auth.ui = createUiAuth({
-        issuer: config.OAUTH_ISSUER,
-        clientIds: uiClientIds,
-        redirectUri: `${new URL(config.OAUTH_RESOURCE).origin}/ui/callback`,
-        resource: config.OAUTH_RESOURCE,
-        // Same scope derivation as a /mcp bearer (the login's granted scopes are merged in by
-        // uiauth) — the session sees exactly what this client's /mcp connection sees.
-        scopeOf: tokenScopeRoots,
-      });
-    }
   }
   if (!auth.verifier) {
     // Defensive: loadConfig already enforces OAUTH_ISSUER for MCP_TRANSPORT=http.
@@ -407,9 +406,12 @@ function buildAuth(ctx: ServerContext): HttpAuth {
 }
 
 /** Start the HTTP transport listener. Resolves once bound (the underlying server keeps the process alive). */
-export function startHttpServer(ctx: ServerContext): Promise<http.Server> {
+export function startHttpServer(ctx: ServerContext, opts: { media?: Partial<Parameters<typeof createMediaCache>[0]> } = {}): Promise<http.Server> {
   const auth = buildAuth(ctx);
-
+  const mediaCache = createMediaCache({
+    dir: join(ctx.config.DATA_DIR, 'media-cache'),
+    ...opts.media,
+  });
   const httpServer = http.createServer((req, res: TaggedResponse) => {
     const started = Date.now();
     res.on('finish', () => {
@@ -427,7 +429,7 @@ export function startHttpServer(ctx: ServerContext): Promise<http.Server> {
         ua: req.headers['user-agent'],
       });
     });
-    handle(ctx, auth, req, res).catch((err) => {
+    handle(ctx, auth, mediaCache, req, res).catch((err) => {
       log.error('http handler error', { error: (err as Error).message });
       if (res.headersSent) res.end();
       else sendJson(res, 500, { error: 'internal error' });

@@ -2,12 +2,16 @@
 
 Scheduled LLM-enrichment jobs for the second brain, plus the auth/status dashboard.
 Job #1: **Instagram bookmark summarizer** — saved reels → transcribed → summarized →
-conventions-compliant notes in the vault (`Bookmarks/Instagram/{date}_{slug}.md` + the
+notes in the vault, written through the brain's `create_note` (in the topic's folder, + the
 mp4 in `media/`, embedded and playable in Obsidian). Job #2: **daily briefing** (below).
 Job #3: **investment audit** — the [claude-pea](https://github.com/Pekno/claude-pea) daily
 portfolio audit moved in-house, reports delivered to the vault, ledger on `/portfolio`.
 
 ## The boundary (read this before adding jobs)
+
+**Shared tags.** `src/shared/tags.ts` is a copy of the
+brain's `src/brain/tags.ts`, not source: edit the brain files, then run `npm run sync:runner-shared`
+at the repo root (the root test fails on a stale copy).
 
 `brain-mcp` makes **no LLM calls** — that is a hard design rule (TDD §14). The runner is
 the "external agentic runtime" that rule always assumed: LLM work happens *here*, results
@@ -18,30 +22,23 @@ folders and never grows server-ish responsibilities (routing, taxonomy, gates).
 Pipeline: `helpers/ig_fetch.py` (instagrapi — the **only** Python; Node's
 instagram-private-api is unmaintained and a real account-ban risk) → ffmpeg +
 whisper.cpp (`@fugood/whisper.node`, prebuilt binaries, model cached in `/models`) →
-headless `claude -p` on **subscription billing** → two REST `PUT`s to the Obsidian Local
-REST API. A reel's pk enters `processed.json` only after both PUTs succeed — failures
-retry next cycle, nothing is lost.
+headless `claude -p` on **subscription billing** → the mp4 is `PUT` to the Obsidian Local
+REST API and the note is written through the brain's `create_note` (the brain stamps the
+frontmatter). **The brain is required** (`BRAIN_MCP_*`): a run without it fails before fetching
+anything, and while the brain is down imports simply wait. A reel's pk enters `processed.json`
+only after the mp4 PUT and `create_note` both succeed — failures retry next cycle, nothing is lost.
 
 ## One-time setup
 
-1. **Register the topics** (any MCP client — data only, no deploy), parent first:
+1. **Register the topics** (any MCP client — data only, no deploy). The runner stamps reel
+   notes with `projects/bookmarked-instagram-ideas` and audit reports with
+   `finance/investissement/audits` (constants in the jobs, not env). Each topic routes its
+   obsidian folder: `Bookmarks/Instagram` and `Finance/Investments`.
 
-   ```json
-   create_topic { "slug": "bookmarks", "label": "Bookmarks",
-     "routes_when": "Saved external content captured for later: social bookmarks, reels, videos, links — summarized ideas rather than my own writing.",
-     "sources": { "obsidian": { "folder": "Bookmarks" } }, "tags": ["bookmarks"] }
-
-   create_topic { "slug": "bookmarks/instagram", "label": "Instagram",
-     "routes_when": "Ideas, transcripts and summaries extracted from saved Instagram reels.",
-     "sources": { "obsidian": { "folder": "Bookmarks/Instagram" } },
-     "tags": ["bookmarks", "instagram"],
-     "persona": "Notes here are auto-generated from reel transcripts; wording may reflect transcription errors. The embedded mp4 is the ground truth." }
-   ```
-
-2. **Sign in on the dashboard** — at `https://<brain-host>/ui/runner/`, where brain-mcp
-   proxies it behind the `/ui` OIDC sign-in (needs `RUNNER_URL` on brain-mcp — the compose
+2. **Sign in on the Jobs screen** — at `https://<brain-host>/ui/jobs`, where the web container
+   proxies the runner behind the `/ui` OIDC sign-in (needs `RUNNER_URL` on brain-mcp — the compose
    file defaults it; unscoped sessions only, TLS comes with the brain's proxy). The runner
-   publishes no port of its own, so this proxy is the ONLY way in — no dashboard password.
+   publishes no port of its own and renders no pages, so this proxy is the ONLY way in — no password.
    Credential endpoints refuse plain HTTP unless `ALLOW_INSECURE_AUTH=true` — use that only
    for a first boot while brain-mcp is still plain-HTTP LAN, then unset:
    - **Claude** — "Sign in with Claude" → authorize on claude.ai → paste the one code
@@ -59,7 +56,7 @@ retry next cycle, nothing is lost.
      (fewer challenges), copy your old `session.json` into the `runner-state` volume at
      `/state/ig/session.json` before first login.
 
-3. **Trigger the first run** from the dashboard ("Run now") and watch `docker logs`.
+3. **Trigger the first run** from the Jobs screen ("Lancer") and watch `docker logs`.
 
 ## Migrating pre-runner notes
 
@@ -96,13 +93,14 @@ it; weekends skip automatically. Each run, Claude starts from the quotes the pol
 WebSearch/WebFetch (news from the `news_rss` feeds, Reddit hot topics — those tools ride
 Anthropic's infra, which is why the container IP doesn't get 403'd; it re-fetches a quote
 only when the pre-collected one is missing or stale), analyzes it all against the
-portfolio, and writes the dated report into the vault (`INVEST_VAULT_FOLDER`, default
-`Finance/Investments`, topic `INVEST_TOPIC_SLUG` — register it via `create_topic` first,
-like the bookmarks topics).
+portfolio, and writes the dated report into the vault through the brain's `create_note` (topic
+`finance/investissement/audits` — register it via `create_topic` first, like the bookmarks topic;
+a same-day re-run replaces the day's report via `update_note`). The brain is required: without
+`BRAIN_MCP_*` (or a refused token) the run fails up front, before the Claude run is spent.
 
 With the brain's MCP credentials set (`BRAIN_MCP_CLIENT_ID`/`_SECRET`/`_ISSUER`/`_RESOURCE` — the
 runner mints a fresh client_credentials token per run, since a pasted access token expires within
-the hour), the run also gets `lookup_instrument` and
+the hour), the run gets `lookup_instrument` and
 `upsert_instrument` over MCP (watchlist-only writes — ledger writes stay human-gated), so a
 verified new piste is **registered** rather than left as a copy-paste block in the report.
 Each watchlist line carries its own memory in `watch_notes` — thesis, entry condition,
@@ -110,10 +108,10 @@ introduction price, and a `review_by` deadline — written via `upsert_instrumen
 `watch_note` and read back on the line in `portfolio.json`. That's what turns a piste into a
 tracked one: every audit restates its price move and what the day's news said about it, and
 once `review_by` passes the agent must conclude enter / extend / drop instead of re-arguing
-the thesis forever. Without the MCP vars the job still runs; the memory just isn't persisted.
+the thesis forever. The same minted token writes the report.
 
 The portfolio itself lives in the runner's SQLite DB (`/state/runner.db`) and is managed on
-the dashboard **/portfolio** page: instruments, buy/sell transactions (quantity + PRU are
+the web app's **Portfolio** screen (`/ui/portfolio`): instruments, buy/sell transactions (quantity + PRU are
 *derived* from the ledger — PRU is the weighted-average buy price incl. fees), the investor
 profile JSON, and a value-over-time chart fed by the quote snapshots the poller keeps fresh.
 
@@ -173,6 +171,16 @@ runs just rewrite Friday's row. Dormant while no instrument has a symbol; if Yah
 the container IP the run fails (alert after 3 in a row) and the audit agent remains the
 fallback collector.
 
+## Job #5: reel stills (manual only)
+
+`reel-stills` is **never scheduled**: it runs only when you press it on the Jobs screen, because it
+writes new files into the vault. For every `media/{code}.mp4` without a `media/{code}.jpg` it
+downloads the video, cuts one 480 px-wide still a third of the way in (ffmpeg/ffprobe), and
+uploads it. One file at a time, at most 60 per run (press again for the rest), idempotent
+(existing jpgs are skipped; codes that failed once are remembered in `STATE_DIR/stills-failed.json` and skipped on later runs, delete the file to retry), per-file failures are reported as job items without stopping the run.
+New reels get their still at import time (a failed still never fails the reel); this job backfills
+the reels imported before. The veille view of the web dashboard shows the stills.
+
 ## Adding a source (YouTube, …)
 
 The job framework is generic (`src/jobs/types.ts`: id + cadence + `run()`):
@@ -203,9 +211,9 @@ spelled out first ("Reconnect Claude: dashboard → Claude → Sign in", "Reconn
   and one reminder at 3 in a row. Then quiet until it recovers, so an hourly job stuck on one
   error is one push, not 24;
 - **recovered**: the first OK run after failures (low priority), which confirms a reconnect worked;
-- **needs attention**: a run that succeeded degraded (the audit with its `/mcp` token refused,
-  so no piste got registered). Pushed every run, and shown in the dashboard's run history.
+- **needs attention**: a run that succeeded degraded (e.g. the brain's topic folder differs from
+  the runner's folder setting). Pushed every run, and shown in the Jobs screen's run history.
 
-Tapping an alert opens the dashboard: `DASHBOARD_PUBLIC_URL`, or by default
-`BRAIN_MCP_RESOURCE`'s origin + `/ui/runner/` (the brain's public proxy). Policy, wording and
+Tapping an alert opens the Jobs screen: `DASHBOARD_PUBLIC_URL`, or by default
+`BRAIN_MCP_RESOURCE`'s origin + `/ui/jobs`. Policy, wording and
 the error → fix table live in `src/alerts.ts`.

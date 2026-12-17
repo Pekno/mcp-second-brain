@@ -19,6 +19,17 @@ export interface JobResult {
    * ntfy on every run and folded into the stored message (../alerts.ts) — not for routine noise.
    */
   warnings?: string[];
+  /** One row per unit of work (a reel), failed ones included — stored as job_items. */
+  itemLog?: JobItem[];
+}
+
+export interface JobItem {
+  /** What the item is, e.g. the reel code. */
+  key: string;
+  ok: boolean;
+  error?: string;
+  ms: number;
+  tokens: number;
 }
 
 export interface Job {
@@ -28,6 +39,8 @@ export interface Job {
   /** Base cadence; the scheduler adds random jitter on top. */
   readonly intervalMinutes: number;
   readonly jitterMinutes: number;
+  /** Never armed by the scheduler: runs only when triggered by hand (jobs that write new files). */
+  readonly manual?: boolean;
   /** Daily at this local HH:MM instead of the interval cadence (recap-style jobs). */
   readonly atTime?: string;
   run(): Promise<JobResult>;

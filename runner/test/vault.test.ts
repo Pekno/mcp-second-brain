@@ -48,4 +48,10 @@ describe('VaultClient', () => {
     expect(files).toEqual(['a.md', 'media/']);
     expect(await new VaultClient(BASE, 'k', mockFetch(404).impl).list('Nope')).toEqual([]);
   });
+
+  it('list(""): the vault root is /vault/ — a double slash gets a 400 from the plugin', async () => {
+    const { impl, calls } = mockFetch(200, JSON.stringify({ files: [] }));
+    await new VaultClient(BASE, 'k', impl).list('');
+    expect(calls[0]?.url).toBe(`${BASE}/vault/`);
+  });
 });

@@ -1,0 +1,165 @@
+import type { ReactNode } from 'react';
+import { safeHttpUrl, type RunnerRun } from '../api';
+import { Icon } from '../icons';
+import { Card } from '../motion-kit';
+import { Dot, jobState, when } from '../runner-kit';
+import { costLine, dryWarning, failing, jobMeta, relTime, scheduleText, type Job, type Spend } from './model';
+
+export function NoteList({ notes }: { notes: string[] }) {
+  return (
+    <ul className="mt-1 space-y-0.5 text-xs text-muted">
+      {notes.map((n, i) => {
+        const href = safeHttpUrl(n);
+        return (
+          <li key={i} className="break-all">
+            {href ? <a href={href} target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">{href}</a> : n}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** Relative time first, the absolute date and time next to it. */
+export function At({ iso, now }: { iso: string | null; now: number }) {
+  if (!iso) return <>—</>;
+  return <>{relTime(iso, now)} <span className="text-muted">· {when(iso)}</span></>;
+}
+
+function RunButton({ job, title, busy, label, onRun }: { job: Job; title: string; busy: boolean; label: string; onRun: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onRun}
+      disabled={job.running || busy}
+      aria-label={`${job.running ? 'En cours…' : label} : ${title}`}
+      className="btn inline-flex shrink-0 items-center gap-1.5 rounded-full bg-accent px-4 py-1.5 text-sm text-accent-fg"
+    >
+      {job.running ? <Icon name="loader" size={14} className="animate-spin motion-reduce:animate-none" /> : <Icon name={label === 'Appliquer' ? 'check' : 'play'} size={14} />}
+      {job.running ? 'En cours…' : label}
+    </button>
+  );
+}
+
+/** Announces a run starting or ending to screen readers; always mounted so the change is spoken. */
+function Live({ jobs }: { jobs: Job[] }) {
+  const on = jobs.filter((j) => j.running).map((j) => jobMeta(j).title);
+  return <p aria-live="polite" className="sr-only">{on.length ? `${on.join(', ')} : en cours` : ''}</p>;
+}
+
+const Err = ({ message }: { message: string | null }) => (message ? <p role="alert" className="pop-in text-sm text-danger">{message}</p> : null);
+
+export interface CardProps { busy: string | null; error: { id: string; message: string } | null; now: number; onRun: (id: string) => void }
+
+export function JobCard({ job, spend, ...p }: CardProps & { job: Job; spend: Spend | undefined }) {
+  const st = jobState(job);
+  const meta = jobMeta(job);
+  const bad = failing(job);
+  const cost = costLine(spend);
+  return (
+    <Card className={`relative overflow-hidden p-5 transition-[border-color,box-shadow] duration-200 ease-out ${bad ? 'border-danger! shadow-[0_0_28px_-10px_var(--color-danger)]' : 'hover:border-accent/40 hover:shadow-lg'}`}>
+      {job.running && <div aria-hidden className="absolute inset-x-0 top-0 h-0.5 animate-[shimmer_1.4s_linear_infinite] bg-[linear-gradient(90deg,transparent,var(--color-accent),transparent)] bg-[length:200%_100%] motion-reduce:animate-none" />}
+      <div id={`job-${job.id}`} className="scroll-mt-8 space-y-3">
+        <div className="flex items-center gap-3">
+          <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-surface-2 ${bad ? 'text-danger' : 'text-accent'}`}>
+            <Icon name={bad ? 'alert' : meta.icon} size={18} />
+          </span>
+          <h3 className="min-w-0 flex-1 font-medium">{meta.title}</h3>
+          <RunButton job={job} title={meta.title} busy={p.busy === job.id} label="Lancer" onRun={() => p.onRun(job.id)} />
+        </div>
+        <div>
+          {meta.text && <p className="text-sm text-muted">{meta.text}</p>}
+          <p className="mt-0.5 font-mono text-[11px] text-muted">{job.id}</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+          <Dot tone={st.tone} label={st.text} live={job.running} />
+          <span className="text-sm text-muted">{job.manual ? 'Manuel' : scheduleText(job.schedule)}</span>
+        </div>
+        {bad && job.lastResult?.message && <p className="text-sm break-words text-danger">{job.lastResult.message}</p>}
+        <Err message={p.error?.id === job.id ? p.error.message : null} />
+        <dl className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-2">
+          <div><dt className="text-xs text-muted">Dernier passage</dt><dd><At iso={job.lastRunAt} now={p.now} /></dd></div>
+          {!job.manual && <div><dt className="text-xs text-muted">Prochain</dt><dd><At iso={job.nextRunAt} now={p.now} /></dd></div>}
+        </dl>
+        {cost && <p className="text-xs text-muted">{cost}</p>}
+        <Live jobs={[job]} />
+      </div>
+    </Card>
+  );
+}
+
+function Step({ n, title, done = false, last = false, children }: { n: number; title: string; done?: boolean; last?: boolean; children: ReactNode }) {
+  return (
+    <li data-done={done || undefined} className={`relative flex flex-col gap-2 rounded-xl bg-surface-2 p-4 text-sm ${last ? '' : 'md:after:absolute md:after:top-7 md:after:-right-3 md:after:h-px md:after:w-3 md:after:bg-fg/25'}`}>
+      <div className="flex items-center gap-2">
+        <span aria-hidden className={`grid h-6 w-6 place-items-center rounded-full border text-xs ${done ? 'border-ok text-ok' : 'border-fg/25'}`}>
+          {done ? <Icon name="check" size={14} /> : n}
+        </span>
+        <h4 className="font-medium"><span className="sr-only">Étape {n} :</span> {title}{done && <> <span className="sr-only">(terminée)</span></>}</h4>
+      </div>
+      {children}
+    </li>
+  );
+}
+
+const Result = ({ job, now }: { job: Job; now: number }) => {
+  const st = jobState(job);
+  return (
+    <>
+      <Dot tone={st.tone} label={st.text} live={job.running} />
+      <p><span className="text-xs text-muted">Dernier passage · </span><At iso={job.lastRunAt} now={now} /></p>
+      {job.lastResult?.message && <p className={`text-xs break-words ${failing(job) ? 'text-danger' : 'text-muted'}`}>{job.lastResult.message}</p>}
+    </>
+  );
+};
+
+/** `X` and `X-apply` as one card: dry run, read the proposals, apply. */
+export function PairCard({ dry, apply, dryRun, ...p }: CardProps & { dry: Job; apply: Job; dryRun: RunnerRun | undefined }) {
+  const meta = jobMeta(dry);
+  const bad = failing(dry) || failing(apply);
+  const warn = dryWarning(dry, p.now);
+  const dryDone = dry.lastResult?.ok === true && warn === null && !dry.running;
+  const applyDone = apply.lastResult?.ok === true && !apply.running && !!apply.lastRunAt && !!dry.lastRunAt && Date.parse(apply.lastRunAt) > Date.parse(dry.lastRunAt);
+  const extra = dryRun ? dryRun.notesTotal - dryRun.notes.length : 0;
+  return (
+    <Card className={`relative overflow-hidden p-5 transition-[border-color,box-shadow] duration-200 ease-out lg:col-span-2 ${bad ? 'border-danger! shadow-[0_0_28px_-10px_var(--color-danger)]' : 'hover:border-accent/40 hover:shadow-lg'}`}>
+      {(dry.running || apply.running) && <div aria-hidden className="absolute inset-x-0 top-0 h-0.5 animate-[shimmer_1.4s_linear_infinite] bg-[linear-gradient(90deg,transparent,var(--color-accent),transparent)] bg-[length:200%_100%] motion-reduce:animate-none" />}
+      <div id={`job-${dry.id}`} className="scroll-mt-8 space-y-4">
+        <div className="flex items-start gap-3">
+          <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-surface-2 ${bad ? 'text-danger' : 'text-accent'}`}>
+            <Icon name={bad ? 'alert' : meta.icon} size={18} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <h3 className="font-medium">{meta.title}</h3>
+            <p className="mt-0.5 text-sm text-muted">{jobMeta(dry).text}</p>
+            <p className="mt-0.5 font-mono text-[11px] text-muted">{dry.id} <Icon name="arrowRight" size={11} className="mx-0.5" /> {apply.id}</p>
+          </div>
+        </div>
+        {warn && (
+          <p className="pop-in flex items-start gap-2 rounded-xl border border-warn px-3 py-2 text-sm">
+            <Icon name="alert" size={16} className="mt-0.5 text-warn" />
+            <span>{warn}</span>
+          </p>
+        )}
+        <ol className="grid gap-3 md:grid-cols-3">
+          <Step n={1} title="Essai à blanc" done={dryDone}>
+            <Result job={dry} now={p.now} />
+            {dryRun && dryRun.notes.length > 0 && <NoteList notes={dryRun.notes} />}
+            {extra > 0 && <p className="text-xs text-muted">+{extra} autres</p>}
+            <Err message={p.error?.id === dry.id ? p.error.message : null} />
+            <div className="mt-auto pt-1"><RunButton job={dry} title={meta.title} busy={p.busy === dry.id} label="Lancer l’essai" onRun={() => p.onRun(dry.id)} /></div>
+          </Step>
+          <Step n={2} title="Relire">
+            <p className="text-muted">Les propositions sont des fichiers sur le volume du runner : relisez-les avant d’appliquer.</p>
+          </Step>
+          <Step n={3} title="Appliquer" done={applyDone} last>
+            <div id={`job-${apply.id}`} className="scroll-mt-8 space-y-2"><Result job={apply} now={p.now} /></div>
+            <Err message={p.error?.id === apply.id ? p.error.message : null} />
+            <div className="mt-auto pt-1"><RunButton job={apply} title={meta.title} busy={p.busy === apply.id} label="Appliquer" onRun={() => p.onRun(apply.id)} /></div>
+          </Step>
+        </ol>
+        <Live jobs={[dry, apply]} />
+      </div>
+    </Card>
+  );
+}

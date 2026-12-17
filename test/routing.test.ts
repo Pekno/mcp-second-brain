@@ -1,11 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import { z } from 'zod';
-import { AdapterRegistry } from '../src/adapters/registry.js';
-import { TopicStore } from '../src/taxonomy/store.js';
-import { searchKnowledge, resolveTopics } from '../src/routing/engine.js';
-import type { ServerContext } from '../src/context.js';
-import type { KnowledgeHit, Searchable } from '../src/adapters/types.js';
-import { loadConfig } from '../src/config.js';
+import { AdapterRegistry } from '../src/brain/adapters/registry.js';
+import { TopicStore } from '../src/brain/taxonomy/store.js';
+import { searchKnowledge, resolveTopics } from '../src/brain/routing/engine.js';
+import type { ServerContext } from '../src/brain/context.js';
+import type { KnowledgeHit, Searchable } from '../src/brain/adapters/types.js';
+import { loadConfig } from '../src/brain/config.js';
 
 class StubSource implements Searchable {
   calls = 0;
@@ -55,6 +55,20 @@ describe('resolveTopics', () => {
     store.createTopic({ slug: 'house', label: 'House', routes_when: 'nas homelab network' }, 'now');
     store.createTopic({ slug: 'finance', label: 'Finance', routes_when: 'banking taxes' }, 'now');
     expect(resolveTopics(ctx, 'my homelab nas setup').map((t) => t.slug)).toContain('house');
+  });
+});
+
+describe('searchKnowledge — stale hits', () => {
+  it('sorts hits flagged meta.stale after fresh ones, whatever their score, without dropping them', async () => {
+    const stale = new StubSource('obsidian', 'ok', { score: 0.99, meta: { stale: true } });
+    const fresh = new StubSource('github', 'ok', { score: 0.1 });
+    const { ctx, store } = ctxWith([stale, fresh]);
+    store.createTopic(
+      { slug: 'projects', label: 'Projects', sources: { obsidian: {}, github: { repos: ['x/y'] } } as never },
+      'now',
+    );
+    const res = await searchKnowledge(ctx, 'q', 'projects', 15);
+    expect(res.hits.map((h) => h.source)).toEqual(['github', 'obsidian']);
   });
 });
 

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { normalizeTag, tagMatches } from '../src/tags.js';
+import { normalizeTag, tagMatches } from '../src/brain/tags.js';
 
 describe('normalizeTag', () => {
   it('lowercases, strips accents, and dash-joins words', () => {

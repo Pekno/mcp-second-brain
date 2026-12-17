@@ -10,3 +10,5 @@ docker
 .vscode
 .claude
 npm-debug.log
+# web/ is its own image (web/Dockerfile)
+web
