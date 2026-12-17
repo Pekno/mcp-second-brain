@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { action } from './api';
 import { Confirm } from './runner-kit';
-import { P, eur, parseNum, readJson, today, type PfAccount, type PfInstrument, type PfPosition, type PfTx } from './portfolio-kit';
+import { P, eur, parseNum, plainNum, readJson, today, type PfAccount, type PfInstrument, type PfPosition, type PfTx } from './portfolio-kit';
 
 const input = 'w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm';
 const btn = 'rounded-full bg-accent px-4 py-1.5 text-sm text-accent-fg disabled:opacity-50';
@@ -44,11 +44,13 @@ export function AccountForm({ editing, onDone, onCancel }: { editing: PfAccount 
   const [id, setId] = useState('');
   const [label, setLabel] = useState('');
   const [kind, setKind] = useState('');
+  const [currency, setCurrency] = useState('EUR');
   const [managed, setManaged] = useState(false);
   const w = useWrite(onDone);
   useEffect(() => {
     if (!editing) return;
     setId(editing.id);
+    setCurrency(editing.currency || 'EUR');
     setLabel(editing.label);
     setKind(editing.kind);
     setManaged(editing.managed);
@@ -57,10 +59,11 @@ export function AccountForm({ editing, onDone, onCancel }: { editing: PfAccount 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!id.trim() || !label.trim()) return w.setError('Identifiant et libellé requis.');
-    if (await w.run(`${P}/account`, { id: id.trim(), label: label.trim(), kind: kind.trim(), managed })) {
+    if (await w.run(`${P}/account`, { id: id.trim(), label: label.trim(), kind: kind.trim(), currency: currency.trim().toUpperCase() || 'EUR', managed })) {
       setId('');
       setLabel('');
       setKind('');
+      setCurrency('EUR');
       setManaged(false);
       onCancel();
     }
@@ -68,10 +71,11 @@ export function AccountForm({ editing, onDone, onCancel }: { editing: PfAccount 
   return (
     <form onSubmit={submit} className="space-y-3" aria-label="Compte">
       <h3 className="font-medium">{editing ? `Modifier le compte ${editing.label}` : 'Ajouter ou modifier un compte'}</h3>
-      <div className="grid gap-3 sm:grid-cols-3">
-        <Field label="Identifiant"><input className={`${input} font-mono`} value={id} onChange={(e) => setId(e.target.value)} placeholder="per-insurer" /></Field>
+      <div className="grid gap-3 sm:grid-cols-4">
+        <Field label="Identifiant"><input className={`${input} font-mono`} value={id} readOnly={!!editing} onChange={(e) => setId(e.target.value)} placeholder="per-insurer" /></Field>
         <Field label="Libellé"><input className={input} value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Insurer Retirement PER" /></Field>
         <Field label="Type"><input className={input} value={kind} onChange={(e) => setKind(e.target.value)} placeholder="pea, cto, av, per…" /></Field>
+        <Field label="Devise"><input className={input} value={currency} maxLength={8} onChange={(e) => setCurrency(e.target.value)} /></Field>
       </div>
       <label className="flex items-center gap-2 text-sm">
         <input type="checkbox" checked={managed} onChange={(e) => setManaged(e.target.checked)} />
@@ -99,7 +103,7 @@ export function TxForm({ instruments, accounts, editing, onDone, onCancel }: { i
   const [pending, setPending] = useState<Record<string, unknown> | null>(null);
   const auto = useRef('');
   const w = useWrite(onDone);
-  const num = (n: number) => String(n).replace('.', ',');
+  const num = plainNum;
 
   useEffect(() => {
     if (!editing) return;
@@ -202,7 +206,7 @@ export function TxForm({ instruments, accounts, editing, onDone, onCancel }: { i
       {pending && editing && (
         <Confirm title={`Modifier la transaction n° ${editing.id} ?`} confirmLabel="Modifier" onCancel={() => setPending(null)} onConfirm={() => void send(pending)}>
           Cette ligne du registre sera réécrite ({editing.at} {editing.ticker}, {editing.side === 'buy' ? 'achat' : 'vente'}) : quantités, PRU, investi et historique de valeur seront recalculés.
-          Nouveau montant : {eur(Number(pending.quantity) * Number(pending.unitPrice))}.
+          Nouveau montant : {pending.side === 'buy' ? 'achat' : 'vente'} de {eur(Number(pending.quantity) * Number(pending.unitPrice) + Number(pending.fees))} (quantité × prix unitaire + {eur(Number(pending.fees))} de frais).
         </Confirm>
       )}
     </form>

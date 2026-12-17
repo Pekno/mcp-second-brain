@@ -12,9 +12,11 @@ const B = 30;
 const day = (d: string) => new Date(d).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
 
 /** One line per account (dashed: net invested), a hover/keyboard tooltip listing every line at the date. */
-export function ValueChart({ series: all }: { series: PfSeries[] }) {
+export function ValueChart({ series: all, order = [] }: { series: PfSeries[]; order?: string[] }) {
   const [hover, setHover] = useState<number | null>(null);
   const series = all.filter((s) => s.points.length > 0);
+  // Colour follows the account's place in the full list, so it does not shift when a series is empty.
+  const color = (id: string) => COLORS[Math.max(0, order.indexOf(id)) % COLORS.length]!;
   const dates = [...new Set(series.flatMap((s) => s.points.map((p) => p.date)))].sort();
   if (dates.length < 2) {
     return <p className="p-6 text-center text-sm text-muted">Pas encore assez d’historique : le graphique apparaît dès que des cours ont été relevés sur deux jours différents.</p>;
@@ -39,7 +41,7 @@ export function ValueChart({ series: all }: { series: PfSeries[] }) {
     setHover((h) => Math.max(0, Math.min(dates.length - 1, (h ?? dates.length - 1) + (e.key === 'ArrowRight' ? 1 : -1))));
   };
   return (
-    <figure className="relative">
+    <figure className="relative overflow-x-auto">
       {date !== null && hover !== null && (
         <div
           role="tooltip"
@@ -47,13 +49,13 @@ export function ValueChart({ series: all }: { series: PfSeries[] }) {
           style={{ left: `${Math.min(80, Math.max(20, (x(hover) / W) * 100))}%` }}
         >
           <div className="text-muted">{day(date)}</div>
-          {series.map((s, n) => {
+          {series.map((s) => {
             const v = s.points.find((p) => p.date === date)?.total;
             if (v === undefined) return null;
             const inv = s.invested.find((p) => p.date === date)?.total;
             return (
               <div key={s.id}>
-                <span aria-hidden className="mr-1.5 inline-block h-0.5 w-3 align-middle" style={{ background: COLORS[n % COLORS.length] }} />
+                <span aria-hidden className="mr-1.5 inline-block h-0.5 w-3 align-middle" style={{ background: color(s.id) }} />
                 {s.label} <span className="font-medium">{eur(v)}</span>
                 {inv !== undefined && <span className={v - inv >= 0 ? 'text-ok' : 'text-danger'}> {signedEur(v - inv)}</span>}
               </div>
@@ -72,14 +74,14 @@ export function ValueChart({ series: all }: { series: PfSeries[] }) {
         onFocus={() => setHover((h) => h ?? dates.length - 1)}
         onKeyDown={move}
       >
-        {[vMin, (vMin + vMax) / 2, vMax].map((v) => (
-          <g key={v}>
+        {[vMin, (vMin + vMax) / 2, vMax].map((v, i) => (
+          <g key={i}>
             <line x1={L} x2={W - R} y1={y(v)} y2={y(v)} className="stroke-border" strokeDasharray="3 4" />
             <text x={L - 8} y={y(v) + 3.5} textAnchor="end" className="fill-muted text-[10px]">{nf0.format(v)}</text>
           </g>
         ))}
-        {series.map((s, n) => {
-          const c = COLORS[n % COLORS.length]!;
+        {series.map((s) => {
+          const c = color(s.id);
           const last = s.points[s.points.length - 1]!;
           return (
             <g key={s.id}>
@@ -101,9 +103,9 @@ export function ValueChart({ series: all }: { series: PfSeries[] }) {
           <svg width="16" height="8" className="mr-1 inline" aria-hidden><line x1="0" y1="4" x2="16" y2="4" className="stroke-muted" strokeWidth={2} /></svg>valeur
           <svg width="16" height="8" className="mr-1 ml-3 inline" aria-hidden><line x1="0" y1="4" x2="16" y2="4" className="stroke-muted" strokeWidth={1.5} strokeDasharray="4 4" /></svg>investi
         </span>
-        {series.map((s, n) => (
+        {series.map((s) => (
           <span key={s.id} className="inline-flex items-center gap-1.5 text-fg">
-            <span aria-hidden className="h-2 w-2 rounded-full" style={{ background: COLORS[n % COLORS.length] }} />
+            <span aria-hidden className="h-2 w-2 rounded-full" style={{ background: color(s.id) }} />
             {s.label} <span className="text-muted">{eur(s.points[s.points.length - 1]!.total)}</span>
           </span>
         ))}

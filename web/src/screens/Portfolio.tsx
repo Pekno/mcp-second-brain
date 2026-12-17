@@ -207,7 +207,7 @@ export function PortfolioScreen({ me = null, meFailed = false }: { me?: Me | nul
     return (
       <Stagger className="space-y-5">
         <Section title="Valeur du portefeuille" meta={days.size ? `${days.size} jours de relevés` : 'relevés quotidiens des cours'}>
-          <ValueChart series={view.series} />
+          <ValueChart series={view.series} order={[...pf.accounts].map((a) => a.id).sort()} />
           {view.summary && (
             <div className="mt-4 rounded-lg border border-border bg-surface-2 p-4">
               <p className="text-xs text-muted">Résumé de l’audit · {view.summary.date}</p>

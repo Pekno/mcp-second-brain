@@ -102,4 +102,11 @@ export async function readJson<T>(path: string): Promise<T> {
   return json as T;
 }
 
-export const today = () => new Date().toISOString().slice(0, 10);
+/** Local calendar date (the owner's day, not UTC's). */
+export const today = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+/** Plain decimal-comma text for prefilling inputs: never exponent notation, no trailing zeros. */
+export const plainNum = (n: number) => n.toFixed(10).replace(/\.?0+$/, '').replace('.', ',') || '0';

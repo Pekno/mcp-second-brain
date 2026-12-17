@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { PortfolioScreen } from './screens/Portfolio';
-import { parseNum, type PfJson, type PfView } from './portfolio-kit';
+import { parseNum, plainNum, type PfJson, type PfView } from './portfolio-kit';
 import type { Me } from './api';
 
 const me = (o: Partial<Me> = {}): Me => ({ unscoped: true, runner: true, scope: null, ...o });
@@ -70,6 +70,16 @@ describe('parseNum', () => {
     expect(parseNum('abc')).toBeNull();
     expect(parseNum('')).toBeNull();
     expect(parseNum('1,2,3')).toBeNull();
+  });
+});
+
+describe('plainNum', () => {
+  it('never uses exponent notation and trims zeros', () => {
+    expect(plainNum(0.0000001)).toBe('0,0000001');
+    expect(plainNum(1e-7)).not.toMatch(/e/i);
+    expect(plainNum(100)).toBe('100');
+    expect(plainNum(1.5)).toBe('1,5');
+    expect(parseNum(plainNum(0.0000001))).toBe(0.0000001);
   });
 });
 
@@ -188,7 +198,31 @@ describe('Portfolio screen', () => {
     fireEvent.click(f.getByText('Enregistrer le compte'));
     await waitFor(() => expect(posts(calls)).toHaveLength(1));
     expect(posts(calls)[0]!.path).toBe('/ui/runner/portfolio/account');
-    expect(body(posts(calls)[0]!)).toEqual({ id: 'per-x', label: 'PER X', kind: 'per', managed: true });
+    expect(body(posts(calls)[0]!)).toEqual({ id: 'per-x', label: 'PER X', kind: 'per', currency: 'EUR', managed: true });
+  });
+
+  it('editing a USD account keeps its currency and locks the id', async () => {
+    const usd = { ...pf, accounts: [{ ...pf.accounts[0]!, id: 'cto-us', label: 'CTO US', currency: 'USD' }] };
+    const calls = stub({ '/ui/runner/portfolio.json': () => ({ body: usd }), '/ui/runner/portfolio/account': () => ({ body: { ok: true } }) });
+    render(<PortfolioScreen me={me()} />);
+    fireEvent.click(await screen.findByLabelText('Modifier le compte CTO US'));
+    const f = within(box('Compte'));
+    const id = f.getByLabelText('Identifiant') as HTMLInputElement;
+    expect(id.readOnly).toBe(true);
+    expect((f.getByLabelText('Devise') as HTMLInputElement).value).toBe('USD');
+    fireEvent.click(f.getByText('Enregistrer le compte'));
+    await waitFor(() => expect(posts(calls)).toHaveLength(1));
+    expect(body(posts(calls)[0]!)).toMatchObject({ id: 'cto-us', currency: 'USD' });
+  });
+
+  it('the confirm dialog shows fees and side', async () => {
+    stub({ '/ui/runner/portfolio/tx/2': () => ({ body: { ok: true } }) });
+    render(<PortfolioScreen me={me()} />);
+    fireEvent.click(await screen.findByLabelText('Modifier la transaction 2'));
+    fireEvent.click(within(box('Transaction')).getByText('Enregistrer la modification'));
+    const t = (await screen.findByRole('dialog')).textContent!;
+    expect(t).toMatch(/achat de 1\s001,50\s€/); // 10 × 100 + 1,5 fees
+    expect(t).toMatch(/1,50\s€ de frais/);
   });
 
   it('instrument: ISIN lookup fills the listing, then posts the partial-update body', async () => {
