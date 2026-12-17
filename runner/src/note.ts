@@ -90,11 +90,15 @@ export interface ParsedSummary {
   body: string;
   tags: string[];
   category: string;
+  /** Raw slugs from the "## Related topics" section, unchecked (the job validates them against the brain's list). */
+  topics: string[];
   /** Why the summary must not be written as is; empty when it passes. */
   problems: string[];
 }
 
 const CATEGORY_SECTION = /^##\s+Category\s*$\s*^(.*)$\n?/im;
+
+const TOPICS_SECTION = /^##\s+Related topics[ \t]*$\s*(^[^#\s].*$\n?)?/im;
 
 /**
  * Split and check the summarizer's Markdown before it becomes a note. Tags are respelled to the
@@ -104,7 +108,8 @@ const CATEGORY_SECTION = /^##\s+Category\s*$\s*^(.*)$\n?/im;
 export function parseSummary(summary: string, vocabulary: string[] = []): ParsedSummary {
   const split = splitTags(summary);
   const categoryLine = CATEGORY_SECTION.exec(summary)?.[1] ?? ''; // found before or after Tags
-  const body = split.body.replace(CATEGORY_SECTION, '').trimEnd();
+  const body = split.body.replace(TOPICS_SECTION, '').replace(CATEGORY_SECTION, '').trimEnd();
+  const topics = (TOPICS_SECTION.exec(summary)?.[1] ?? '').split(/[\s,]+/).filter((s) => s && s.toLowerCase() !== 'none');
   const category = normalizeTag(categoryLine.replace(/[`*#]/g, ''));
 
   const known = new Map(vocabulary.map((t) => [tagKey(t), t]));
@@ -127,7 +132,7 @@ export function parseSummary(summary: string, vocabulary: string[] = []): Parsed
   if (!(CATEGORIES as readonly string[]).includes(category)) {
     problems.push(`the category "${categoryLine.trim()}" is not one of ${CATEGORIES.join(', ')}`);
   }
-  return { body, tags, category, problems };
+  return { body, tags, category, topics, problems };
 }
 
 export interface ReelBody {

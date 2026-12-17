@@ -11,6 +11,8 @@ import { cutStill } from '../still.js';
 import { emptyUsage, hasBrainMcp, runClaude, withUsage } from '../claude.js';
 import { BrainToolError, openBrain } from '../brain-client.js';
 import type { ClaudeAuth } from '../claude.js';
+import { loadTopicChoices, pickTopics, topicsBlock } from '../topics.js';
+import type { TopicChoice } from '../topics.js';
 import { folderTags, frontmatterTags, noteBasename, parseSummary, reelBody, topTags } from '../note.js';
 import type { ParsedSummary } from '../note.js';
 import type { VaultClient } from '../vault.js';
@@ -39,14 +41,22 @@ export const BOOKMARKS_TOPIC = 'projects/bookmarked-instagram-ideas';
  * own wrapper. One pass with a function replacer — `$&` in a caption stays literal, and a caption
  * that contains `{{transcript}}` is not filled in turn.
  */
-export function fillSummaryPrompt(template: string, caption: string, transcript: string, vocabulary: string[] = []): string {
+export function fillSummaryPrompt(
+  template: string,
+  caption: string,
+  transcript: string,
+  vocabulary: string[] = [],
+  topics: TopicChoice[] = [],
+): string {
   const data = (s: string): string => s.replace(/<\/?(caption|transcript)>/gi, '');
-  return template.replace(/\{\{(caption|transcript|vocabulary)\}\}/g, (_m, key: string) =>
+  return template.replace(/\{\{(caption|transcript|vocabulary|topics)\}\}/g, (_m, key: string) =>
     key === 'caption'
       ? data(caption) || '(none)'
       : key === 'transcript'
         ? data(transcript) || '(no speech detected)'
-        : vocabulary.map((t) => `#${t}`).join(' ') || '(none yet, choose freely)',
+        : key === 'topics'
+          ? topicsBlock(topics)
+          : vocabulary.map((t) => `#${t}`).join(' ') || '(none yet, choose freely)',
   );
 }
 
@@ -128,9 +138,10 @@ export function instagramBookmarksJob(
   const folderWarning = (notePath: string): string =>
     `the brain's topic folder for ${BOOKMARKS_TOPIC} (${notePath.split('/').slice(0, -1).join('/')}) differs from the runner's VAULT_FOLDER (${cfg.VAULT_FOLDER}): the tag vocabulary is read from the latter`;
 
-  async function processReel(reel: Reel, template: string, pending: Set<string>, vocabulary: string[], brain: Brain, warnings: string[]): Promise<string> {
+  async function processReel(reel: Reel, template: string, pending: Set<string>, vocabulary: string[], topics: TopicChoice[], brain: Brain, warnings: string[]): Promise<string> {
     const transcript = await transcribeVideo(reel.file, stagingDir, cfg.MODELS_DIR, cfg.WHISPER_MODEL);
-    const { body, tags, category } = await summarize(fillSummaryPrompt(template, reel.caption, transcript, vocabulary), vocabulary);
+    const { body, tags, category, topics: rawTopics } = await summarize(fillSummaryPrompt(template, reel.caption, transcript, vocabulary, topics), vocabulary);
+    const related = pickTopics(rawTopics, topics);
     const title = await deriveTitle(body);
 
     const saved = new Date().toISOString().slice(0, 10);
@@ -177,6 +188,15 @@ export function instagramBookmarksJob(
       log.warn('topic folder differs from VAULT_FOLDER', { note: notePath, VAULT_FOLDER: cfg.VAULT_FOLDER });
       warnings.push(folderWarning(notePath));
     }
+    // create_note always stamps domain: [topic]; the related topics go in with one patch. Best effort:
+    // the reel is imported either way, and the veille-link job can add the links later.
+    if (related.length > 0) {
+      try {
+        await brain('update_note', { path: notePath, frontmatter_patch: { domain: [BOOKMARKS_TOPIC, ...related] } });
+      } catch (e) {
+        log.warn('related topics not written, reel kept with its own topic only', { note: notePath, error: (e as Error).message });
+      }
+    }
     pending.delete(reel.code);
     await saveJson(pendingFile, [...pending]);
     log.info('note written', { note: notePath });
@@ -214,6 +234,8 @@ export function instagramBookmarksJob(
       log.info('reels fetched', { count: reels.length });
 
       const vocabulary = reels.length > 0 ? await loadVocabulary(brain) : [];
+      // Fetched once per run; a failure leaves the list empty (reels import without links).
+      const topics = reels.length > 0 ? await loadTopicChoices(brain, BOOKMARKS_TOPIC) : [];
       const done = new Set(processed);
       const warnings: string[] = [];
       const notes: string[] = [];
@@ -225,7 +247,7 @@ export function instagramBookmarksJob(
         const started = Date.now();
         const item = (): Omit<JobItem, 'ok'> => ({ key: reel.code, ms: Date.now() - started, tokens: usage.tokensIn + usage.tokensOut });
         try {
-          notes.push(await withUsage(usage, () => processReel(reel, template, pending, vocabulary, brain, warnings)));
+          notes.push(await withUsage(usage, () => processReel(reel, template, pending, vocabulary, topics, brain, warnings)));
           done.add(reel.pk);
           await saveJson(processedFile, [...done].sort()); // after each success — crash-safe
           itemLog.push({ ...item(), ok: true });

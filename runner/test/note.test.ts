@@ -110,8 +110,18 @@ describe('parseSummary', () => {
       body: '**Self-host a feed reader.**\n\n## Ideas & actions\n\n- Try it',
       tags: ['rss', 'self-hosting', 'docker'],
       category: 'dev-tools',
+      topics: [],
       problems: [],
     });
+  });
+
+  it('lifts the Related topics section out of the body, whatever its place', () => {
+    const s = '**D.**\n\n## Ideas & actions\n\n- x\n\n## Related topics\n\ncuisine, sport\n\n## Category\n\nhome\n\n## Tags\n\n#a #b #c';
+    const out = parseSummary(s);
+    expect(out.topics).toEqual(['cuisine', 'sport']);
+    expect(out.body).not.toContain('Related');
+    expect(out.problems).toEqual([]);
+    expect(parseSummary(s.replace('cuisine, sport', 'none')).topics).toEqual([]);
   });
 
   it('respells tags to the vocabulary and keeps only the first new one', () => {

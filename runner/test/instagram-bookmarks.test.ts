@@ -38,7 +38,7 @@ function fakeVault(media: string[], opts: { failList?: boolean } = {}) {
 }
 
 /** A brain /mcp over an injected fetch: records every tool call; create_note can fail, or clash `clashes` times. */
-function fakeBrain(opts: { failNote?: boolean; clashes?: number; topicTags?: string[] | 'fail'; folder?: string } = {}) {
+function fakeBrain(opts: { failNote?: boolean; clashes?: number; topicTags?: string[] | 'fail'; folder?: string; topics?: unknown[] | 'fail'; failUpdate?: boolean } = {}) {
   const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
   let clashes = opts.clashes ?? 0;
   const fetchImpl = (async (_url: string, init: RequestInit) => {
@@ -49,6 +49,10 @@ function fakeBrain(opts: { failNote?: boolean; clashes?: number; topicTags?: str
     if (params.name === 'describe_topic') {
       return opts.topicTags === 'fail' ? reply({ code: 'unknown_topic', message: 'gone' }, true) : reply({ tags: opts.topicTags ?? [] });
     }
+    if (params.name === 'list_topics') {
+      return opts.topics === 'fail' ? new Response('bad gateway', { status: 502 }) : reply({ topics: opts.topics ?? [] });
+    }
+    if (params.name === 'update_note') return opts.failUpdate ? reply({ code: 'x', message: 'no' }, true) : reply({});
     if (opts.failNote) return new Response('bad gateway', { status: 502 });
     if (clashes-- > 0) return reply({ code: 'target_exists', message: 'A note already exists' }, true);
     return reply({ path: `${opts.folder ?? 'Bookmarks/Instagram'}/${params.arguments.title}.md` });
@@ -190,6 +194,59 @@ describe('instagram-bookmarks through the brain', () => {
     expect(prompt).toContain('#real');
     expect(prompt).not.toContain('#ideas');
     expect(prompt).not.toContain('#bookmarks'); // folder tag, as before
+  });
+});
+
+describe('instagram-bookmarks related topics', () => {
+  const reel = async () => {
+    const file = stateFile('EEE.mp4');
+    await fs.writeFile(file, 'video');
+    return [{ pk: '555', code: 'EEE', caption: 'c', author: 'a', taken_at: '2026-12-01T00:00:00Z', file }];
+  };
+  const topics = [
+    { slug: 'cuisine', label: 'Cuisine', routes_when: 'recipes', sensitivity: 'normal' },
+    { slug: 'health', label: 'Health', routes_when: 'money', sensitivity: 'high' },
+    { slug: 'health/inv', label: 'Inv', routes_when: 'etf', sensitivity: 'high' }, // inherited high
+    { slug: 'projects/bookmarked-instagram-ideas', label: 'B', routes_when: '', sensitivity: 'normal' },
+    { slug: 'projects/bookmarked-instagram-ideas/sub', label: 'S', routes_when: '', sensitivity: 'normal' },
+    { slug: 'sport', label: 'Sport', routes_when: 'training', sensitivity: 'normal' },
+  ];
+  const answer = (slugs: string) =>
+    `**A reel.**\n\n## Ideas & actions\n\n- Try it\n\n## Category\n\nhome\n\n## Related topics\n\n${slugs}\n\n## Tags\n\n#one #two #three`;
+
+  it('offers only normal, non-bookmarks topics and writes the validated picks into domain', async () => {
+    fetchMock.mockResolvedValueOnce(await reel());
+    claudeMock.mockResolvedValueOnce(answer('cuisine, health, nope, cuisine, sport, `sport`')); // high, unknown, dup dropped; capped at 2
+    const brain = fakeBrain({ topics });
+    await jobWith(fakeVault([]).vault, brain).run();
+    const prompt = claudeMock.mock.calls[0]![0] as string;
+    expect(prompt).toContain('- cuisine — Cuisine: recipes');
+    expect(prompt).toContain('- sport');
+    expect(prompt).not.toContain('health');
+    expect(prompt).not.toContain('bookmarked-instagram-ideas/sub');
+    const upd = brain.calls.find((c) => c.name === 'update_note')!;
+    expect(upd.args.frontmatter_patch).toEqual({ domain: ['projects/bookmarked-instagram-ideas', 'cuisine', 'sport'] });
+    expect(brain.notes()[0]!.args.body as string).not.toContain('Related topics');
+  });
+
+  it('none, or a failing topic list, leaves the note with its own topic and still imports', async () => {
+    fetchMock.mockResolvedValueOnce(await reel());
+    claudeMock.mockResolvedValueOnce(answer('none'));
+    const a = fakeBrain({ topics });
+    expect(await jobWith(fakeVault([]).vault, a).run()).toMatchObject({ ok: true, items: 1 });
+    expect(a.calls.some((c) => c.name === 'update_note')).toBe(false);
+
+    fetchMock.mockResolvedValueOnce(await reel());
+    claudeMock.mockResolvedValueOnce(answer('cuisine'));
+    const b = fakeBrain({ topics: 'fail' });
+    expect(await jobWith(fakeVault([]).vault, b).run()).toMatchObject({ ok: true, items: 1 });
+    expect(b.calls.some((c) => c.name === 'update_note')).toBe(false); // nothing was offered, so nothing is accepted
+  });
+
+  it('a failed domain patch does not fail the reel', async () => {
+    fetchMock.mockResolvedValueOnce(await reel());
+    claudeMock.mockResolvedValueOnce(answer('cuisine'));
+    expect(await jobWith(fakeVault([]).vault, fakeBrain({ topics, failUpdate: true })).run()).toMatchObject({ ok: true, items: 1 });
   });
 });
 

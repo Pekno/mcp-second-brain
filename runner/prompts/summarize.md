@@ -51,6 +51,13 @@ Write plain Markdown with these parts and nothing else:
   for the reel as a whole: ai-agents (AI and agents), dev-tools, self-hosting,
   web-design (web and design), finance, home, other.
 
+- A "## Related topics" section, placed before Tags: one line holding 0 to 2 slugs from the
+  list below, comma-separated, for the topics this reel would help someone working in them
+  (for instance a recipe reel and a cooking topic). Copy slugs exactly as listed. Write "none"
+  when no topic clearly fits; a weak match is worse than none.
+  Topics: 
+{{topics}}
+
 - A "## Tags" line: 3-6 lowercase #hashtags. Choose them from the tags already used in
   the vault, listed below, spelled exactly as listed. Add at most ONE tag that is not in
   the list, and only when no listed tag covers a main theme of the reel.
