@@ -191,12 +191,14 @@ describe('portfolio endpoints', () => {
       log: [{ date: '2026-08-07', note: 'introduite' }],
     };
     expect((await post('/portfolio/instrument', { ticker: 'WSEM', name: 'Piste', watch: true, watchNote: note })).status).toBe(200);
-    expect(db.watchNotes()).toEqual([{ ...note, ticker: 'WSEM' }]);
+    expect(db.watchNotes()).toEqual([{ ...note, ticker: 'WSEM', confidence: '' }]); // not rated until the audit says so
 
     // Replace semantics: the caller resends the whole note, log included.
-    const updated = { ...note, status: 'dropped', log: [...note.log, { date: '2026-08-20', note: 'these invalidee' }] };
+    const updated = { ...note, status: 'dropped', confidence: 'low', log: [...note.log, { date: '2026-08-20', note: 'these invalidee' }] };
     await post('/portfolio/instrument', { ticker: 'WSEM', watchNote: updated });
-    expect(db.watchNotes()[0]).toMatchObject({ status: 'dropped', log: updated.log });
+    expect(db.watchNotes()[0]).toMatchObject({ status: 'dropped', confidence: 'low', log: updated.log });
+    // An unknown level is refused, not stored: the card only knows three.
+    expect((await post('/portfolio/instrument', { ticker: 'WSEM', watchNote: { ...updated, confidence: 'sure' } })).status).toBe(400);
 
     // Instrument fields the note-only call omitted are untouched (partial merge still applies).
     expect(db.instruments().find((i) => i.ticker === 'WSEM')).toMatchObject({ name: 'Piste', watch: 1 });

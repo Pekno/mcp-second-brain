@@ -44,7 +44,7 @@ export function snapshotsFromData(raw: string, date: string): Snapshot[] {
   return snapshots;
 }
 
-/** Section 1 of a report (Resume executif, <=5 lines) — surfaced under the dashboard's value chart. */
+/** Section 1 of a report (Resume executif, <=5 lines) — heads the web app's Portfolio screen; its line 1 is the next best action. */
 export function summaryFromReport(report: string): string {
   const lines = report.split('\n');
   const start = lines.findIndex((l) => /r[eé]sum[eé] ex[eé]cutif/i.test(l));

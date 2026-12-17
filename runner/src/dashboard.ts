@@ -510,6 +510,7 @@ export function buildDashboard(
         reviewBy: z.string().default(''),
         status: z.string().default('watching'),
         log: z.array(z.object({ date: z.string(), note: z.string() })).default([]),
+        confidence: z.enum(['high', 'medium', 'low', '']).default(''),
       })
       .optional(),
   });

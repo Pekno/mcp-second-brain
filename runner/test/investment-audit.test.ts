@@ -124,6 +124,7 @@ describe('watch notes', () => {
       reviewBy: '2026-08-28',
       status: 'watching',
       log: [{ date: '2026-08-07', note: 'n' }],
+      confidence: 'medium',
     };
     db.upsertWatchNote(note);
     // Membership lives on the instrument row: a note can't exist without one (FK).
@@ -138,6 +139,7 @@ describe('watch notes', () => {
       review_by: '2026-08-28',
       status: 'watching',
       log: [{ date: '2026-08-07', note: 'n' }],
+      confidence: 'medium',
     });
   });
 });

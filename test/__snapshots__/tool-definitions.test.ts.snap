@@ -1014,6 +1014,15 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
           "additionalProperties": false,
           "description": "Watchlist memory for a \`watch: true\` line. Replaces the stored note wholesale — resend it whole, do not send only your change",
           "properties": {
+            "confidence": {
+              "description": "How well the thesis holds on the latest evidence — shown on the piste card",
+              "enum": [
+                "high",
+                "medium",
+                "low",
+              ],
+              "type": "string",
+            },
             "entry_condition": {
               "description": "Concrete, verifiable trigger for entering (price level, dated catalyst, fact to confirm)",
               "type": "string",

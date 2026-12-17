@@ -104,7 +104,8 @@ the hour), the run gets `lookup_instrument` and
 `upsert_instrument` over MCP (watchlist-only writes — ledger writes stay human-gated), so a
 verified new piste is **registered** rather than left as a copy-paste block in the report.
 Each watchlist line carries its own memory in `watch_notes` — thesis, entry condition,
-introduction price, and a `review_by` deadline — written via `upsert_instrument`'s
+introduction price, a `review_by` deadline and a `confidence` level (high / medium / low, the
+audit's read of the thesis, shown on the piste card) — written via `upsert_instrument`'s
 `watch_note` and read back on the line in `portfolio.json`. That's what turns a piste into a
 tracked one: every audit restates its price move and what the day's news said about it, and
 once `review_by` passes the agent must conclude enter / extend / drop instead of re-arguing
