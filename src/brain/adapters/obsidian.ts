@@ -14,6 +14,7 @@ import {
   type MediaReadable,
   type AgendaEntry,
   type AgendaScope,
+  type SearchOptions,
 } from './types.js';
 import { parseNote, serializeNote, extractAgendaItems, isStale, noteSection, WIKILINK, linkKey } from '../conventions.js';
 import type { MemoryIndex } from '../memory/index.js';
@@ -37,6 +38,13 @@ const AGENDA_CANDIDATES = {
 /** Frontmatter `tags` as a string array (the form the taxonomy/scaffold writes), or `[]`. */
 export function noteTags(frontmatter: Record<string, unknown>): string[] {
   return Array.isArray(frontmatter.tags) ? (frontmatter.tags as unknown[]).map(String) : [];
+}
+
+/** Frontmatter `domain` (string or list) as trimmed slugs; anything else is `[]` (fail-safe). */
+export function noteDomains(frontmatter: Record<string, unknown>): string[] {
+  const d = frontmatter.domain;
+  const list = Array.isArray(d) ? d : typeof d === 'string' ? [d] : [];
+  return list.filter((x): x is string => typeof x === 'string').map((x) => x.trim()).filter(Boolean);
 }
 
 /** Per-source slice of a topic record for Obsidian routing. */
@@ -257,7 +265,7 @@ export class ObsidianAdapter
     }
   }
 
-  async search(query: string, route: unknown, limit: number): Promise<KnowledgeHit[]> {
+  async search(query: string, route: unknown, limit: number, opts: SearchOptions = {}): Promise<KnowledgeHit[]> {
     const { folder, tag } = obsidianRouteSchema.parse(route ?? {});
     // /search/simple/ takes `query` + `contextLength` as query-string params, NOT a JSON body —
     // posting them in the body leaves `query` unset and the plugin rejects the call with 400.
@@ -282,10 +290,20 @@ export class ObsidianAdapter
       if (!p) reads.set(filename, (p = this.readNote(filename).catch(() => null)));
       return p;
     };
+    // Third half of the route: a note whose `domain` names the searched topic (bookmarked reels filed
+    // elsewhere). Never a trashed note, never from a folder the routing layer put off limits.
+    const blocked = (opts.excludeFolders ?? []).map((f) => `${f.replace(/\/+$/, '')}/`);
     const inScope = async (filename: string): Promise<boolean> => {
       if (!folderPrefix && !tag) return true; // unconstrained route — keep everything
       if (folderPrefix && filename.startsWith(folderPrefix)) return true;
-      return tag ? noteTags((await readOnce(filename))?.frontmatter ?? {}).includes(tag) : false;
+      const fm = (await readOnce(filename))?.frontmatter ?? {};
+      if (tag && noteTags(fm).includes(tag)) return true;
+      return (
+        opts.topic !== undefined &&
+        fm.trashed_at === undefined &&
+        noteDomains(fm).includes(opts.topic) &&
+        !blocked.some((b) => filename.startsWith(b))
+      );
     };
 
     // With a populated index, candidates come from the hybrid recall (plugin list fused in) and each
@@ -298,7 +316,7 @@ export class ObsidianAdapter
         index: indexed,
         embedder: this.embedder,
         query,
-        filter: { folder, tag },
+        filter: { folder, tag, domain: opts.topic },
         plugin: results.map((r) => r.filename),
         limit,
       });

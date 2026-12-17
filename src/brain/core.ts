@@ -1,8 +1,8 @@
 import type { ServerContext } from './context.js';
 import { isExternalAdapter, isReadable, isSearchable, type KnowledgeHit } from './adapters/types.js';
-import { BrainError, guardPath, externalBlocked, isHigh, redact } from './gates.js';
+import { BrainError, guardPath, guardReadPath, externalBlocked, isHigh, redact } from './gates.js';
 import { isSafeVaultPath, normalizeVaultPath } from './security.js';
-import { vaultPathInScope } from './routing/scope.js';
+import { vaultPathInScope, vaultNoteLinked } from './routing/scope.js';
 import { buildFrontmatter, noteOutline, noteSection, serializeNote, validateDomain } from './conventions.js';
 import { normalizeTag } from './tags.js';
 import { hintVaultWrite } from './memory/sync.js';
@@ -78,7 +78,7 @@ export async function readNote(
   opts: { outline?: boolean; section?: string } = {},
 ) {
   const { read } = obsidian(ctx);
-  const note = await read.readNote(guardPath(ctx, rawPath));
+  const note = await read.readNote(await guardReadPath(ctx, rawPath, read));
   const body = redact(note.body); // redact BEFORE splitting: no mode can return a raw secret
   const { path, frontmatter } = note;
   // outline wins when both are passed
@@ -450,7 +450,7 @@ export async function relatedResources(
   if (isReadable(adapter) && !isExternalAdapter(adapter)) {
     // An out-of-scope anchor simply doesn't exist here (not_found, not scope_blocked).
     try {
-      ref = guardPath(ctx, ref);
+      ref = await guardReadPath(ctx, ref, adapter);
     } catch (e) {
       if ((e as BrainError).code !== 'scope_blocked') throw e;
       throw new BrainError('not_found', `Note not found: ${normalizeVaultPath(ref, ctx.config.VAULT_PRIVATE_PREFIX)}`);
@@ -475,11 +475,18 @@ export async function relatedResources(
   }
 
   const hits = await relatable.relations(ref, limit);
+  // Managed connection: related notes outside the scoped folders don't exist here, unless domain-linked.
+  const reachable = await Promise.all(
+    hits.map(
+      async (h) =>
+        h.source !== 'obsidian' ||
+        // Defense in depth: never surface a private/unsafe vault path as a node (invariant #1).
+        (isSafeVaultPath(h.uri, ctx.config.VAULT_PRIVATE_PREFIX) &&
+          (vaultPathInScope(ctx, h.uri) || (isReadable(adapter) && (await vaultNoteLinked(ctx, h.uri, adapter))))),
+    ),
+  );
   const related = hits
-    // Defense in depth: never surface a private/unsafe vault path as a node (invariant #1).
-    .filter((h) => h.source !== 'obsidian' || isSafeVaultPath(h.uri, ctx.config.VAULT_PRIVATE_PREFIX))
-    // Managed connection: related notes outside the scoped folders don't exist here.
-    .filter((h) => h.source !== 'obsidian' || vaultPathInScope(ctx, h.uri))
+    .filter((_, i) => reachable[i])
     // Redact secrets from any excerpt before it leaves (invariant #2).
     .map((h) => {
       const clean = redact(h.excerpt);

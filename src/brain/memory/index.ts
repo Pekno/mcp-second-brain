@@ -8,7 +8,7 @@ import { log } from '../logging.js';
 /** Inlined (not a .sql file): tsc does not copy non-TS files into dist. */
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS documents (
-  path TEXT PRIMARY KEY, hash TEXT NOT NULL, tags TEXT NOT NULL DEFAULT '[]', synced_at TEXT NOT NULL
+  path TEXT PRIMARY KEY, hash TEXT NOT NULL, tags TEXT NOT NULL DEFAULT '[]', domain TEXT NOT NULL DEFAULT '[]', synced_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS chunks (
   id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL, heading TEXT NOT NULL,
@@ -24,14 +24,17 @@ export interface IndexDoc {
   /** Hash of the whole note (change detection for the sync). */
   hash: string;
   tags: string[];
+  /** Frontmatter `domain` slugs; absent = none. */
+  domain?: string[];
   chunks: Chunk[];
   syncedAt: string;
 }
 
-/** Route slice: a note matches when it sits under `folder` OR carries `tag` (the vault route's semantics). */
+/** Route slice: a note matches when it sits under `folder` OR carries `tag` OR names the topic in `domain`. */
 export interface IndexFilter {
   folder?: string;
   tag?: string;
+  domain?: string;
 }
 
 export interface ChunkHit {
@@ -58,6 +61,9 @@ export class MemoryIndex {
     this.db = new Database(file);
     this.db.pragma('journal_mode = WAL');
     this.db.exec(SCHEMA_SQL);
+    // An index built before `domain` existed: add the column; the sync's hash covers domain, so every note is re-put once.
+    const cols = (this.db.prepare('PRAGMA table_info(documents)').all() as { name: string }[]).map((c) => c.name);
+    if (!cols.includes('domain')) this.db.exec("ALTER TABLE documents ADD COLUMN domain TEXT NOT NULL DEFAULT '[]'");
     const row = this.db.prepare("SELECT value FROM meta WHERE key = 'model'").get() as { value: string } | undefined;
     if (row?.value !== model) {
       // vectors from another model are meaningless: drop them, the next sync re-embeds every chunk
@@ -155,8 +161,8 @@ export class MemoryIndex {
     const insChunk = this.db.prepare('INSERT INTO chunks (path, heading, hash, text, vector) VALUES (?, ?, ?, ?, ?)');
     const insFts = this.db.prepare('INSERT INTO chunks_fts (rowid, text) VALUES (?, ?)');
     const upsertDoc = this.db.prepare(
-      `INSERT INTO documents (path, hash, tags, synced_at) VALUES (?, ?, ?, ?)
-       ON CONFLICT(path) DO UPDATE SET hash = excluded.hash, tags = excluded.tags, synced_at = excluded.synced_at`,
+      `INSERT INTO documents (path, hash, tags, domain, synced_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(path) DO UPDATE SET hash = excluded.hash, tags = excluded.tags, domain = excluded.domain, synced_at = excluded.synced_at`,
     );
     this.db.transaction(() => {
       delFts.run(doc.path);
@@ -165,7 +171,7 @@ export class MemoryIndex {
         const info = insChunk.run(doc.path, c.heading, c.hash, c.text, vectors.get(c.hash) ?? old.get(c.hash) ?? null);
         insFts.run(info.lastInsertRowid, c.headingPath ? `${c.headingPath}\n${c.text}` : c.text);
       }
-      upsertDoc.run(doc.path, doc.hash, JSON.stringify(doc.tags), doc.syncedAt);
+      upsertDoc.run(doc.path, doc.hash, JSON.stringify(doc.tags), JSON.stringify(doc.domain ?? []), doc.syncedAt);
     })();
   }
 
@@ -189,6 +195,10 @@ export class MemoryIndex {
     if (filter.tag) {
       parts.push('EXISTS (SELECT 1 FROM documents d, json_each(d.tags) j WHERE d.path = c.path AND j.value = ?)');
       args.push(filter.tag);
+    }
+    if (filter.domain) {
+      parts.push('EXISTS (SELECT 1 FROM documents d, json_each(d.domain) j WHERE d.path = c.path AND j.value = ?)');
+      args.push(filter.domain);
     }
     return { sql: parts.length ? `(${parts.join(' OR ')})` : '1', args };
   }

@@ -4,7 +4,7 @@ import type { Readable } from '../adapters/types.js';
 import { isSafeVaultPath } from '../security.js';
 import { log } from '../logging.js';
 import { chunkNote } from './chunk.js';
-import { noteTags } from '../adapters/obsidian.js';
+import { noteTags, noteDomains } from '../adapters/obsidian.js';
 import type { MemoryIndex } from './index.js';
 
 const CONCURRENCY = 6;
@@ -55,8 +55,8 @@ export function bindMemoryContext(ctx: ServerContext): void {
   if (ctx.memory) bound.set(ctx.memory.index, ctx);
 }
 
-const hashOf = (tags: string[], body: string): string =>
-  createHash('sha256').update(JSON.stringify(tags)).update('\0').update(body).digest('hex');
+const hashOf = (tags: string[], domain: string[], body: string): string =>
+  createHash('sha256').update(JSON.stringify(tags)).update('\0').update(JSON.stringify(domain)).update('\0').update(body).digest('hex');
 
 const empty = (mode: ReconcileReport['mode'], dryRun: boolean): ReconcileReport => ({
   mode, dryRun, vault: 0, documents: 0, added: 0, replaced: 0, moved: 0, removed: 0,
@@ -110,7 +110,8 @@ export async function reconcileIndex(ctx: ServerContext, opts: ReconcileOptions 
     const refresh = async (v: Readable, p: string, onNew?: (hash: string) => string | undefined): Promise<void> => {
       const note = await v.readNote(p);
       const tags = noteTags(note.frontmatter);
-      const hash = hashOf(tags, note.body);
+      const domain = noteDomains(note.frontmatter);
+      const hash = hashOf(tags, domain, note.body);
       const prev = known.get(p);
       if (prev?.hash === hash && (prev.unembedded === 0 || !canEmbed)) {
         report.unchanged++;
@@ -124,7 +125,7 @@ export async function reconcileIndex(ctx: ServerContext, opts: ReconcileOptions 
           return;
         }
       }
-      if (!dryRun) await index.put({ path: p, hash, tags, chunks: chunkNote(note.body), syncedAt }, embedder);
+      if (!dryRun) await index.put({ path: p, hash, tags, domain, chunks: chunkNote(note.body), syncedAt }, embedder);
       if (prev) report.replaced++;
       else report.added++;
     };

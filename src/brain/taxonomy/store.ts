@@ -289,6 +289,15 @@ export class TopicStore {
     return rows.map((r) => this.rowToTopic(r)).filter((t) => this.visible(t.slug));
   }
 
+  /**
+   * Every topic regardless of scope. ONLY for deny-lists (e.g. folders of `high` topics that a
+   * scoped view must never reach through a side door) — never to expose topics to a connection.
+   */
+  listAllTopics(): Topic[] {
+    const rows = this.db.prepare('SELECT * FROM topics ORDER BY slug').all() as TopicRow[];
+    return rows.map((r) => this.rowToTopic(r));
+  }
+
   getTopic(slug: string): Topic | undefined {
     return this.visible(slug) ? this.getTopicRaw(slug) : undefined;
   }

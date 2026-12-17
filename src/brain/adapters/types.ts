@@ -67,7 +67,15 @@ export interface Routable extends Adapter {
 
 /** Capability: can be queried by the routing engine for knowledge hits. */
 export interface Searchable extends Routable {
-  search(query: string, route: unknown, limit: number): Promise<KnowledgeHit[]>;
+  search(query: string, route: unknown, limit: number, opts?: SearchOptions): Promise<KnowledgeHit[]>;
+}
+
+/** Extra context from the routing layer; an adapter ignores what it does not understand. */
+export interface SearchOptions {
+  /** Slug of the topic being searched (the vault also matches notes whose `domain` names it). */
+  topic?: string;
+  /** Vault folders a `domain` match must never come from (folders of `high` topics). */
+  excludeFolders?: string[];
 }
 
 /** Capability: can read individual notes / list a folder. */

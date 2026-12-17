@@ -1,6 +1,6 @@
 import type { ServerContext } from './context.js';
-import { isExternalAdapter, type Adapter } from './adapters/types.js';
-import { vaultPathInScope } from './routing/scope.js';
+import { isExternalAdapter, type Adapter, type Readable } from './adapters/types.js';
+import { vaultPathInScope, vaultNoteLinked } from './routing/scope.js';
 import { normalizeVaultPath, scanForSecrets } from './security.js';
 
 /** A refusal or failure carrying a structured `code`; `guard()` maps it to `fail(code, message)`. */
@@ -25,6 +25,21 @@ export function guardPath(ctx: ServerContext, path: string): string {
     throw new BrainError('scope_blocked', `Path '${p}' is outside this connection's topic scope`);
   }
   return p;
+}
+
+/**
+ * `guardPath` for READS: a path outside the scoped folders is still allowed when the note is
+ * domain-linked to an in-scope topic (see `vaultNoteLinked`). Writes keep using `guardPath`.
+ */
+export async function guardReadPath(ctx: ServerContext, path: string, read: Readable): Promise<string> {
+  try {
+    return guardPath(ctx, path);
+  } catch (e) {
+    if ((e as BrainError).code !== 'scope_blocked') throw e;
+    const p = normalizeVaultPath(path, ctx.config.VAULT_PRIVATE_PREFIX);
+    if (await vaultNoteLinked(ctx, p, read)) return p;
+    throw e;
+  }
 }
 
 /** Is any of these topics `high`? Always the inherited (ancestor-max) sensitivity, never the raw column. */
