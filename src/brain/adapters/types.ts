@@ -70,12 +70,20 @@ export interface Searchable extends Routable {
   search(query: string, route: unknown, limit: number, opts?: SearchOptions): Promise<KnowledgeHit[]>;
 }
 
+/** Deny-lists for notes reached through `domain` only (see `domainLinkBlocked`). */
+export interface LinkExclusions {
+  folders: string[];
+  /** Route tags (hierarchical: a tag also covers its descendants). */
+  tags: string[];
+  domains: string[];
+}
+
 /** Extra context from the routing layer; an adapter ignores what it does not understand. */
 export interface SearchOptions {
   /** Slug of the topic being searched (the vault also matches notes whose `domain` names it). */
   topic?: string;
-  /** Vault folders a `domain` match must never come from (folders of `high` topics). */
-  excludeFolders?: string[];
+  /** What a `domain` match must never come from: folders, route tags and domain slugs of `high` topics. */
+  exclude?: LinkExclusions;
 }
 
 /** Capability: can read individual notes / list a folder. */

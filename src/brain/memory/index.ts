@@ -175,6 +175,12 @@ export class MemoryIndex {
     })();
   }
 
+  /** Tags and domain a note was indexed with; undefined when it is not indexed. */
+  meta(path: string): { tags: string[]; domain: string[] } | undefined {
+    const r = this.db.prepare('SELECT tags, domain FROM documents WHERE path = ?').get(path) as { tags: string; domain: string } | undefined;
+    return r ? { tags: JSON.parse(r.tags) as string[], domain: JSON.parse(r.domain) as string[] } : undefined;
+  }
+
   remove(path: string): void {
     this.db.transaction(() => {
       this.db.prepare('DELETE FROM chunks_fts WHERE rowid IN (SELECT id FROM chunks WHERE path = ?)').run(path);

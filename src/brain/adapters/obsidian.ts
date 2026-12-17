@@ -15,6 +15,7 @@ import {
   type AgendaEntry,
   type AgendaScope,
   type SearchOptions,
+  type LinkExclusions,
 } from './types.js';
 import { parseNote, serializeNote, extractAgendaItems, isStale, noteSection, WIKILINK, linkKey } from '../conventions.js';
 import type { MemoryIndex } from '../memory/index.js';
@@ -22,6 +23,7 @@ import type { Embedder } from '../memory/embedder.js';
 import { hybridSearch } from '../memory/search.js';
 import { isSafeVaultPath } from '../security.js';
 import { redact } from '../gates.js';
+import { tagMatches } from '../tags.js';
 
 const SIMILAR_MAX = 5;
 /** Notes that may hold an agenda item, for the plugin's JsonLogic search: a dated field or a 📅 anywhere.
@@ -45,6 +47,19 @@ export function noteDomains(frontmatter: Record<string, unknown>): string[] {
   const d = frontmatter.domain;
   const list = Array.isArray(d) ? d : typeof d === 'string' ? [d] : [];
   return list.filter((x): x is string => typeof x === 'string').map((x) => x.trim()).filter(Boolean);
+}
+
+/**
+ * True when a note reached only through its `domain` must be refused: it sits under a denied folder,
+ * carries a denied route tag (hierarchical), or lists a denied domain slug (a `high` topic).
+ */
+export function domainLinkBlocked(ex: LinkExclusions | undefined, path: string, tags: string[], domain: string[]): boolean {
+  if (!ex) return false;
+  return (
+    ex.folders.some((f) => path === f || path.startsWith(`${f.replace(/\/+$/, '')}/`)) ||
+    ex.tags.some((et) => tags.some((t) => tagMatches(et, t))) ||
+    domain.some((d) => ex.domains.includes(d))
+  );
 }
 
 /** Per-source slice of a topic record for Obsidian routing. */
@@ -292,18 +307,32 @@ export class ObsidianAdapter
     };
     // Third half of the route: a note whose `domain` names the searched topic (bookmarked reels filed
     // elsewhere). Never a trashed note, never from a folder the routing layer put off limits.
-    const blocked = (opts.excludeFolders ?? []).map((f) => `${f.replace(/\/+$/, '')}/`);
-    const inScope = async (filename: string): Promise<boolean> => {
-      if (!folderPrefix && !tag) return true; // unconstrained route — keep everything
-      if (folderPrefix && filename.startsWith(folderPrefix)) return true;
-      const fm = (await readOnce(filename))?.frontmatter ?? {};
-      if (tag && noteTags(fm).includes(tag)) return true;
-      return (
-        opts.topic !== undefined &&
-        fm.trashed_at === undefined &&
-        noteDomains(fm).includes(opts.topic) &&
-        !blocked.some((b) => filename.startsWith(b))
-      );
+    // At most MAX_PROBE out-of-folder notes are read per search, 8 at a time, in rank order.
+    // shortcut: a tag/domain match ranked below the first MAX_PROBE out-of-folder hits is not found;
+    //   raise the cap, or let the index answer it, if that is ever noticed.
+    const MAX_PROBE = Math.max(limit * 4, 40);
+    let probes = 0;
+    const why = new Map<string, 'route' | 'domain'>();
+    // Indexed mode reads tags/domain from the index, not the file (trashed_at is checked on the page read below).
+    const classify = async (filename: string): Promise<'route' | 'domain' | null> => {
+      if (!folderPrefix && !tag) return 'route'; // unconstrained route — keep everything
+      if (folderPrefix && filename.startsWith(folderPrefix)) return 'route';
+      let tags: string[];
+      let domain: string[];
+      let trashed = false;
+      const meta = this.index && this.index.count() > 0 ? this.index.meta(filename) : undefined;
+      if (meta) ({ tags, domain } = meta);
+      else {
+        if (!reads.has(filename) && filename.endsWith('.md') && probes++ >= MAX_PROBE) return null;
+        const fm = (await readOnce(filename))?.frontmatter ?? {};
+        tags = noteTags(fm);
+        domain = noteDomains(fm);
+        trashed = fm.trashed_at !== undefined;
+      }
+      if (tag && tags.includes(tag)) return 'route';
+      return opts.topic !== undefined && !trashed && domain.includes(opts.topic) && !domainLinkBlocked(opts.exclude, filename, tags, domain)
+        ? 'domain'
+        : null;
     };
 
     // With a populated index, candidates come from the hybrid recall (plugin list fused in) and each
@@ -327,9 +356,18 @@ export class ObsidianAdapter
       });
     }
 
-    const scoped = (
-      await Promise.all(candidates.map(async (r) => ((await inScope(r.filename)) ? r : null)))
-    ).filter((r): r is SimpleSearchMatch => r !== null);
+    const scoped: SimpleSearchMatch[] = [];
+    for (let i = 0; i < candidates.length && scoped.length < limit; i += 8) {
+      const chunk = candidates.slice(i, i + 8);
+      const got = await Promise.all(chunk.map((r) => classify(r.filename)));
+      chunk.forEach((r, j) => {
+        const g = got[j];
+        if (g && scoped.length < limit) {
+          scoped.push(r);
+          why.set(r.filename, g);
+        }
+      });
+    }
 
     // Mark stale hits (retired status, expired valid_until, superseded). At most `limit` reads, minus
     // those already made for the tag check; an unreadable note simply isn't marked.
@@ -343,6 +381,11 @@ export class ObsidianAdapter
       page = page.filter((_, i) => alive[i]);
       notes = notes.filter((_, i) => alive[i]);
     }
+
+    // A domain-only match that turns out trashed is dropped (the index cannot tell, the file can).
+    const live = page.map((r, i) => !(why.get(r.filename) === 'domain' && notes[i]?.frontmatter.trashed_at !== undefined));
+    notes = notes.filter((_, i) => live[i]);
+    page = page.filter((_, i) => live[i]);
 
     return page.map((r, i) => {
       const fm = notes[i]?.frontmatter;

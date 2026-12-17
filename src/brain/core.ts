@@ -80,7 +80,12 @@ export async function readNote(
   const { read } = obsidian(ctx);
   const note = await read.readNote(await guardReadPath(ctx, rawPath, read));
   const body = redact(note.body); // redact BEFORE splitting: no mode can return a raw secret
-  const { path, frontmatter } = note;
+  const { path } = note;
+  let { frontmatter } = note;
+  // Read through the domain link (outside the in-scope folders): out-of-scope topic names stay hidden.
+  if (ctx.scope && !vaultPathInScope(ctx, path) && Array.isArray(frontmatter.domain)) {
+    frontmatter = { ...frontmatter, domain: frontmatter.domain.filter((d) => typeof d === 'string' && ctx.store.hasTopic(d)) };
+  }
   // outline wins when both are passed
   if (opts.outline) return { path, frontmatter, outline: noteOutline(body) };
   if (opts.section !== undefined) {

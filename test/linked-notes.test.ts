@@ -42,7 +42,7 @@ describe('vault search: domain match', () => {
     expect(await uris()).toEqual(['Cuisine/own.md']);
   });
   it('a note domained to the topic matches; trashed, other-topic and excluded folders do not', async () => {
-    expect(await uris({ topic: 'cuisine', excludeFolders: ['Finance'] })).toEqual([
+    expect(await uris({ topic: 'cuisine', exclude: { folders: ['Finance'], tags: [], domains: [] } })).toEqual([
       'Cuisine/own.md',
       'Veille/reel.md',
       'Veille/solo.md',
@@ -52,7 +52,7 @@ describe('vault search: domain match', () => {
 
 describe('searchKnowledge hands the topic and the high-topic folders to the vault', () => {
   it('excludes high folders except for the searched lineage', async () => {
-    const seen: { topic?: string; ex?: string[] }[] = [];
+    const seen: { topic?: string; ex?: unknown }[] = [];
     const vault: Searchable = {
       id: 'obsidian',
       external: false,
@@ -61,7 +61,7 @@ describe('searchKnowledge hands the topic and the high-topic folders to the vaul
         return { ok: true };
       },
       async search(_q: string, _r: unknown, _l: number, o?: SearchOptions): Promise<KnowledgeHit[]> {
-        seen.push({ topic: o?.topic, ex: o?.excludeFolders });
+        seen.push({ topic: o?.topic, ex: o?.exclude });
         return [];
       },
     };
@@ -75,9 +75,9 @@ describe('searchKnowledge hands the topic and the high-topic folders to the vaul
     store.createTopic({ slug: 'finance/inv', label: 'I', sources: { obsidian: { folder: 'Finance/Inv' } } }, NOW);
 
     await searchKnowledge(ctx, 'q', 'cuisine', 5);
-    expect(seen.pop()).toEqual({ topic: 'cuisine', ex: ['Finance', 'Finance/Inv'] });
+    expect(seen.pop()).toEqual({ topic: 'cuisine', ex: { folders: ['Finance', 'Finance/Inv'], tags: [], domains: ['finance', 'finance/inv'] } });
     await searchKnowledge(ctx, 'q', 'finance/inv', 5);
-    expect(seen.pop()).toEqual({ topic: 'finance/inv', ex: [] }); // own lineage may see its folders
+    expect(seen.pop()).toEqual({ topic: 'finance/inv', ex: { folders: [], tags: [], domains: [] } }); // own lineage may see its folders
   });
 });
 
@@ -109,6 +109,8 @@ describe('scoped connection: read access to domain-linked notes', () => {
         ['Veille/trashed.md', fm(['domain:', '  - cuisine', 'trashed_at: 2026-01-01'])],
         ['Veille/bad.md', fm(['domain: [unclosed'])],
         ['Finance/note.md', fm(['domain:', '  - cuisine'])],
+        ['Veille/tagged.md', fm(['tags:', '  - secret/x', 'domain:', '  - cuisine'])],
+        ['Veille/dom.md', fm(['domain:', '  - secret', '  - cuisine'])],
         ['_Private/p.md', fm(['domain:', '  - cuisine'])],
       ]),
     );
@@ -123,6 +125,7 @@ describe('scoped connection: read access to domain-linked notes', () => {
     ] as const) {
       store.createTopic({ slug, label: slug, sensitivity, sources: { obsidian: { folder } } }, NOW);
     }
+    store.createTopic({ slug: 'secret', label: 'secret', sensitivity: 'high', sources: { obsidian: { tag: 'secret' } } }, NOW); // tag-routed, no folder
     const { config } = loadConfig({ DATA_DIR: './data' } as NodeJS.ProcessEnv);
     const ctx = scopeContext({ config, registry, store, now: () => NOW }, ['cuisine']);
     return { ctx, vault };
@@ -137,10 +140,15 @@ describe('scoped connection: read access to domain-linked notes', () => {
   });
   it('refuses a reel of another topic, a trashed one, a malformed one, a private one and an out-of-scope high folder', async () => {
     const { ctx } = build();
-    for (const p of ['Veille/sport.md', 'Veille/trashed.md', 'Veille/bad.md', 'Finance/note.md', 'Veille/missing.md']) {
+    for (const p of ['Veille/sport.md', 'Veille/trashed.md', 'Veille/bad.md', 'Finance/note.md', 'Veille/tagged.md', 'Veille/dom.md', 'Veille/missing.md']) {
       expect(await code(readNote(ctx, p)), p).toBe('scope_blocked');
     }
     expect(await code(readNote(ctx, '_Private/p.md'))).toBeDefined();
+  });
+  it('hides out-of-scope topic names from the frontmatter of a linked read', async () => {
+    const { ctx } = build();
+    const r = await readNote(ctx, 'Veille/reel.md');
+    expect(r.frontmatter.domain).toEqual(['cuisine']);
   });
   it('get_related surfaces linked notes only', async () => {
     const { ctx } = build();
@@ -152,5 +160,53 @@ describe('scoped connection: read access to domain-linked notes', () => {
     const empty = scopeContext(ctx, []);
     expect(empty.store.listTopics()).toEqual([]);
     expect(await code(readNote(empty, 'Veille/reel.md'))).toBe('adapter_unavailable'); // no adapter, no read
+  });
+});
+
+describe('domain match: high topics reached by tag or by domain, and read cost', () => {
+  const notes: Record<string, string> = {
+    'Veille/ok.md': fm(['domain:', '  - cuisine']),
+    'Veille/tagged.md': fm(['tags:', '  - secret/x', 'domain:', '  - cuisine']),
+    'Veille/both.md': fm(['domain:', '  - secret', '  - cuisine']),
+  };
+  const reads: string[] = [];
+  const fetchImpl = (async (url: string) => {
+    if (url.includes('/search/simple/')) {
+      return new Response(JSON.stringify(Object.keys(notes).map((filename) => ({ filename, matches: [] }))), { status: 200 });
+    }
+    const p = decodeURIComponent(url.split('/vault/')[1] ?? '');
+    reads.push(p);
+    return new Response(notes[p] ?? 'nf', { status: notes[p] ? 200 : 404 });
+  }) as FetchLike;
+  function ctxFor() {
+    const registry = new AdapterRegistry();
+    registry.register(new ObsidianAdapter({ baseUrl: 'http://x', apiKey: 'k', fetchImpl }));
+    const store = new TopicStore(':memory:', registry);
+    store.createTopic({ slug: 'cuisine', label: 'C', sources: { obsidian: { folder: 'Cuisine' } } }, NOW);
+    store.createTopic({ slug: 'secret', label: 'S', sensitivity: 'high', sources: { obsidian: { tag: 'secret' } } }, NOW);
+    const { config } = loadConfig({ DATA_DIR: './data' } as NodeJS.ProcessEnv);
+    return { config, registry, store, now: () => NOW } as ServerContext;
+  }
+  it('hidden from the linked topic search; the high topic still sees its own', async () => {
+    const ctx = ctxFor();
+    const c = await searchKnowledge(ctx, 'q', 'cuisine', 10);
+    expect(c.hits.map((h) => h.uri)).toEqual(['Veille/ok.md']);
+    const s = await searchKnowledge(ctx, 'q', 'secret', 10);
+    expect(s.hits.map((h) => h.uri)).toEqual(['Veille/both.md']); // the route tag itself is exact, as before
+  });
+  it('reads a bounded number of out-of-folder notes for a long hit list', async () => {
+    const many = Array.from({ length: 300 }, (_, i) => `Elsewhere/n${i}.md`);
+    const adapter = new ObsidianAdapter({
+      baseUrl: 'http://x',
+      apiKey: 'k',
+      fetchImpl: (async (url: string) => {
+        if (url.includes('/search/simple/')) return new Response(JSON.stringify(many.map((filename) => ({ filename, matches: [] }))), { status: 200 });
+        reads.push(url);
+        return new Response('plain', { status: 200 });
+      }) as FetchLike,
+    });
+    reads.length = 0;
+    await adapter.search('q', { folder: 'Cuisine' }, 5, { topic: 'cuisine' });
+    expect(reads.length).toBeLessThanOrEqual(40);
   });
 });

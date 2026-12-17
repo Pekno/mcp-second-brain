@@ -3,7 +3,7 @@ import { isExternalAdapter, type KnowledgeHit } from '../adapters/types.js';
 import type { Topic } from '../taxonomy/store.js';
 import { assertExternalSendAllowed, type Sensitivity } from '../security.js';
 import { externalBlocked, redact } from '../gates.js';
-import { highVaultFolders } from './scope.js';
+import { highTopics, highExclusions } from './scope.js';
 import { log } from '../logging.js';
 
 export interface SearchKnowledgeResult {
@@ -129,9 +129,9 @@ export async function searchKnowledge(
     routed_to.push({ topic: '(no match)', sources });
   }
 
-  // Folders of `high` topics: a `domain` match never pulls a note out of one, except for the searched
-  // topic itself or a topic below it (its own lineage may see its own folders).
-  const high = highVaultFolders(ctx);
+  // `high` topics: a `domain` match never pulls in a note under their folder, with their route tag or
+  // listing them, except for the searched topic itself or a topic below it.
+  const high = highTopics(ctx);
   const settled = await Promise.allSettled(
     jobs.map((job) => {
       const adapter = searchableById.get(job.adapterId)!;
@@ -139,10 +139,8 @@ export async function searchKnowledge(
       if (isExternalAdapter(adapter)) {
         assertExternalSendAllowed(job.sensitivity, `${job.adapterId} search`);
       }
-      const excludeFolders = high
-        .filter((h) => job.topicSlug !== h.slug && !job.topicSlug.startsWith(`${h.slug}/`))
-        .map((h) => h.folder);
-      return adapter.search(query, job.route, limit, { topic: job.topicSlug, excludeFolders });
+      const exclude = highExclusions(high, (h) => job.topicSlug === h || job.topicSlug.startsWith(`${h}/`));
+      return adapter.search(query, job.route, limit, { topic: job.topicSlug, exclude });
     }),
   );
 

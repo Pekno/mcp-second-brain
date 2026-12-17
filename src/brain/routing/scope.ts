@@ -1,7 +1,7 @@
 import type { ServerContext } from '../context.js';
 import { tagMatches } from '../tags.js';
-import type { Readable } from '../adapters/types.js';
-import { noteDomains } from '../adapters/obsidian.js';
+import type { Readable, LinkExclusions } from '../adapters/types.js';
+import { noteDomains, noteTags, domainLinkBlocked } from '../adapters/obsidian.js';
 
 /**
  * Route-containment helpers for managed (scoped) connections. `scopeContext` already restricts
@@ -62,19 +62,37 @@ export function scopedVaultFolders(ctx: ServerContext): string[] | 'unconstraine
   return folders;
 }
 
+/** A topic whose effective sensitivity is `high` (FULL store, ancestor-max), with its vault route if any. */
+export interface HighTopic {
+  slug: string;
+  folder?: string;
+  tag?: string;
+}
+
+/** Every `high` topic of the full store, out-of-scope ones included. */
+export function highTopics(ctx: ServerContext): HighTopic[] {
+  return ctx.store
+    .listAllTopics()
+    .filter((t) => ctx.store.effectiveSensitivity(t.slug) === 'high')
+    .map((t) => {
+      const r = t.sources.obsidian as { folder?: string; tag?: string } | undefined;
+      return { slug: t.slug, ...(r?.folder && { folder: r.folder.replace(/\/+$/, '') }), ...(r?.tag && { tag: r.tag }) };
+    });
+}
+
 /**
- * Vault folders of every topic whose effective sensitivity is `high` (FULL store, ancestor-max,
- * out-of-scope included), with the owning slug. A note under one of these is never reachable through
- * a `domain` side door: not from a topic search, not from a scoped read.
+ * Deny-lists built from the `high` topics not exempt: a note reached only through its `domain` is
+ * refused when it sits under such a topic's folder, carries its route tag, or lists it in `domain`.
  */
-export function highVaultFolders(ctx: ServerContext): { slug: string; folder: string }[] {
-  const out: { slug: string; folder: string }[] = [];
-  for (const t of ctx.store.listAllTopics()) {
-    if (ctx.store.effectiveSensitivity(t.slug) !== 'high') continue;
-    const folder = (t.sources.obsidian as { folder?: string } | undefined)?.folder;
-    if (folder) out.push({ slug: t.slug, folder: folder.replace(/\/+$/, '') });
+export function highExclusions(highs: HighTopic[], exempt: (slug: string) => boolean): LinkExclusions {
+  const ex: LinkExclusions = { folders: [], tags: [], domains: [] };
+  for (const h of highs) {
+    if (exempt(h.slug)) continue;
+    ex.domains.push(h.slug);
+    if (h.folder) ex.folders.push(h.folder);
+    if (h.tag) ex.tags.push(h.tag);
   }
-  return out;
+  return ex;
 }
 
 /** True when a (normalized) vault path is reachable on this connection. Unscoped = always. */
@@ -87,8 +105,9 @@ export function vaultPathInScope(ctx: ServerContext, path: string): boolean {
 /**
  * READ-ONLY side door for a scoped connection: a vault note outside the in-scope folders is still
  * readable when its frontmatter `domain` names an in-scope topic (a bookmarked reel filed elsewhere).
- * Never under `_Private/` (callers pass an already-normalized path), never a trashed note, never under
- * the folder of a `high` topic (the full store's deny-list, so an out-of-scope `high` folder stays shut).
+ * Never under `_Private/` (callers pass an already-normalized path) and never a trashed note. Never a
+ * note under the folder of ANY `high` topic, nor one carrying a `high` topic's route tag or listing a
+ * `high` topic in its `domain`, unless an in-scope topic is that `high` topic or one below it.
  * Fail-safe: an unreadable note or a malformed domain is "not readable". Writes never use this.
  *
  * shortcut: one extra note read per out-of-folder read (only when the folder check fails), so get_note
@@ -97,12 +116,16 @@ export function vaultPathInScope(ctx: ServerContext, path: string): boolean {
  */
 export async function vaultNoteLinked(ctx: ServerContext, path: string, read: Readable): Promise<boolean> {
   if (!ctx.scope || !path.endsWith('.md')) return false;
-  if (highVaultFolders(ctx).some((h) => path === h.folder || path.startsWith(`${h.folder}/`))) return false;
+  const highs = highTopics(ctx);
+  const mine = new Set(ctx.store.listTopics().map((t) => t.slug));
+  const inScopeHigh = (h: string): boolean => [...mine].some((s) => s === h || s.startsWith(`${h}/`));
+  const ex = highExclusions(highs, inScopeHigh);
+  ex.folders = highExclusions(highs, () => false).folders; // a folder of any high topic stays shut
   try {
     const { frontmatter } = await read.readNote(path);
     if (frontmatter.trashed_at !== undefined) return false;
-    const mine = new Set(ctx.store.listTopics().map((t) => t.slug));
-    return noteDomains(frontmatter).some((d) => mine.has(d));
+    const domain = noteDomains(frontmatter);
+    return domain.some((d) => mine.has(d)) && !domainLinkBlocked(ex, path, noteTags(frontmatter), domain);
   } catch {
     return false;
   }
