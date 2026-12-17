@@ -52,7 +52,7 @@ describe('Status screen', () => {
     await waitFor(() => expect(screen.getByText('Ouvrir la console runner').getAttribute('href')).toBe('/ui/runner/'));
     expect(screen.getByText('3/4')).toBeTruthy(); // up / total, no unverified state
     expect(screen.queryByText('non vérifié')).toBeNull();
-    expect(screen.getByText('injoignable')).toBeTruthy();
+    expect(screen.getByText('en échec')).toBeTruthy(); // the reason (HTTP n, clé refusée, …) sits below
     expect(screen.getByText('API 4870/5000 restantes')).toBeTruthy();
     expect(screen.getByText('$1.50')).toBeTruthy();
     expect(screen.getByText('Coût ≈, 30 j')).toBeTruthy();

@@ -252,7 +252,7 @@ function StatusBody({ data, runner }: { data: StatusView; runner: RunnerStatus |
                   <span className="rounded-full border border-border px-2 py-0.5 text-xs text-muted">{s.external ? 'externe' : 'local'}</span>
                 </div>
                 <div className="mt-2">
-                  <Dot tone={tone} label={s.probe === null ? 'non vérifié' : s.probe.ok ? `joignable · ${s.probe.ms} ms` : 'injoignable'} />
+                  <Dot tone={tone} label={s.probe === null ? 'non vérifié' : s.probe.ok ? `joignable · ${s.probe.ms} ms` : 'en échec'} />
                 </div>
                 {s.probe?.detail && <p className="mt-1 text-xs break-words text-muted">{s.probe.detail}</p>}
                 <p className="mt-2 text-xs text-muted">{s.capabilities.join(' · ') || 'aucune capacité'}</p>
