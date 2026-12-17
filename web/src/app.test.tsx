@@ -27,7 +27,7 @@ describe('web components (reduced motion)', () => {
     expect(screen.queryByLabelText('Portfolio')).toBeNull();
     expect(screen.getByLabelText('Agenda')).toBeTruthy();
     rerender(<Rail route="/" runner />);
-    expect(screen.getByLabelText('Jobs').getAttribute('href')).toBe('/ui/runner/');
+    expect(screen.getByLabelText('Jobs').getAttribute('href')).toBe('/ui/jobs');
     expect(screen.getByLabelText('Portfolio').getAttribute('href')).toBe('/ui/runner/portfolio');
   });
 

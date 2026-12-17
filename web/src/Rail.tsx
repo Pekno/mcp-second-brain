@@ -41,8 +41,8 @@ export function railItems(runner: boolean, status = false): Item[] {
   ];
   if (status) items.push({ id: 'status', label: 'Statut', icon: ICONS.status, to: '/status' });
   if (runner) {
-    // Plain links: the runner pages stay server-rendered under /ui/runner/ for now.
-    items.push({ id: 'jobs', label: 'Jobs', icon: ICONS.jobs, href: '/ui/runner/' });
+    items.push({ id: 'jobs', label: 'Jobs', icon: ICONS.jobs, to: '/jobs' });
+    // Portfolio stays the runner's server-rendered page for now.
     items.push({ id: 'portfolio', label: 'Portfolio', icon: ICONS.portfolio, href: '/ui/runner/portfolio' });
   }
   return items;

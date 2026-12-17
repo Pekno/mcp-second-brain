@@ -49,7 +49,7 @@ describe('Status screen', () => {
     const dirty = { ...runner, claude: { ...runner.claude, accessToken: 'sk-ant-LEAK', refreshToken: 'LEAK-2' } };
     stub({ '/ui/api/status': status, '/ui/runner/status.json': dirty });
     const { container } = render(<StatusScreen me={me({})} />);
-    await waitFor(() => expect(screen.getByText('Ouvrir la console runner').getAttribute('href')).toBe('/ui/runner/'));
+    await waitFor(() => expect(screen.getByText('Gérer les jobs').getAttribute('href')).toBe('/ui/jobs'));
     expect(screen.getByText('3/4')).toBeTruthy(); // up / total, no unverified state
     expect(screen.queryByText('non vérifié')).toBeNull();
     expect(screen.getByText('en échec')).toBeTruthy(); // the reason (HTTP n, clé refusée, …) sits below
@@ -76,12 +76,12 @@ describe('Status screen', () => {
     expect(screen.queryByRole('tooltip')).toBeNull();
   });
 
-  it('account cards link to the runner console sign-in: "Reconnecter" when down, "Gérer" when fine', async () => {
+  it('account cards link to the in-app Jobs screen: "Reconnecter" when down, "Gérer" when fine', async () => {
     const igDown = { ...runner, instagram: { ok: false, username: null, checkedAt: '2026-06-13T09:00:00Z' } };
     stub({ '/ui/api/status': status, '/ui/runner/status.json': igDown });
     render(<StatusScreen me={me({})} />);
-    expect((await screen.findByText('Reconnecter →')).getAttribute('href')).toBe('/ui/runner/#instagram-account');
-    expect(screen.getByText('Gérer').getAttribute('href')).toBe('/ui/runner/#claude-account');
+    expect((await screen.findByText('Reconnecter →')).getAttribute('href')).toBe('/ui/jobs#instagram-account');
+    expect(screen.getByText('Gérer').getAttribute('href')).toBe('/ui/jobs#claude-account');
   });
 
   it('shows a failed job message visibly under its state', async () => {
