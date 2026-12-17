@@ -71,7 +71,8 @@ export function buildDashboard(
   // Read-only overview for the brain's Status page. Never carries a token, credential or URL.
   app.get('/status.json', async (_req: Request, res: Response) => {
     const now = Date.now();
-    const since = new Date(now - 30 * 86_400_000).toISOString();
+    // UTC day start 29 days back: the totals and the 30-day chart cover the same 30 days.
+    const since = new Date(now - 29 * 86_400_000).toISOString().slice(0, 10) + 'T00:00:00.000Z';
     res.json({
       at: new Date(now).toISOString(),
       jobs: scheduler.snapshot().map((j) => ({

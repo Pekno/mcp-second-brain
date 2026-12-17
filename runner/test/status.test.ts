@@ -40,6 +40,9 @@ describe('GET /status.json', () => {
     );
     const db = new RunnerDb(path.join(dir, 'runner.db'));
     db.recordRun('demo', new Date().toISOString(), { ok: true, items: 1, message: 'fait' }, spent(1000, 10, 5, 0.25));
+    const dayStart = (back: number) => new Date(Date.now() - back * 86_400_000).toISOString().slice(0, 10) + 'T00:00:00.000Z';
+    db.recordRun('edge', dayStart(29), { ok: true, items: 0 }, spent(1, 1, 1, 7)); // first day of the window
+    db.recordRun('old', dayStart(30), { ok: true, items: 0 }, spent(1, 1, 1, 9)); // just outside
     const scheduler = new JobScheduler(db, {});
     scheduler.register({ id: 'demo', description: 'd', intervalMinutes: 60, jitterMinutes: 0, manual: true, run: async () => ({ ok: true, items: 0 }) });
     server = buildDashboard(cfg, new ClaudeAuth(dir), scheduler, db).listen(0);
@@ -60,7 +63,9 @@ describe('GET /status.json', () => {
     expect(body.claude).toEqual({ signedIn: true, obtainedAt: '2026-12-01T00:00:00Z', hasRefresh: true, expired: false, daysLeft: 2 });
     expect(body.instagram).toMatchObject({ ok: false });
     expect(body.spend30.demo).toMatchObject({ runs: 1, costUsd: 0.25 });
-    expect(body.daily).toHaveLength(1);
-    expect(body.daily[0]).toMatchObject({ runs: 1, tokensIn: 10, tokensOut: 5, costUsd: 0.25 });
+    expect(body.spend30.edge).toMatchObject({ runs: 1 });
+    expect(body.spend30.old).toBeUndefined();
+    expect(body.daily).toHaveLength(2); // edge day + today, same days as spend30
+    expect(body.daily[1]).toMatchObject({ runs: 1, tokensIn: 10, tokensOut: 5, costUsd: 0.25 });
   });
 });
