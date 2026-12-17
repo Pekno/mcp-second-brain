@@ -181,6 +181,10 @@ async function handle(
     }
     const effective = narrowScope(tokenScopeRoots(payload), url.searchParams.get('scope'));
     res.scope = scopeLabel(effective);
+    if (effective !== undefined) {
+      sendJson(res, 403, { error: 'forbidden' }); // the web container already refuses managed sessions; fail closed here too
+      return;
+    }
     let args: { path?: unknown; confirm?: unknown };
     try {
       args = JSON.parse((await readBody(req)) || '{}') as typeof args;

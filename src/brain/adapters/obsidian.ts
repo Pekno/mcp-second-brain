@@ -453,6 +453,7 @@ export class ObsidianAdapter
         } catch {
           return; // unreadable — skip rather than fail the whole agenda
         }
+        if (note.frontmatter.trashed_at !== undefined) return; // trashed (veille Corbeille): no reminders
         const items = extractAgendaItems(note.frontmatter, note.body, n.title);
         if (items.length === 0) return;
         const domain = Array.isArray(note.frontmatter.domain)

@@ -108,7 +108,7 @@ function parseCard(path: string, fm: Record<string, unknown>, body: string): Par
     source: /^https?:\/\//i.test(url) ? redact(url) : null,
     code,
     captionOnly,
-    trashedAt: strOf(fm.trashed_at) || undefined,
+    trashedAt: redact(strOf(fm.trashed_at)) || undefined,
     media: code ? { video: `${folder}/media/${code}.mp4`, still: `${folder}/media/${code}.jpg` } : null,
   };
 }
@@ -314,10 +314,12 @@ async function relocate(ctx: ServerContext, from: string, dir: string, patch: (f
   const current = await read.readNote(from);
   if (current.frontmatter.type !== undefined && current.frontmatter.type !== 'reel') throw new BrainError('invalid_path', 'Not a reel note');
   const to = await freeName(ctx, dir, nameOf(from));
-  await write.updateNote(from, serializeNote(patch({ ...current.frontmatter }), current.body));
+  // Move first, patch at the destination: a failed move leaves the note untouched, and a failed patch
+  // leaves it in its new folder with its old frontmatter, which a retry of the opposite move still handles.
   await write.moveNote(from, to);
   hintVaultWrite(ctx, from, to);
   countsCache.delete(ctx.config);
+  await write.updateNote(to, serializeNote(patch({ ...current.frontmatter }), current.body));
   return { from, to };
 }
 
@@ -331,7 +333,7 @@ export async function trashVeilleNote(ctx: ServerContext, args: { path: string; 
   const folder = veilleFolder(ctx);
   requireIn(path, folder, 'note of the veille folder');
   return relocate(ctx, path, guardPath(ctx, `${folder}/${TRASH_DIR}`), (fm) => {
-    if (fm.status !== undefined) fm.previous_status = fm.status;
+    if (fm.trashed_at === undefined && fm.status !== undefined) fm.previous_status = fm.status; // a retry keeps the first one
     return { ...fm, status: 'archived', trashed_at: ctx.now() };
   });
 }
@@ -343,6 +345,7 @@ export async function restoreVeilleNote(ctx: ServerContext, args: { path: string
   const folder = veilleFolder(ctx);
   requireIn(path, `${folder}/${TRASH_DIR}`, 'note of the trash');
   return relocate(ctx, path, guardPath(ctx, folder), (fm) => {
+    if (fm.trashed_at === undefined) return fm; // never patched (a failed trash patch): its status is the real one
     const { status: _s, trashed_at: _t, previous_status: prev, ...rest } = fm;
     return prev === undefined ? rest : { ...rest, status: prev };
   });

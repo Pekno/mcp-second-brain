@@ -104,6 +104,35 @@ describe('trashVeilleNote / restoreVeilleNote', () => {
   });
 });
 
+describe('retries', () => {
+  it('a failed move leaves the source untouched', async () => {
+    const { vault, ctx } = setup({ [A]: reel('status: active\n') });
+    const before = vault.notes.get(A);
+    vault.moveNote = async () => { throw new Error('boom'); };
+    await expect(trashVeilleNote(ctx, { path: A, confirm: true })).rejects.toThrow('boom');
+    expect(vault.notes.get(A)).toBe(before);
+  });
+
+  it('a failed patch after the move still lets a retry recover the original status', async () => {
+    const { vault, ctx } = setup({ [A]: reel('status: active\n') });
+    const update = vault.updateNote.bind(vault);
+    vault.updateNote = async () => { throw new Error('patch failed'); };
+    await expect(trashVeilleNote(ctx, { path: A, confirm: true })).rejects.toThrow('patch failed');
+    const t = `${TRASH}/2026-12-01_a.md`;
+    expect(vault.notes.has(A)).toBe(false);
+    expect(vault.notes.has(t)).toBe(true); // moved, frontmatter untouched
+    vault.updateNote = update;
+    const back = await restoreVeilleNote(ctx, { path: t, confirm: true });
+    expect(parseNote(vault.notes.get(back.to)!).frontmatter.status).toBe('active'); // not stripped
+  });
+
+  it('a retried trash keeps the first previous_status', async () => {
+    const { vault, ctx } = setup({ [A]: reel('status: archived\nprevious_status: active\ntrashed_at: x\n') });
+    const r = await trashVeilleNote(ctx, { path: A, confirm: true });
+    expect(parseNote(vault.notes.get(r.to)!).frontmatter).toMatchObject({ previous_status: 'active', status: 'archived' });
+  });
+});
+
 describe('POST /ui/api/veille/trash|restore over http', () => {
   let server: Server;
   let oidc: OidcMock;
@@ -151,9 +180,16 @@ describe('POST /ui/api/veille/trash|restore over http', () => {
     expect(vault.notes.has(A)).toBe(true);
   });
 
+  it('refuses a token scoped to the veille topic itself', async () => {
+    const { post } = await start('mcp:access:projects/bookmarked-instagram-ideas');
+    expect((await post('/ui/api/veille/trash', { path: A, confirm: true })).status).toBe(403);
+    expect((await post('/ui/api/veille/restore', { path: A, confirm: true })).status).toBe(403);
+    expect(vault.notes.has(A)).toBe(true);
+  });
+
   it('keeps a scoped token outside the veille topic out', async () => {
     const { post } = await start('mcp:access:other');
-    expect((await post('/ui/api/veille/trash', { path: A, confirm: true })).status).toBe(400);
+    expect((await post('/ui/api/veille/trash', { path: A, confirm: true })).status).toBe(403);
     expect(vault.notes.has(A)).toBe(true);
   });
 });
