@@ -81,9 +81,14 @@ const SECRET_RULES: SecretRule[] = [
   { name: 'anthropic_key', pattern: /\bsk-ant-[A-Za-z0-9_-]{20,}/g },
   { name: 'openai_key', pattern: /\bsk-[A-Za-z0-9]{20,}\b/g },
   { name: 'bearer_token', pattern: /\b[Bb]earer\s+[A-Za-z0-9._-]{20,}\b/g },
+  // Google OAuth: client secret, access token, refresh token (also pasted bare, on their own line).
+  { name: 'google_client_secret', pattern: /\bGOCSPX-[A-Za-z0-9_-]{20,}/g },
+  { name: 'google_access_token', pattern: /\bya29\.[A-Za-z0-9._-]{20,}/g },
+  { name: 'google_refresh_token', pattern: /\b1\/\/0[A-Za-z0-9_-]{20,}/g },
   // Value must contain a digit — drops false positives on alpha key:value prose/frontmatter
   // (e.g. `token: my-public-design-token-name`) while still catching real `pwd=hunter2xyz` secrets.
-  { name: 'password_assignment', pattern: /\b(?:password|passwd|pwd|secret|token|api[_-]?key)\s*[:=]\s*(?=\S*\d)\S{6,}/gi },
+  // The key may carry a prefix (`access_token`, `client_secret`) and a closing quote (JSON).
+  { name: 'password_assignment', pattern: /\b[\w-]*?(?:password|passwd|pwd|secret|token|api[_-]?key)["']?\s*[:=]\s*(?=\S*\d)\S{6,}/gi },
   { name: 'pem_block', pattern: /-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----[\s\S]*?-----END (?:[A-Z ]+ )?PRIVATE KEY-----/g },
 ];
 

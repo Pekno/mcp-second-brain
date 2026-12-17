@@ -76,6 +76,24 @@ describe('scanForSecrets — outbound redaction', () => {
     expect(r.clean).not.toContain('MIIBVwIBADANBg');
   });
 
+  it('redacts Google OAuth credentials, bare or in a pasted token JSON', () => {
+    // Fake values, assembled so no credential-shaped literal sits in the repo.
+    const id = '123456789012-' + 'a'.repeat(32) + '.apps.googleusercontent.com';
+    const secret = 'GOCSPX' + '-' + 'Ab1_'.repeat(7);
+    const access = 'ya29' + '.' + 'a0Ab9-'.repeat(12);
+    const refresh = '1//0' + '4dcU9-x_'.repeat(8);
+    const note = `ID Client\n${id}\nSecret\n${secret}\n\n{\n  "access_token": "${access}",\n  "expires_in": 3599,\n  "token_type": "Bearer",\n  "refresh_token": "${refresh}"\n}`;
+    const r = scanForSecrets(note);
+    for (const v of [secret, access, refresh]) expect(r.clean).not.toContain(v);
+    expect(r.clean).toContain('"expires_in": 3599'); // a number that is no credential stays
+    expect(r.clean).toContain('"token_type": "Bearer"');
+    expect(r.findings.map((f) => f.rule).sort()).toEqual(['google_access_token', 'google_client_secret', 'google_refresh_token']);
+    const js = scanForSecrets('"client_secret": "' + 'Zz9'.repeat(8) + '"');
+    expect(js.clean).not.toContain('Zz9');
+    expect(js.findings).toEqual([{ rule: 'password_assignment', count: 1 }]);
+    expect(scanForSecrets('max_tokens: 4096 and refresh_token_expires_in: 604799').redacted).toBe(false);
+  });
+
   it('leaves ordinary prose untouched', () => {
     const text = 'The quick brown fox jumps over the lazy dog.';
     const r = scanForSecrets(text);

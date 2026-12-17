@@ -106,6 +106,8 @@ async function setup(
 
 const writes = (calls: { name: string }[]): string[] => calls.map((c) => c.name).filter((n) => n === 'create_note' || n === 'update_topic');
 const A = T({ slug: 'alpha' });
+/** A topic whose current persona is over the cap, so the cap (not its own length) is the limit. */
+const BIG = T({ slug: 'alpha', persona: `Toujours citer la source. ${'y'.repeat(PERSONA_MAX)}` });
 const notesA = (): Map<string, Note> =>
   new Map([
     ['ALPHA/2026-01-05 recette.md', note('Le bébé est prévu septembre 2026.')],
@@ -150,17 +152,27 @@ describe('persona-review selection', () => {
 
 describe('persona-review checks and writes', () => {
   it('rejects a persona over 1,200 characters', async () => {
-    const { run, calls } = await setup([A], notesA(), { persona: 'x'.repeat(PERSONA_MAX + 1) });
+    const { run, calls } = await setup([BIG], notesA(), { persona: 'x'.repeat(PERSONA_MAX + 1) });
     const r = await run(true);
     expect(r.warnings?.[0]).toMatch(/max 1200/);
     expect(writes(calls)).toEqual([]);
   });
 
+  it('never lengthens a persona: one character over the current length is rejected, the same length passes', async () => {
+    const cur = A.persona.length;
+    const long = await setup([A], notesA(), { persona: 'x'.repeat(cur + 1), stale: [] });
+    expect((await long.run(true)).warnings?.[0]).toMatch(new RegExp(`max ${cur}: never longer than the current one`));
+    expect(writes(long.calls)).toEqual([]);
+    const same = await setup([A], notesA(), { persona: 'x'.repeat(cur), stale: [] });
+    expect((await same.run(true)).warnings).toBeUndefined();
+    expect(writes(same.calls)).toEqual(['update_topic']);
+  });
+
   it('rejects an unresolved link, accepts one that names the proposed guide or an existing note', async () => {
-    const bad = await setup([A], notesA(), { persona: 'Lis d\'abord [[Absent]]', stale: [] });
+    const bad = await setup([BIG], notesA(), { persona: 'Lis d\'abord [[Absent]]', stale: [] });
     expect((await bad.run(true)).warnings?.[0]).toMatch(/does not exist \(absent\)/);
     expect(writes(bad.calls)).toEqual([]);
-    const good = await setup([A], notesA(), { persona: 'Lis d\'abord [[Nouveau guide]] et [[inventaire — guide]]', guide: { title: 'Nouveau guide', body: 'b' }, stale: [] });
+    const good = await setup([BIG], notesA(), { persona: 'Lis d\'abord [[Nouveau guide]] et [[inventaire — guide]]', guide: { title: 'Nouveau guide', body: 'b' }, stale: [] });
     expect((await good.run(true)).warnings).toBeUndefined();
     expect(writes(good.calls)).toEqual(['create_note', 'update_topic']);
   });
@@ -312,14 +324,15 @@ describe('persona-review proposal file', () => {
 describe('persona-review prompt and retry', () => {
   it('a proposal over 1,200 characters gets ONE retry; the stored proposal is the retry output; still too long = skipped', async () => {
     const short = 'Règle courte.';
-    const ok = await setup([A], notesA(), [{ persona: 'x'.repeat(PERSONA_MAX + 50), stale: [] }, { persona: short, stale: [] }]);
+    const ok = await setup([BIG], notesA(), [{ persona: 'x'.repeat(PERSONA_MAX + 50), stale: [] }, { persona: short, stale: [] }]);
     const r = await ok.go(false);
     expect(ok.prompts).toHaveLength(2);
-    expect(ok.prompts[1]).toMatch(/1250 characters.*under 1100 characters/s);
+    expect(ok.prompts[0]).toContain(`<current_persona length="${BIG.persona.length}">`);
+    expect(ok.prompts[1]).toMatch(/1250 characters, over the limit of 1200.*under 1080 characters/s);
     expect(r.warnings).toBeUndefined();
     const prop = JSON.parse(await fs.readFile(path.join(ok.stateDir, 'persona-review-dry', 'alpha.json'), 'utf8'));
     expect(prop.persona).toBe(short);
-    const bad = await setup([A], notesA(), { persona: 'x'.repeat(PERSONA_MAX + 50), stale: [] });
+    const bad = await setup([BIG], notesA(), { persona: 'x'.repeat(PERSONA_MAX + 50), stale: [] });
     const b = await bad.go(false);
     expect(bad.prompts).toHaveLength(2);
     expect(b.warnings?.[0]).toMatch(/max 1200/);
