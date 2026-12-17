@@ -1,0 +1,58 @@
+name: Tests
+
+# Typecheck + tests of the three packages (brain, runner, web). Runs on every pull request, so a
+# failure shows before merging, and by hand (workflow_dispatch) on any branch; docker-publish.yml calls
+# it (workflow_call) before building the images on main and on tags. Branch pushes without a PR are not
+# tested, so a branch with a PR does not run twice (private repo: Actions minutes are counted).
+
+on:
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+jobs:
+  brain:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Node 22, like the brain image (Dockerfile).
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  runner:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: runner
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: runner/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      # Vite 8 + vitest 5 need Node 22; `npm test` builds the app first, then runs the app and server tests.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test

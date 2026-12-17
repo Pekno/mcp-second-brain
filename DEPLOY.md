@@ -35,6 +35,8 @@ flowchart LR
 
 The image is published by [`.github/workflows/docker-publish.yml`](.github/workflows/docker-publish.yml);
 the stack is [`docker/docker-compose.yml`](docker/docker-compose.yml).
+No image is published unless the typecheck and tests of all three packages (brain, runner, web) pass:
+[`.github/workflows/tests.yml`](.github/workflows/tests.yml), which also runs on every pull request.
 
 ---
 
