@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useApi, type Me, type RunnerStatus, type StatusView } from '../api';
 import { Loading } from '../Loading';
 import { Card, RollingNumber, Stagger, Title } from '../motion-kit';
@@ -21,6 +21,18 @@ function Dot({ tone, label }: { tone: Tone; label: string }) {
       <span aria-hidden className={`h-2.5 w-2.5 rounded-full ${DOT[tone]}`} />
       {label}
     </span>
+  );
+}
+
+/** Sign-in lives on the runner console (it accepts credentials, so it stays out of this read-only app). */
+function AccountHead({ title, anchor, healthy }: { title: string; anchor: string; healthy: boolean }) {
+  return (
+    <p className="mb-1 flex justify-between gap-3 text-sm text-muted">
+      {title}
+      <a href={`/ui/runner/#${anchor}`} className={healthy ? 'hover:text-fg' : 'font-medium text-accent hover:underline'}>
+        {healthy ? 'Gérer' : 'Reconnecter →'}
+      </a>
+    </p>
   );
 }
 
@@ -54,18 +66,38 @@ function BarChart({ bars, label, unit, format = nf.format }: { bars: Bar[]; labe
   const H = 120;
   const step = W / bars.length;
   const total = bars.reduce((a, b) => a + b.value, 0);
+  const [hover, setHover] = useState<number | null>(null);
+  const hb = hover === null ? undefined : bars[hover];
   return (
-    <figure>
-      <svg viewBox={`0 0 ${W} ${H + 22}`} role="img" aria-label={`${label} : ${format(total)} ${unit} sur ${bars.length} jours`} className="w-full">
+    <figure className="relative">
+      {hb && (
+        <div
+          role="tooltip"
+          className="pointer-events-none absolute -top-2 z-10 -translate-x-1/2 -translate-y-full whitespace-nowrap rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs shadow-lg"
+          // Clamped so the first and last bars' tooltips stay inside the card.
+          style={{ left: `${Math.min(88, Math.max(12, ((hover! + 0.5) / bars.length) * 100))}%` }}
+        >
+          <span className="text-muted">{dayLabel(hb.day)}</span> · <span className="font-medium">{format(hb.value)} {unit}</span>
+          {hb.errors ? <span className="text-danger"> · {hb.errors} en erreur</span> : null}
+        </div>
+      )}
+      <svg
+        viewBox={`0 0 ${W} ${H + 22}`}
+        role="img"
+        aria-label={`${label} : ${format(total)} ${unit} sur ${bars.length} jours`}
+        className="w-full"
+        onPointerLeave={() => setHover(null)}
+      >
         <title>{label}</title>
         <line x1="0" x2={W} y1={H} y2={H} className="stroke-border" />
         {bars.map((b, i) => {
           const h = (b.value / max) * H;
           const he = ((b.errors ?? 0) / max) * H;
+          const dim = hover !== null && hover !== i;
           return (
-            <g key={b.day}>
-              <title>{`${dayLabel(b.day)} : ${format(b.value)} ${unit}${b.errors ? `, dont ${b.errors} en erreur` : ''}`}</title>
+            <g key={b.day} onPointerEnter={() => setHover(i)} className={`cursor-default transition-opacity duration-150 ${dim ? 'opacity-40' : ''}`}>
               <rect x={i * step} y={0} width={step} height={H} fill="transparent" />
+              {hover === i && <rect x={i * step} y={0} width={step} height={H} rx="2" className="fill-surface-2" />}
               <rect x={i * step + 1} y={H - h} width={Math.max(1, step - 2)} height={h} rx="1.5" className="fill-accent" />
               {he > 0 && <rect x={i * step + 1} y={H - he} width={Math.max(1, step - 2)} height={he} rx="1.5" className="fill-danger" />}
             </g>
@@ -136,11 +168,11 @@ function RunnerSection({ runner }: { runner: RunnerStatus | 'unavailable' }) {
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="rounded-xl bg-surface-2 p-4">
-          <p className="mb-1 text-sm text-muted">Compte Claude</p>
+          <AccountHead title="Compte Claude" anchor="claude-account" healthy={claude.tone === 'ok'} />
           <Dot tone={claude.tone} label={claude.text} />
         </div>
         <div className="rounded-xl bg-surface-2 p-4">
-          <p className="mb-1 text-sm text-muted">Instagram</p>
+          <AccountHead title="Instagram" anchor="instagram-account" healthy={ig.ok} />
           {ig.ok ? (
             <Dot tone="ok" label={`Session valide${ig.username ? ` (@${ig.username})` : ''}`} />
           ) : ig.checkedAt ? (

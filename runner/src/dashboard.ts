@@ -1061,7 +1061,7 @@ function renderPage(s: PageState): string {
 
   <div class="cols2">
 
-    <section class="panel">
+    <section class="panel" id="claude-account">
       <div class="cardhead">
         <span style="width:9px;height:9px;border-radius:2.5px;background:#d97757;box-shadow:0 0 0 4px rgba(217,119,87,.14);flex:none"></span>
         <h2>Claude account</h2>
@@ -1083,7 +1083,7 @@ function renderPage(s: PageState): string {
       </div>
     </section>
 
-    <section class="panel">
+    <section class="panel" id="instagram-account">
       <div class="cardhead">
         <span style="width:9px;height:9px;border-radius:50%;background:#e1306c;box-shadow:0 0 0 4px rgba(225,48,108,.14);flex:none"></span>
         <h2>Instagram account</h2>

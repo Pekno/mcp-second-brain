@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Rail } from './Rail';
 import { StatusScreen, lastDays } from './screens/Status';
 import type { Me, RunnerStatus, StatusView } from './api';
@@ -63,6 +63,25 @@ describe('Status screen', () => {
     expect(container.textContent).not.toMatch(/LEAK|sk-ant|accessToken/);
     expect(container.querySelectorAll('th[scope="col"]').length).toBeGreaterThan(5);
     expect(container.querySelector('caption')).toBeTruthy();
+  });
+
+  it('hovering a bar shows its day and value; leaving the chart hides it', async () => {
+    stub({ '/ui/api/status': status, '/ui/runner/status.json': runner });
+    render(<StatusScreen me={me({})} />);
+    const chart = await screen.findByRole('img', { name: /Appels d’outils du brain par jour/ });
+    const bars = chart.querySelectorAll(':scope > g');
+    fireEvent.pointerEnter(bars[bars.length - 1]!);
+    expect(screen.getByRole('tooltip').textContent).toMatch(/13 juin.*40.*2 en erreur/);
+    fireEvent.pointerLeave(chart);
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+
+  it('account cards link to the runner console sign-in: "Reconnecter" when down, "Gérer" when fine', async () => {
+    const igDown = { ...runner, instagram: { ok: false, username: null, checkedAt: '2026-06-13T09:00:00Z' } };
+    stub({ '/ui/api/status': status, '/ui/runner/status.json': igDown });
+    render(<StatusScreen me={me({})} />);
+    expect((await screen.findByText('Reconnecter →')).getAttribute('href')).toBe('/ui/runner/#instagram-account');
+    expect(screen.getByText('Gérer').getAttribute('href')).toBe('/ui/runner/#claude-account');
   });
 
   it('shows a failed job message visibly under its state', async () => {
