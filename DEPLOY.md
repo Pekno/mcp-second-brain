@@ -221,7 +221,25 @@ OBSIDIAN_API_KEY=<key from the plugin>           # the key shown in the plugin's
 # NTFY_TOKEN=tk_…                                  # if the ntfy topic requires auth (deny-all)
 # DIGEST_TIME=07:30                                # container-local; compose sets TZ=Europe/Paris
 # DIGEST_SUMMARY=                                  # unset = off when BRIEFING_TIME is set (briefing replaces it)
+# MEMORY_SEARCH=true                               # keyword + semantic vault index (optional; default off)
 ```
+
+**`MEMORY_SEARCH`** turns on the vault index: a keyword (SQLite FTS5) and semantic search of your notes
+that runs inside brain-mcp. The small embedding model ships in the image and runs on the CPU, with no
+network call and no API cost. The index lives in `DATA_DIR/memory.db`, in the same `./data` volume as
+`topics.db`, so no new volume is needed. With it off, or before the index has been built, the vault is
+searched through the Obsidian plugin as before.
+- **First build:** when brain-mcp starts with an empty index, it fills it in the background (search uses
+  the plugin until then; the log line `vault index reconciled` marks the end). After that, a nightly reconcile
+  at 03:30 (container-local time) keeps it in step with the vault, and writes made through the brain
+  are re-indexed within about a minute.
+- **Alerts:** if a reconcile fails on some notes, or a safety guard stops it (for example the vault
+  suddenly lists far fewer notes, as when Obsidian is unreachable), you get one ntfy line when
+  `NTFY_URL` is set. Nothing is pruned in that case.
+- **Emptying the vault on purpose:** delete `memory.db` by hand. The guard that protects the index
+  against a half-listed vault also stops a reconcile from emptying it.
+- **Turning it off:** remove the key and redeploy. `memory.db` can stay or be deleted. If it stays, the
+  next nightly reconcile after you turn the key back on brings it up to date.
 
 `MCP_HTTP_PORT` and `DATA_DIR=/data` are already set by the compose file — don't duplicate them.
 `OBSIDIAN_API_URL` must reach your Obsidian from inside the container (use the host's LAN IP, not

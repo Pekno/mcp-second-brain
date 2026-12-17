@@ -53,6 +53,9 @@ services:
       # below) is set — timed reminders still go out. DIGEST_SUMMARY=true/false overrides that.
       DIGEST_SUMMARY: ${DIGEST_SUMMARY:-}
       BRIEFING_TIME: ${BRIEFING_TIME:-}
+      # Keyword + semantic index of the vault (DATA_DIR/memory.db, local model shipped in the image).
+      # Off by default. First start fills it in the background; a nightly reconcile (03:30) keeps it in step.
+      MEMORY_SEARCH: ${MEMORY_SEARCH:-}
       LOG_LEVEL: ${LOG_LEVEL:-info} # debug | info | warn | error — JSON lines on stderr
       TZ: ${TZ:-Europe/Paris}
     volumes:
