@@ -7,6 +7,7 @@ import {
 import { isSafeVaultPath } from './security.js';
 import { externalBlocked, isHigh } from './gates.js';
 import { log } from './logging.js';
+import { recordServiceEvent, safeDetail } from './service-log.js';
 
 /**
  * Agenda collector — the time dimension of the brain. Fans out over every `Agendable`
@@ -82,6 +83,7 @@ export async function collectAgenda(
     if (res.status === 'rejected') {
       warnings.push(`Source '${adapter.id}' agenda failed: ${(res.reason as Error)?.message ?? 'error'}`);
       log.warn('adapter agenda degraded', { adapter: adapter.id });
+      recordServiceEvent(adapter.id, { at: ctx.now(), kind: 'agenda', ok: false, detail: safeDetail((res.reason as Error)?.message) });
       return;
     }
     for (const entry of res.value) {

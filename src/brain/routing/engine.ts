@@ -5,6 +5,7 @@ import { assertExternalSendAllowed, type Sensitivity } from '../security.js';
 import { externalBlocked, redact } from '../gates.js';
 import { highTopics, highExclusions } from './scope.js';
 import { log } from '../logging.js';
+import { recordServiceEvent, safeDetail } from '../service-log.js';
 
 export interface SearchKnowledgeResult {
   hits: KnowledgeHit[];
@@ -155,6 +156,7 @@ export async function searchKnowledge(
       }`;
       warnings.push(detail);
       log.warn('adapter search degraded', { adapter: job.adapterId, topic: job.topicSlug });
+      recordServiceEvent(job.adapterId, { at: ctx.now(), kind: 'search', ok: false, detail: safeDetail((res.reason as Error)?.message) });
     }
   });
 

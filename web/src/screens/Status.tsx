@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { useApi, type Me, type RunnerStatus, type StatusView } from '../api';
+import { useApi, type Me, type ProbeResult, type RunnerStatus, type ServiceEvent, type StatusView } from '../api';
 import { Loading } from '../Loading';
-import { ToneBadge, claudeTone, igState, nf, tokensText, usd, type Tone } from '../runner-kit';
+import { Dialog, ToneBadge, claudeTone, igState, nf, tokensText, usd, when, type Tone } from '../runner-kit';
 import { Link } from '../router';
 import { Icon, type IconName } from '../icons';
 import { Card, CountUp, Kpi, RollingNumber, Stagger, Title } from '../motion-kit';
@@ -115,6 +115,82 @@ interface ServiceTile {
   chip?: string;
   detail?: string;
   caps?: string;
+  /** Brain sources only: what the details dialog shows. */
+  info?: { probe: ProbeResult | null; events: ServiceEvent[] };
+}
+
+/** Plain-language cause of a failed check; the brain only ever sends these safe forms. */
+export function explain(detail: string | undefined): string | null {
+  const code = Number(/^HTTP (\d{3})$/.exec(detail ?? '')?.[1] ?? 0);
+  if (detail === 'clé refusée' || code === 401) return 'La clé ou le jeton est refusé : invalide, révoqué ou expiré. Générez-en un nouveau et mettez à jour la variable d’environnement du brain.';
+  if (code === 403) return 'La clé est reconnue mais n’a pas le droit d’appeler ce point d’accès : vérifiez ses permissions (clé API à droits restreints, par exemple).';
+  if (code === 404) return 'Point d’accès introuvable : l’URL configurée est sans doute fausse (préfixe /api ?) ou l’API du service a changé.';
+  if (code === 429) return 'Trop de requêtes : le service limite le débit. Cela repasse en général tout seul.';
+  if (code >= 500) return 'Le service répond, mais en erreur : regardez ses propres journaux (conteneur, base de données).';
+  if (detail === 'délai dépassé') return 'Pas de réponse en 5 s : service surchargé, en cours de démarrage, ou réseau lent.';
+  if (detail === 'injoignable') return 'Connexion impossible : conteneur arrêté, mauvaise adresse ou port, DNS, ou certificat refusé.';
+  return null;
+}
+
+const KIND: Record<ServiceEvent['kind'], string> = { probe: 'Vérification', search: 'Recherche', agenda: 'Agenda' };
+const INFO_ICON: Record<Tone, { name: IconName; cls: string }> = {
+  ok: { name: 'info', cls: 'text-muted' },
+  warn: { name: 'alert', cls: 'text-warn' },
+  danger: { name: 'alert', cls: 'text-danger' },
+  idle: { name: 'circleHelp', cls: 'text-muted' },
+};
+
+function ServiceDialog({ t, onClose }: { t: ServiceTile; onClose: () => void }) {
+  const probe = t.info?.probe ?? null;
+  const events = t.info?.events ?? [];
+  const why = probe && !probe.ok ? explain(probe.detail) : null;
+  return (
+    <Dialog title={`Détails : ${t.name}`} onClose={onClose} className="max-w-lg">
+      <div className="space-y-4">
+        <div className="flex items-start gap-3">
+          <ToneBadge glyph={t.icon} tone={t.tone} small />
+          <div className="min-w-0 flex-1">
+            <h2 className="text-lg capitalize">{t.name}</h2>
+            <p className="text-sm text-muted">{t.text}{probe?.detail ? ` · ${probe.detail}` : ''}</p>
+          </div>
+          <button type="button" aria-label="Fermer" onClick={onClose} className="btn rounded-full p-1 text-muted hover:text-fg"><Icon name="x" /></button>
+        </div>
+        {why && (
+          <div className="rounded-xl border border-danger/50 bg-danger/10 p-3 text-sm">
+            <p className="font-medium">Cause probable</p>
+            <p className="mt-1">{why}</p>
+          </div>
+        )}
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
+          <div><dt className="text-xs text-muted">Dernière vérification</dt><dd>{when(probe?.at ?? null)}</dd></div>
+          <div><dt className="text-xs text-muted">Temps de réponse</dt><dd>{probe ? `${probe.ms} ms` : '—'}</dd></div>
+          <div><dt className="text-xs text-muted">Type</dt><dd>{t.chip ?? '—'}</dd></div>
+          <div><dt className="text-xs text-muted">Capacités</dt><dd>{t.caps ?? '—'}</dd></div>
+        </dl>
+        <section>
+          <h3 className="font-medium">Journal</h3>
+          {events.length === 0 ? (
+            <p className="mt-1 text-sm text-muted">Aucun incident depuis le démarrage du brain.</p>
+          ) : (
+            <ul className="mt-2 divide-y divide-border text-sm">
+              {events.map((e, i) => (
+                <li key={i} className="flex items-start gap-2 py-1.5">
+                  <Icon name={e.ok ? 'circleCheck' : 'circleX'} size={16} className={`mt-0.5 ${e.ok ? 'text-ok' : 'text-danger'}`} />
+                  <span className="min-w-0 flex-1">
+                    <span className="font-medium">{KIND[e.kind]}</span> · {e.detail}
+                    {!e.ok && explain(e.detail) && <span className="block text-xs text-muted">{explain(e.detail)}</span>}
+                  </span>
+                  <span className="shrink-0 text-xs text-muted">{when(e.at)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="mt-2 text-xs text-muted">Gardé en mémoire par le brain, vidé à son redémarrage. Le journal complet est la sortie d’erreur du conteneur brain.</p>
+        </section>
+        {t.to && <Link to={t.to} className="inline-flex items-center gap-1.5 text-sm text-accent hover:underline">Voir dans le graphe<Icon name="arrowRight" size={14} /></Link>}
+      </div>
+    </Dialog>
+  );
 }
 
 function tiles(data: StatusView, runner: Avail): ServiceTile[] {
@@ -128,6 +204,7 @@ function tiles(data: StatusView, runner: Avail): ServiceTile[] {
     detail: s.probe?.detail,
     caps: s.capabilities.join(' · ') || 'aucune capacité',
     to: `/graph#adapter:${s.id}`, // the graph opens focused on this source
+    info: { probe: s.probe, events: s.events ?? [] },
   }));
   // Named "Jobs", not "Runner": the brain lists its own `runner` adapter among the services above.
   if (runner === 'absent') out.push({ key: 'jobs', icon: 'server', name: 'Jobs', tone: 'idle', text: 'Non disponible pour cette session' });
@@ -143,11 +220,13 @@ function tiles(data: StatusView, runner: Avail): ServiceTile[] {
 }
 
 function TileView({ t }: { t: ServiceTile }) {
+  const [open, setOpen] = useState(false);
+  const mark = INFO_ICON[t.tone];
   const body = (
     <>
       <ToneBadge glyph={t.icon} tone={t.tone} small lift={!!t.to} />
       <span className="min-w-0 flex-1">
-        <span className="flex flex-wrap items-center justify-between gap-x-2">
+        <span className={`flex flex-wrap items-center justify-between gap-x-2 ${t.info ? 'pr-8' : ''}`}>
           <span className="font-medium capitalize">{t.name}</span>
           {t.chip && <span className="rounded-full border border-border px-2 py-0.5 text-xs text-muted">{t.chip}</span>}
         </span>
@@ -160,8 +239,14 @@ function TileView({ t }: { t: ServiceTile }) {
   );
   const cls = 'flex min-w-0 flex-1 items-center gap-3 rounded-xl border border-transparent bg-surface-2 p-4';
   return (
-    <li className="flex">
+    <li className="relative flex">
       {t.to ? <Link to={t.to} className={`btn group ${cls} hover:border-accent/50`}>{body}</Link> : <div className={cls}>{body}</div>}
+      {t.info && (
+        <button type="button" aria-haspopup="dialog" aria-label={`Détails : ${t.name}`} onClick={() => setOpen(true)} className={`btn absolute top-2 right-2 rounded-full p-1.5 hover:bg-surface hover:text-fg ${mark.cls}`}>
+          <Icon name={mark.name} size={16} />
+        </button>
+      )}
+      {open && <ServiceDialog t={t} onClose={() => setOpen(false)} />}
     </li>
   );
 }

@@ -150,10 +150,18 @@ export interface ProbeResult {
   ok: boolean;
   ms: number;
   detail?: string;
+  at?: string;
+}
+/** A source's recent failures and recoveries, newest first (brain memory: cleared on restart). */
+export interface ServiceEvent {
+  at: string;
+  kind: 'probe' | 'search' | 'agenda';
+  ok: boolean;
+  detail: string;
 }
 export interface StatusView {
   brain: { version: string; startedAt: string; uptimeSec: number };
-  services: Array<{ id: string; external: boolean; capabilities: string[]; probe: ProbeResult | null }>;
+  services: Array<{ id: string; external: boolean; capabilities: string[]; probe: ProbeResult | null; events?: ServiceEvent[] }>;
   ntfy: boolean;
   memory: { enabled: boolean; notes?: number };
   tools: {

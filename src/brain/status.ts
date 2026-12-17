@@ -13,6 +13,7 @@ import {
 import { TOOL_STATS_DAYS } from './taxonomy/store.js';
 import { redact } from './gates.js';
 import { log } from './logging.js';
+import { recordServiceEvent, safeDetail, serviceEvents, type ServiceEvent } from './service-log.js';
 
 export const PROBE_TIMEOUT_MS = 5_000;
 export const PROBE_TTL_MS = 60_000;
@@ -49,20 +50,23 @@ export interface ServiceCheck {
   ok: boolean;
   ms: number;
   detail?: string;
+  /** When the check ran (it is cached for a minute). */
+  at: string;
 }
 
 const checkCache = new WeakMap<Adapter, { at: number; result: ServiceCheck }>();
 const inflight = new WeakMap<Adapter, Promise<ServiceCheck>>();
-/** Failure details that are safe to show as they are; anything else (a raw error may carry a host or URL) is generalized. */
-const SAFE_DETAIL = /^(HTTP \d{3}|clé refusée)$/;
+/** Last probe outcome per source, so the journal records changes, not every check. */
+const lastState = new Map<string, string>();
 
-async function runCheck(a: Adapter, timeoutMs: number): Promise<ServiceCheck> {
+async function runCheck(a: Adapter, timeoutMs: number, at: string): Promise<ServiceCheck> {
   const signal = AbortSignal.timeout(timeoutMs);
   const t0 = performance.now();
   const fail = (detail: string | undefined): ServiceCheck => ({
     ok: false,
     ms: Math.round(performance.now() - t0),
-    detail: detail && SAFE_DETAIL.test(detail) ? detail : signal.aborted ? 'délai dépassé' : 'injoignable',
+    detail: safeDetail(detail, signal.aborted ? 'délai dépassé' : 'injoignable'),
+    at,
   });
   try {
     const r = await Promise.race([
@@ -71,7 +75,7 @@ async function runCheck(a: Adapter, timeoutMs: number): Promise<ServiceCheck> {
       new Promise<never>((_, rej) => signal.addEventListener('abort', () => rej(new Error('timeout')), { once: true })),
     ]);
     if (!r.ok) return fail(r.detail);
-    return { ok: true, ms: Math.round(performance.now() - t0), ...(r.detail ? { detail: clip(r.detail) } : {}) };
+    return { ok: true, ms: Math.round(performance.now() - t0), ...(r.detail ? { detail: clip(r.detail) } : {}), at };
   } catch {
     return fail(undefined);
   }
@@ -83,9 +87,16 @@ export function checkAdapter(a: Adapter, nowMs: number, timeoutMs = PROBE_TIMEOU
   if (hit && nowMs - hit.at < PROBE_TTL_MS) return Promise.resolve(hit.result);
   const running = inflight.get(a);
   if (running) return running;
-  const p = runCheck(a, timeoutMs)
+  const p = runCheck(a, timeoutMs, new Date(nowMs).toISOString())
     .then((result) => {
       checkCache.set(a, { at: nowMs, result });
+      const state = result.ok ? 'ok' : (result.detail ?? '');
+      const prev = lastState.get(a.id);
+      // A first probe that passes is not news; a failure or any change is.
+      if (prev !== state && (prev !== undefined || !result.ok)) {
+        recordServiceEvent(a.id, { at: result.at, kind: 'probe', ok: result.ok, detail: result.ok ? 'rétabli' : (result.detail ?? 'erreur') });
+      }
+      lastState.set(a.id, state);
       return result;
     })
     .finally(() => inflight.delete(a));
@@ -97,7 +108,7 @@ const clip = (s: string): string => redact(s).slice(0, 200);
 
 export interface StatusView {
   brain: { version: string; startedAt: string; uptimeSec: number };
-  services: Array<{ id: string; external: boolean; capabilities: string[]; probe: ServiceCheck }>;
+  services: Array<{ id: string; external: boolean; capabilities: string[]; probe: ServiceCheck; events: ServiceEvent[] }>;
   ntfy: boolean;
   memory: { enabled: boolean; notes?: number };
   tools: {
@@ -118,6 +129,7 @@ export async function statusView(ctx: ServerContext, opts: { version: string; st
       external: isExternalAdapter(a),
       capabilities: CAPABILITIES.filter(([, g]) => g(a)).map(([n]) => n),
       probe: await checkAdapter(a, nowMs),
+      events: serviceEvents(a.id),
     })),
   );
 

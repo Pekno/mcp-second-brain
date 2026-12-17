@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Rail } from './Rail';
-import { StatusScreen, lastDays } from './screens/Status';
+import { StatusScreen, explain, lastDays } from './screens/Status';
 import type { Me, RunnerStatus, StatusView } from './api';
 
 const status: StatusView = {
@@ -64,6 +64,38 @@ describe('Status screen', () => {
     expect(screen.getByText('search_knowledge')).toBeTruthy();
     expect(screen.getByRole('img', { name: /Appels d’outils du brain par jour.*40 appels sur 30 jours/ })).toBeTruthy();
     expect(container.textContent).not.toMatch(/LEAK|sk-ant|accessToken/);
+  });
+
+  it('a source tile opens its details: probable cause and journal; ⓘ when fine, ⚠ when failing', async () => {
+    const at = '2026-06-13T10:00:00Z';
+    const view = { ...status, services: [
+      { id: 'obsidian', external: false, capabilities: ['search'], probe: { ok: true, ms: 12, at }, events: [] },
+      { id: 'immich', external: true, capabilities: ['search'], probe: { ok: false, ms: 40, detail: 'HTTP 403', at }, events: [
+        { at, kind: 'probe' as const, ok: false, detail: 'HTTP 403' },
+        { at: '2026-06-13T09:00:00Z', kind: 'search' as const, ok: false, detail: 'erreur' },
+      ] },
+    ] };
+    stub({ '/ui/api/status': view });
+    render(<StatusScreen me={me({ runner: false })} />);
+    const bad = await screen.findByRole('button', { name: 'Détails : immich' });
+    expect(bad.className).toMatch(/text-danger/);
+    expect(screen.getByRole('button', { name: 'Détails : obsidian' }).className).not.toMatch(/text-danger/);
+    fireEvent.click(bad);
+    const dlg = screen.getByRole('dialog', { name: 'Détails : immich' });
+    expect(within(dlg).getByText('Cause probable')).toBeTruthy();
+    expect(within(dlg).getAllByText(/n’a pas le droit/).length).toBeGreaterThan(0);
+    expect(within(dlg).getByText('Recherche')).toBeTruthy();
+    fireEvent.click(within(dlg).getByLabelText('Fermer'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Détails : obsidian' }));
+    expect(screen.getByText('Aucun incident depuis le démarrage du brain.')).toBeTruthy();
+    expect(screen.queryByText('Cause probable')).toBeNull();
+  });
+
+  it('explains every safe failure form, and nothing else', () => {
+    for (const d of ['HTTP 401', 'clé refusée', 'HTTP 403', 'HTTP 404', 'HTTP 429', 'HTTP 502', 'délai dépassé', 'injoignable']) expect(explain(d)).toBeTruthy();
+    expect(explain('erreur')).toBeNull();
+    expect(explain(undefined)).toBeNull();
   });
 
   it('has no per-job table and no "Jobs en erreur" KPI (that is the Jobs screen)', async () => {

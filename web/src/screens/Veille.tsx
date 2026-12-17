@@ -175,7 +175,9 @@ function Detail({ card, layoutId, onClose, footer, locked }: { card: VeilleCard;
         role="dialog"
         aria-modal="true"
         aria-label={card.title}
-        className="glass-card grid max-h-[92vh] w-full max-w-5xl overflow-hidden md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]"
+        // The row is capped at the box (minmax(0,1fr)), else it grows to the text and the text column never scrolls;
+        // stacked on a phone, the video fills the screen, so the whole dialog scrolls there instead.
+        className="glass-card grid max-h-[92vh] w-full max-w-5xl overflow-y-auto md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] md:grid-rows-[minmax(0,1fr)] md:overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-center bg-black">

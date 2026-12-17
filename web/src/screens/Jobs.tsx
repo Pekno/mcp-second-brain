@@ -41,7 +41,7 @@ function Section({ title, items, status, runs, ...p }: { title: string; items: I
 
 export function JobsScreen({ me = null, meFailed = false, pollMs = 3000, clock = Date.now, tickMs = 60_000 }: { me?: Me | null; meFailed?: boolean; pollMs?: number; clock?: () => number; tickMs?: number }) {
   const wanted = me?.runner === true;
-  const [status, setStatus] = useState<RunnerStatus | null>(null);
+  const [fetched, setStatus] = useState<RunnerStatus | null>(null);
   const [runs, setRuns] = useState<RunnerRun[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState<string | null>(null);
@@ -93,6 +93,15 @@ export function JobsScreen({ me = null, meFailed = false, pollMs = 3000, clock =
     if (wanted) void refresh();
   }, [wanted, refresh]);
 
+  // Shown running from the click on: the card moves, glows and spins at once, not when the runner answers.
+  const status = fetched && starting ? { ...fetched, jobs: fetched.jobs.map((j) => (j.id === starting ? { ...j, running: true } : j)) } : fetched;
+  // The card jumps within its section: keep it in view.
+  useEffect(() => {
+    if (!starting) return;
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    document.getElementById(`job-${starting}`)?.scrollIntoView?.({ block: 'nearest', behavior: reduce ? 'auto' : 'smooth' });
+  }, [starting]);
+
   // Poll while any job runs; the interval disappears as soon as none does.
   const anyRunning = status?.jobs.some((j) => j.running) === true;
   // Chained timeout: the next poll is scheduled only once the previous one settled; errors back off to 30 s.
@@ -129,8 +138,8 @@ export function JobsScreen({ me = null, meFailed = false, pollMs = 3000, clock =
       // 409 answers {started:false}: the runner refused (already running).
       setJobError({ id, message: e instanceof ActionError && e.status === 409 ? 'Ce job est déjà en cours.' : (e as Error).message });
     } finally {
+      await refresh(); // first: clearing `starting` on the old status would flash the card back to idle
       setStarting(null);
-      await refresh();
     }
   };
   const request = (id: string) => (id.endsWith('-apply') ? setConfirmId(id) : void run(id));

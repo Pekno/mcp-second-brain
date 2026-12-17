@@ -131,7 +131,13 @@ export class ImmichAdapter implements Searchable, Taggable, TagListable, Relatab
 
   async healthcheck(signal?: AbortSignal): Promise<HealthStatus> {
     try {
-      const res = await this.request('/users/me', { signal });
+      // The search the adapter actually runs: a permission-scoped API key may lack user.read, so /users/me 403s on a working key.
+      const res = await this.request('/search/metadata', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ size: 1 }),
+        signal,
+      });
       return res.ok ? { ok: true } : { ok: false, detail: `HTTP ${res.status}` };
     } catch (e) {
       return { ok: false, detail: (e as Error).message };
