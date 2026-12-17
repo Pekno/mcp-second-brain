@@ -68,4 +68,14 @@ describe('GET /status.json', () => {
     expect(body.daily).toHaveLength(2); // edge day + today, same days as spend30
     expect(body.daily[1]).toMatchObject({ runs: 1, tokensIn: 10, tokensOut: 5, costUsd: 0.25 });
   });
+
+  it('GET /runs.json lists the latest runs with usage and no credential field', async () => {
+    const res = await fetch(`${base}/runs.json`);
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(text).not.toMatch(/SECRET|accessToken|refreshToken|sk-ant|token"/i);
+    const { runs } = JSON.parse(text) as { runs: Array<Record<string, unknown>> };
+    expect(runs.length).toBeLessThanOrEqual(50);
+    expect(runs.find((r) => r.job === 'demo')).toEqual({ id: expect.any(Number), job: 'demo', at: expect.any(String), ok: true, items: 1, message: 'fait', notes: [], ms: 1000, tokensIn: 10, tokensOut: 5, costUsd: 0.25 });
+  });
 });

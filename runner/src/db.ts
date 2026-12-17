@@ -192,6 +192,10 @@ export interface RunRow {
   items: number;
   message: string;
   notes: string[];
+  ms: number;
+  tokensIn: number;
+  tokensOut: number;
+  costUsd: number;
 }
 
 interface InstrumentRow {
@@ -232,6 +236,10 @@ interface JobRunRow {
   items: number;
   message: string;
   notes: string;
+  ms: number;
+  tokens_in: number;
+  tokens_out: number;
+  cost_usd: number;
 }
 
 export class RunnerDb {
@@ -470,6 +478,10 @@ export class RunnerDb {
       items: r.items,
       message: r.message,
       notes: JSON.parse(r.notes) as string[],
+      ms: r.ms,
+      tokensIn: r.tokens_in,
+      tokensOut: r.tokens_out,
+      costUsd: r.cost_usd,
     }));
   }
 
