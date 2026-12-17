@@ -20,6 +20,7 @@ on:
       - 'runner/**'
       - 'web/**'
       - '.github/workflows/docker-publish.yml'
+      - '.github/workflows/tests.yml'
     tags: ['v*']
   workflow_dispatch:
 
@@ -27,29 +28,13 @@ env:
   REGISTRY: ghcr.io
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Typecheck
-        run: npm run typecheck
-
-      - name: Test
-        run: npm test
+  # Typecheck + tests of brain, runner and web (tests.yml); every image waits for all three, since they
+  # deploy together.
+  tests:
+    uses: ./.github/workflows/tests.yml
 
   build-and-push:
-    needs: test
+    needs: tests
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -105,33 +90,8 @@ jobs:
           cache-to: type=gha,mode=max
 
   # brain-runner — the runner/ subpackage ships as its own image (second-brain-runner).
-  test-runner:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: runner/package-lock.json
-
-      - name: Install dependencies
-        run: npm ci
-        working-directory: runner
-
-      - name: Typecheck
-        run: npm run typecheck
-        working-directory: runner
-
-      - name: Test
-        run: npm test
-        working-directory: runner
-
   build-and-push-runner:
-    needs: test-runner
+    needs: tests
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -177,34 +137,8 @@ jobs:
           cache-to: type=gha,mode=max,scope=runner
 
   # second-brain-web — the web/ subpackage (React app + its Node server) ships as its own image.
-  test-web:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      # Vite 8 + vitest 5 need Node 22; `npm test` builds the app first, then runs the app and server tests.
-      - name: Set up Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-
-      - name: Install dependencies
-        run: npm ci
-        working-directory: web
-
-      - name: Typecheck
-        run: npm run typecheck
-        working-directory: web
-
-      - name: Test
-        run: npm test
-        working-directory: web
-
   build-and-push-web:
-    needs: test-web
+    needs: tests
     runs-on: ubuntu-latest
     permissions:
       contents: read
