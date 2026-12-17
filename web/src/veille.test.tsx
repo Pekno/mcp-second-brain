@@ -140,4 +140,16 @@ describe('veille screen', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Restaurer' }));
     await waitFor(() => expect(screen.queryByText('Jeté')).toBeNull());
   });
+
+  it('Escape closes only the confirmation, not the detail', async () => {
+    stub([card()]);
+    render(<VeilleScreen canTrash />);
+    await waitFor(() => screen.getByText('Titre A'));
+    fireEvent.click(screen.getByRole('button', { name: 'Titre A' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Mettre à la corbeille' }));
+    await screen.findByRole('dialog', { name: 'Mettre ce reel à la corbeille ?' });
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Mettre ce reel à la corbeille ?' })).toBeNull());
+    expect(screen.getByRole('dialog', { name: 'Titre A' })).toBeTruthy();
+  });
 });

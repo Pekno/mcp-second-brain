@@ -125,13 +125,13 @@ function Bullets({ title, items }: { title: string; items: string[] }) {
   );
 }
 
-function Detail({ card, layoutId, onClose, footer }: { card: VeilleCard; layoutId?: string; onClose: () => void; footer?: ReactNode }) {
+function Detail({ card, layoutId, onClose, footer, locked }: { card: VeilleCard; layoutId?: string; onClose: () => void; footer?: ReactNode; locked?: boolean }) {
   const url = card.source ? safeHttpUrl(card.source) : null;
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !locked && onClose(); // a Confirm on top takes the Escape
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [onClose, locked]);
   return (
     <motion.div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
@@ -327,7 +327,7 @@ export function VeilleScreen({ canTrash = false }: { canTrash?: boolean }) {
             <button
               type="button"
               aria-pressed={trashView}
-              onClick={() => (setCategory(null), setTrashView((t) => !t))}
+              onClick={() => (setCategory(null), setSelected(null), setTrashView((t) => !t))}
               className={`rounded-full border px-3.5 py-1.5 text-sm transition-colors ${
                 trashView ? 'border-accent bg-accent text-accent-fg' : 'border-border bg-surface text-fg hover:border-accent'
               }`}
@@ -378,6 +378,7 @@ export function VeilleScreen({ canTrash = false }: { canTrash?: boolean }) {
             card={current}
             layoutId={id(current)}
             onClose={close}
+            locked={confirming}
             footer={
               canTrash && (
                 <div className="mt-6 border-t border-border pt-4">
