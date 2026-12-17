@@ -28,7 +28,7 @@ describe('web components (reduced motion)', () => {
     expect(screen.getByLabelText('Agenda')).toBeTruthy();
     rerender(<Rail route="/" runner />);
     expect(screen.getByLabelText('Jobs').getAttribute('href')).toBe('/ui/jobs');
-    expect(screen.getByLabelText('Portfolio').getAttribute('href')).toBe('/ui/runner/portfolio');
+    expect(screen.getByLabelText('Portfolio').getAttribute('href')).toBe('/ui/portfolio');
   });
 
   it('Agenda renders items, links https only and never a javascript: URL', async () => {

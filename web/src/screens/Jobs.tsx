@@ -44,8 +44,8 @@ function JobCard({ job, spend, busy, error, onRun }: { job: Job; spend: RunnerSt
       <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm sm:grid-cols-4">
         <div><dt className="text-xs text-muted">Dernier passage</dt><dd>{when(job.lastRunAt)}</dd></div>
         <div><dt className="text-xs text-muted">Prochain</dt><dd>{job.manual ? '—' : when(job.nextRunAt)}</dd></div>
-        <div><dt className="text-xs text-muted">30 j : passages · temps</dt><dd>{spend ? `${nf.format(spend.runs)} · ${minutes(spend.ms)}` : '0'}</dd></div>
-        <div><dt className="text-xs text-muted">tokens · ≈ $</dt><dd>{spend ? `${tokensText(spend.tokensIn + spend.tokensOut)} · ${spend.costUsd.toFixed(2)}` : '—'}</dd></div>
+        <div><dt className="text-xs whitespace-nowrap text-muted">30 derniers jours</dt><dd>{spend ? `${nf.format(spend.runs)} passage${spend.runs > 1 ? 's' : ''} · ${minutes(spend.ms)}` : 'aucun passage'}</dd></div>
+        <div><dt className="text-xs whitespace-nowrap text-muted">tokens · ≈ $</dt><dd>{spend ? `${tokensText(spend.tokensIn + spend.tokensOut)} · ${spend.costUsd.toFixed(2)}` : '—'}</dd></div>
       </dl>
     </Card>
   );
