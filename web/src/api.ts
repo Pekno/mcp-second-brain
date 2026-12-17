@@ -45,10 +45,11 @@ async function getJson<T>(path: string): Promise<T> {
   return (await res.json()) as T;
 }
 
-/** Fetch once on mount. `data` stays null while loading or on error (`error` is set). */
-export function useApi<T>(path: string): { data: T | null; error: string | null } {
+/** Fetch once on mount (a `null` path fetches nothing). `data` stays null while loading or on error (`error` is set). */
+export function useApi<T>(path: string | null): { data: T | null; error: string | null } {
   const [state, setState] = useState<{ data: T | null; error: string | null }>({ data: null, error: null });
   useEffect(() => {
+    if (path === null) return; // nothing to fetch (yet)
     let live = true;
     getJson<T>(path).then(
       (data) => live && setState({ data, error: null }),
@@ -133,4 +134,53 @@ export interface TopicResources {
   routes_when: string | null;
   tags: string[];
   sources: TopicSourceResult[];
+}
+
+/** `/ui/api/status` — the brain's own overview (unscoped sessions only). */
+export interface ProbeResult {
+  ok: boolean;
+  ms: number;
+  detail?: string;
+}
+export interface StatusView {
+  brain: { version: string; startedAt: string; uptimeSec: number };
+  services: Array<{ id: string; external: boolean; capabilities: string[]; probe: ProbeResult | null }>;
+  ntfy: boolean;
+  memory: { enabled: boolean; notes?: number };
+  tools: {
+    days: number;
+    byTool: Array<{ tool: string; calls: number; errors: number; avgMs: number; maxMs: number }>;
+    byClient: Array<{ client: string; calls: number; errors: number }>;
+    daily: Array<{ day: string; calls: number; errors: number }>;
+  };
+}
+
+export interface RunnerSpend {
+  runs: number;
+  ms: number;
+  calls: number;
+  turns: number;
+  tokensIn: number;
+  tokensOut: number;
+  costUsd: number;
+}
+
+/** `/ui/runner/status.json` — the runner's read-only overview (never a credential). */
+export interface RunnerStatus {
+  at: string;
+  jobs: Array<{
+    id: string;
+    description: string;
+    running: boolean;
+    manual: boolean;
+    schedule: string;
+    nextRunAt: string | null;
+    lastRunAt: string | null;
+    lastResult: { ok: boolean; message: string } | null;
+    consecutiveFailures: number;
+  }>;
+  claude: { signedIn: boolean; obtainedAt: string; hasRefresh: boolean; expired: boolean; daysLeft: number | null };
+  instagram: { ok: boolean; username: string | null; checkedAt: string | null };
+  spend30: Record<string, RunnerSpend>;
+  daily: Array<{ day: string; runs: number; ms: number; tokensIn: number; tokensOut: number; costUsd: number }>;
 }

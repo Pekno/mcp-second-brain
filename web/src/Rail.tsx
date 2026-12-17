@@ -20,6 +20,7 @@ const ICONS = {
       <circle cx="12" cy="18" r="2.2" />
     </svg>
   ),
+  status: icon('M3 12h4l3-8 4 16 3-8h4'),
   jobs: icon('M5 4h14v4H5ZM5 10h14v4H5ZM5 16h14v4H5Z'),
   portfolio: icon('M3 7h18v13H3ZM8 7V4h8v3M3 13h18'),
 };
@@ -32,12 +33,13 @@ interface Item {
   href?: string;
 }
 
-export function railItems(runner: boolean): Item[] {
+export function railItems(runner: boolean, status = false): Item[] {
   const items: Item[] = [
     { id: 'veille', label: 'Veille', icon: ICONS.veille, to: '/' },
     { id: 'agenda', label: 'Agenda', icon: ICONS.agenda, to: '/agenda' },
     { id: 'graph', label: 'Graph', icon: ICONS.graph, to: '/graph' },
   ];
+  if (status) items.push({ id: 'status', label: 'Statut', icon: ICONS.status, to: '/status' });
   if (runner) {
     // Plain links: the runner pages stay server-rendered under /ui/runner/ for now.
     items.push({ id: 'jobs', label: 'Jobs', icon: ICONS.jobs, href: '/ui/runner/' });
@@ -67,9 +69,9 @@ function ThemeToggle() {
   );
 }
 
-export function Rail({ route, runner }: { route: string; runner: boolean }) {
+export function Rail({ route, runner, status = false }: { route: string; runner: boolean; status?: boolean }) {
   const reduce = useReducedMotion();
-  const items = railItems(runner);
+  const items = railItems(runner, status);
   return (
     <motion.nav
       aria-label="Navigation"
