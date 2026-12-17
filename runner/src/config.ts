@@ -22,9 +22,9 @@ const schema = z.object({
   DASHBOARD_PORT: z.coerce.number().int().positive().default(8766),
   /**
    * Credential-accepting endpoints (IG password, Claude code) refuse plain HTTP unless this
-   * is set. The dashboard is reached only through brain-mcp's /ui/runner/ proxy, which
+   * is set. The dashboard is reached only through the web container's /ui/runner/ proxy, which
    * forwards x-forwarded-proto from the TLS front (NPM) — override only for a first-boot
-   * setup while brain-mcp is still plain-HTTP LAN.
+   * setup while the web container is still plain-HTTP LAN.
    */
   ALLOW_INSECURE_AUTH: z
     .string()

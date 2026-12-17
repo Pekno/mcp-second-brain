@@ -50,8 +50,8 @@ export function buildDashboard(
   app.disable('x-powered-by');
   app.use(express.json({ limit: '16kb' }));
 
-  // No auth of its own: the runner publishes no port — the only way in is brain-mcp's
-  // /ui/runner/ proxy, which requires an unscoped OIDC session (see src/http.ts there).
+  // No auth of its own: the runner publishes no port — the only way in is the web container's
+  // /ui/runner/ proxy, which requires an unscoped OIDC session and the action header on writes (web/server/).
   const isSecure = (req: Request): boolean =>
     req.secure || req.headers['x-forwarded-proto'] === 'https';
 
@@ -99,7 +99,7 @@ export function buildDashboard(
     res.type('html').send(renderPage({
       vaultName: cfg.OBSIDIAN_VAULT_NAME,
       host: req.headers.host ?? `brain-runner:${cfg.DASHBOARD_PORT}`,
-      // Set by brain-mcp's /ui/runner proxy — renders a back-link to the graph UI.
+      // Set by the web container's /ui/runner proxy — renders a back-link to the graph UI.
       graphUrl: typeof graphHeader === 'string' ? graphHeader : undefined,
       credsAllowed: isSecure(req) || cfg.ALLOW_INSECURE_AUTH,
       jobs: scheduler.snapshot(),
@@ -573,7 +573,7 @@ export function buildDashboard(
 interface PageState {
   vaultName: string;
   host: string;
-  /** When served through brain-mcp's /ui/runner proxy: where the graph UI lives. */
+  /** When served through the web container's /ui/runner proxy: where the graph UI lives. */
   graphUrl?: string | undefined;
   /** TLS (or the explicit override) — when false, credential forms render disabled with a hint. */
   credsAllowed: boolean;
@@ -1119,7 +1119,7 @@ function renderPage(s: PageState): string {
 
 <script>
 const $=id=>document.getElementById(id);
-const post=(url,body)=>fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})}).then(r=>r.json());
+const post=(url,body)=>fetch(url,{method:'POST',headers:{'Content-Type':'application/json','X-SB-Action':'1'},body:JSON.stringify(body||{})}).then(r=>r.json());
 const refresh=()=>location.reload();
 const show=(id,on)=>$(id)&&$(id).classList.toggle('hidden',!on);
 function setGlyph(){var b=$('theme-btn');if(b)b.textContent=document.documentElement.getAttribute('data-theme')==='dark'?'☀':'☾'}
@@ -1530,7 +1530,7 @@ function renderPortfolioPage(s: PortfolioPageState): string {
 
 <script>
 const $=id=>document.getElementById(id);
-const post=(url,body)=>fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})}).then(r=>r.json());
+const post=(url,body)=>fetch(url,{method:'POST',headers:{'Content-Type':'application/json','X-SB-Action':'1'},body:JSON.stringify(body||{})}).then(r=>r.json());
 const refresh=()=>location.reload();
 function setGlyph(){var b=$('theme-btn');if(b)b.textContent=document.documentElement.getAttribute('data-theme')==='dark'?'☀':'☾'}
 function toggleTheme(){var r=document.documentElement,t=r.getAttribute('data-theme')==='dark'?'light':'dark';r.setAttribute('data-theme',t);try{localStorage.setItem('br-theme',t)}catch(e){}setGlyph()}

@@ -88,7 +88,7 @@ export function redact(text: string): string {
     .replace(/((?:client_secret|password|access_token|refresh_token|sessionid)["']?\s*[=:]\s*["']?)[^\s"'&,}]+/gi, '$1…');
 }
 
-/** Where alert taps land: an explicit URL, else the dashboard behind brain-mcp's public /ui/runner/ proxy. */
+/** Where alert taps land: an explicit URL, else the dashboard behind the public /ui/runner/ proxy. */
 export function dashboardUrl(cfg: Pick<RunnerConfig, 'DASHBOARD_PUBLIC_URL' | 'BRAIN_MCP_RESOURCE'>): string | undefined {
   if (cfg.DASHBOARD_PUBLIC_URL) return cfg.DASHBOARD_PUBLIC_URL;
   try {
