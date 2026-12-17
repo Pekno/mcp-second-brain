@@ -243,12 +243,11 @@ An adapter is constructed only when its required keys are present
 you already run that has the **Local REST API** plugin enabled, and set `OBSIDIAN_API_KEY` to the
 key shown in that plugin's settings.
 
-When `MCP_TRANSPORT=http`, the server also serves a **read-only web dashboard** at `GET /ui` — a
-React app with a reel-card Veille screen, the Agenda, and an interactive graph of the taxonomy
-(topics, personas, tags, sources) with lazy per-topic drill-down to the backing files (the previous
-single-page graph stays at `/ui/classic` for now). MCP access = UI access: browsers sign in through the same OIDC provider as the
-same client `/mcp` trusts (the first client id in `OAUTH_AUDIENCE`), and the session's token scopes
-what the dashboard shows; see [`DEPLOY.md`](DEPLOY.md).
+Browsers use the **web container** (`web/`, image `second-brain-web`) at `/ui` — a React app with a
+reel-card Veille screen, the Agenda, the graph of the taxonomy with per-topic drill-down, and the runner
+console. It signs the user in (OIDC, same client `/mcp` trusts) and calls the brain's bearer-only
+`/ui/api/*` with the user's access token, so the token's scope bounds what the UI shows
+(MCP access = UI access); see [`DEPLOY.md`](DEPLOY.md).
 
 ### Connect from Claude Code / Cowork (stdio)
 

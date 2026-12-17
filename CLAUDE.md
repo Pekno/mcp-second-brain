@@ -87,8 +87,8 @@ In short:
   though the source is `.ts`. This is required; don't drop it.
 - **Three folders, one rule.** `src/brain/` is the knowledge system (taxonomy, adapters, routing, the
   gates in [`gates.ts`](src/brain/gates.ts), the operations in [`core.ts`](src/brain/core.ts), conventions,
-  agenda/digest); `src/mcp/` is what agents connect to (tools, prompts, instructions); `src/web/` is what
-  browsers connect to (`/ui`). `src/index.ts`, `http.ts` and `oauth.ts` stay at the top. Brain never imports
+  agenda/digest); `src/mcp/` is what agents connect to (tools, prompts, instructions); `src/web/` is the brain's
+  browser-facing data API (bearer-only `/ui/api/*` views + `/ui/media/*`; the browser itself talks to the `web/` container). `src/index.ts`, `http.ts` and `oauth.ts` stay at the top. Brain never imports
   the MCP SDK, `http`, `src/mcp/` or `src/web/` — enforced by [`test/architecture.test.ts`](test/architecture.test.ts).
   A tool handler only validates its arguments, calls the core and wraps the answer with `ok`/`fail`;
   the core applies path, scope, sensitivity and redaction itself and throws a `BrainError` with the code.
@@ -153,22 +153,8 @@ In short:
   `effectiveSensitivity`). `deleteTopic` removes only the leaf, so the `delete_topic` tool must
   refuse-or-cascade on a topic with descendants — orphaning a child of a deleted `high` ancestor
   would silently drop it to `normal` and open the external gate.
-- **The read-only web UI is a separate `web/` package** (React + Tailwind, built by Vite — its own `package.json`, never a root dependency; `npm test` in `web/` builds first, then scans `dist` for outside addresses). The Dockerfile builds it in a `web` stage and copies `web/dist` to `/app/web/dist`; [`src/web/static.ts`](src/web/static.ts) serves it with plain Node (`index.html` behind the session gate at `/ui` and every client route, hashed `/ui/assets/*` public, flat names only). Missing build = a 503 page, never a crash. `GET /ui/api/me` tells the app whether to show Jobs/Portfolio. Screens: **Veille** (reel cards from `GET /ui/api/veille` + `/counts`, per-scope cached; each card's still/video comes from `GET /ui/media/<veille folder>/media/<file>` — session only, jpg/mp4 only, read through the `MediaReadable` capability of the vault adapter and kept in a range-capable disk cache in `DATA_DIR/media-cache`, 300 MB / 24 h), **Agenda**, and **Graph** (canvas engine in `web/src/graph/engine.ts` ported from the classic page; the drill-down panel renders React elements and links only `http(s)` URLs; `?scope=` is forwarded to its API calls). The app shell is sent with a **report-only CSP** (`APP_HEADERS` in [`src/web/static.ts`](src/web/static.ts): `'self'` everywhere, no inline script or style — the build must keep `index.html` free of both, asserted in `web/src/dist.test.ts`) plus `nosniff` and `Referrer-Policy: same-origin`; violations only show in the browser console until it is switched to enforcing. The old inlined page ([`src/web/ui.ts`](src/web/ui.ts), `UI_HTML` string, inline scripts so no CSP) stays at `/ui/classic` only until the new screens are checked in a browser, then it goes; the data helpers (`buildGraph`, `topicResources`, `agendaView`) are shared. It is gather-only: the drill-down branches on capability (Readable →
-  `listFolder`, else Searchable → `search`) and reuses `effectiveSensitivity` + `scanForSecrets`, so
-  it can't slip past the gates the tools enforce. Don't add write paths to it (see scope below).
-  Browsers reach it under one rule — MCP access = UI access: an OIDC sign-in against the same
-  provider as a client `/mcp` trusts (a client id in `OAUTH_AUDIENCE`; first is the default,
-  `/ui?client=<id>` picks another — which people may use which client is enforced at the IdP;
-  [`src/web/uiauth.ts`](src/web/uiauth.ts)): authorization-code + PKCE, ID token verified via the issuer's
-  JWKS, then an HMAC-signed session cookie whose sealed topic scope (from the login's granted
-  `mcp:access:*` scopes — read off the token response, since scopes never ride an ID token — or a
-  `topic_scope` claim) bounds every `/ui/api/*` view — the same view that
-  client gets on `/mcp`. No client-id audience (RFC 8707 default) = data endpoints accept only an
-  OAuth bearer. With `RUNNER_URL` set, the brain-runner ops dashboard is proxied at `/ui/runner/`
-  behind the SAME session — but only an **unscoped** session may pass (it triggers jobs and accepts
-  credentials; a managed/scoped session gets 403 and never sees the GRAPH|JOBS navbar tabs). The runner
-  itself stays a separate service; the proxy is the only gate change. Tested in
-  [`test/uiauth.test.ts`](test/uiauth.test.ts).
+- **The web UI is its own container, the `web/` package** (`second-brain-web` image, [`web/Dockerfile`](web/Dockerfile); never a root dependency). It holds the React + Tailwind app (Vite; `npm test` in `web/` builds first, then scans `dist` for outside addresses) and a small Node server in [`web/server/`](web/server/) (plain `node:http`, `jose` + `zod` only; its tests run via `npm run test:server`). NPM sends `/ui` and `/ui/*` to it, everything else to the brain; the callback `<origin>/ui/callback` is unchanged. The server: serves `index.html` behind the session (`/ui` and every client route; hashed `/ui/assets/*` public, flat names; report-only CSP in `APP_HEADERS` — `'self'` everywhere, no inline script or style, asserted in `web/src/dist.test.ts`; missing build = 503), `GET /ui/healthz`; **runs the browser sign-in** (OIDC authorization-code + PKCE against the same provider as a client `/mcp` trusts — a client id in `OAUTH_AUDIENCE`, first is the default, `/ui?client=<id>` picks another, which people may use which client is the IdP's call; requests `openid mcp:access` + `resource`; ID token verified via JWKS); keeps the **access/refresh token server-side** in an in-memory session (the cookie is an opaque id, `HttpOnly; SameSite=Lax`); **forwards `/ui/api/*` and `/ui/media/*` to the brain with that token as `Authorization: Bearer`** (query, `Range`/`Content-Range` passed through; a 401 refreshes once, else drops the session so the app re-logs); and proxies `/ui/runner/*` to the runner **only for an unscoped session** (the brain's own `/ui/api/me` verdict — the server never derives scope itself). `/ui/api/me` is answered by the web server: the brain's `{unscoped, scope}` plus `runner` (= `RUNNER_URL` set and unscoped). The brain's `/ui/*` is **bearer-only**: no page, cookie, callback or redirect; scope comes from the token exactly as on `/mcp` (so a scoped UI needs `mcp:access:<root>` on the access token — an ID-token-only claim no longer reaches the brain). Screens: **Veille** (reel cards, stills/videos via `/ui/media/<veille folder>/media/<file>` — jpg/mp4 only, read through the vault adapter's `MediaReadable`, kept in a range-capable disk cache in `DATA_DIR/media-cache`, 300 MB / 24 h), **Agenda**, **Graph** (canvas engine `web/src/graph/engine.ts`; drill-down links only `http(s)`; `?scope=` forwarded), **Status**. The brain-side data views stay gather-only: the drill-down branches on capability (Readable → `listFolder`, else Searchable → `search`) and reuses `effectiveSensitivity` + `scanForSecrets`, so they can't slip past the gates the tools enforce.
+  **Write actions are in scope only through the web server's one action gate** ([`web/server/gate.ts`](web/server/gate.ts)): every non-GET/HEAD/OPTIONS request needs a valid session, a same-origin `Origin` (+ `Sec-Fetch-Site` when sent), the `X-SB-Action: 1` header the app and the runner pages send, and an **unscoped** session where the action needs it. Today it fronts the runner console's POSTs; planned behind it: runner operations and deleting reels from Veille. A new action is a route behind `authorizeAction`, never its own check, and anything that changes the vault must still go through a brain endpoint that applies the brain's gates (a brain write endpoint is a deliberate, tested addition — invariants #1–#4 apply). Tested in [`web/server/app.test.ts`](web/server/app.test.ts).
 
 - **Index and an emptied vault:** the vault index (`MEMORY_SEARCH`, [`src/brain/memory/`](src/brain/memory/)) is rebuilt from the vault by the nightly reconcile and only ever written by it; a deliberately emptied vault needs a manual wipe of `memory.db`, because `force` does not lift the `walk-short` guard.
 
@@ -196,10 +182,10 @@ These are tested in [`test/security.test.ts`](test/security.test.ts) and
    and **no `mcp:access*` scope at all = no access**, an empty view; the claim wins when both apply
    — so the client→scope mapping lives in the IdP, never in this server's env). An AS grants
    requested ∩ allowed, so the scope must be *asked for*: it is advertised in `scopes_supported`
-   ([`src/http.ts`](src/http.ts)) and requested by name in the `/ui` login
-   ([`src/web/uiauth.ts`](src/web/uiauth.ts)) — drop either and every client silently drops to an empty
-   view. Also the signed-in OIDC session (UI — see below; `?scope=` only narrows within it, never
-   widens). `scopeContext`
+   ([`src/http.ts`](src/http.ts)) and requested by name in the web container's login
+   ([`web/server/oidc.ts`](web/server/oidc.ts)) — drop either and every client silently drops to an empty
+   view. The UI is covered too: the web server forwards the user's access token, so the brain derives the
+   UI's scope from it exactly as for `/mcp` (`?scope=` only narrows within it, never widens). `scopeContext`
    ([`src/brain/context.ts`](src/brain/context.ts)) swaps in a scoped `TopicStore` view (out-of-scope topics
    don't exist, reads AND writes) and a filtered registry (an adapter no in-scope topic routes is
    unusable). Route containment ([`src/brain/routing/scope.ts`](src/brain/routing/scope.ts)) pins the raw
@@ -245,9 +231,9 @@ hierarchy, routed search, per-topic (layered) personas, conventions, security, t
 (`Agendable` capability on Obsidian + GitHub, tools `get_agenda`/`create_reminder`/`complete_task`,
 the `daily_briefing` prompt, and an in-process daily **ntfy digest** — [`src/brain/scheduler.ts`](src/brain/scheduler.ts),
 no-op unless `NTFY_URL` is set), the **http transport**
-([`src/http.ts`](src/http.ts)) and a **read-only web dashboard** (`/ui`). Out of scope (use dedicated
+([`src/http.ts`](src/http.ts)) and the **web UI container** (`web/`, `/ui`). Out of scope (use dedicated
 MCPs alongside, or a later milestone): broader GitHub / Paperless **write** (content edit, delete,
 metadata beyond tags), multi-user, recurring reminders / CalDAV sync,
 LLM calls from the server (the digest is factual formatting; agentic enrichment lives in external
-runtimes firing `daily_briefing`), and **any write path from the web UI**
-(it stays read-only). Semantic search of the vault is in scope behind `MEMORY_SEARCH` (default off): still no LLM call from the server, only a small local embedding model (CPU, in-process, no network at runtime) feeding an index inside the vault adapter ([`src/brain/memory/`](src/brain/memory/)). Don't add these without confirming — they're deliberate non-goals (TDD §14).
+runtimes firing `daily_briefing`), and **any write path from the web UI that bypasses its action gate**
+(writes are in scope only behind `web/server/gate.ts`: unscoped session + CSRF checks). Semantic search of the vault is in scope behind `MEMORY_SEARCH` (default off): still no LLM call from the server, only a small local embedding model (CPU, in-process, no network at runtime) feeding an index inside the vault adapter ([`src/brain/memory/`](src/brain/memory/)). Don't add these without confirming — they're deliberate non-goals (TDD §14).

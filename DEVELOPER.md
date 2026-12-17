@@ -246,7 +246,7 @@ built-in sources): [`docs/adding-an-adapter.md`](docs/adding-an-adapter.md).
 ```
 src/
   index.ts            entry: load config, build context, seed, select transport
-  http.ts · oauth.ts  one listener serving /mcp and /ui; OAuth token check
+  http.ts · oauth.ts  one listener serving /mcp and the bearer-only /ui/api + /ui/media; OAuth token check
   brain/              the knowledge system — never imports the MCP SDK, http, src/mcp or src/web
     gates.ts          guardPath · externalBlocked · redact · BrainError
     core.ts           one function per operation (tag, notes, agenda, related, UI drill-down)
@@ -274,10 +274,11 @@ src/
     server.ts         registry wiring, tool registration, instructions render
     prompts.ts        invocable prompts
     tools/            notes.ts · topics.ts · search.ts · resources.ts · agenda.ts · types.ts (ToolDef + ok/fail/guard)
-  web/                what browsers connect to
-    ui.ts · uiauth.ts read-only dashboard + OIDC sign-in
+  web/                the brain's browser-facing data API (bearer-only; the web container calls it)
+    ui.ts · media.ts  graph/agenda/health views · reel media cache + range server
+(web/ — separate package and container: React app + Node server (sign-in, session, forwarding, action gate))
 test/                 18 specs, 189 tests
-docker/               docker-compose.yml (M5 — brain-mcp only; bring your own Obsidian)
+docker/               docker-compose.yml (brain-mcp + brain-web + brain-runner; bring your own Obsidian)
 ```
 
 ---

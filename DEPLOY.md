@@ -18,8 +18,13 @@ flowchart LR
     Proxy["Tailscale /<br/>authenticated proxy"]
     subgraph NAS["NAS — Portainer stack"]
         Brain["brain-mcp<br/>:8765 /mcp (OAuth)"]
+        Web["brain-web<br/>:8780 /ui (sign-in)"]
         Data[("/data<br/>topics.db")]
     end
+    Browser["Browser"]
+    Browser -- "/ui" --> Proxy
+    Proxy -- "/ui*" --> Web
+    Web -- "/ui/api, /ui/media<br/>Bearer (user's token)" --> Brain
     Obs["Obsidian (your own)<br/>:27123 Local REST API"]
     Couch[("CouchDB<br/>(existing)")]
     Agent -- "MCP over HTTPS<br/>OAuth 2.1 bearer" --> Proxy --> Brain
@@ -46,38 +51,76 @@ No sessions, no SSE, no per-client state to leak — ideal for a single-user bra
 | `GET /.well-known/oauth-protected-resource` | none | RFC 9728 metadata pointing at `OAUTH_ISSUER` — lets connectors discover the AS. |
 | `GET /health` | none | `200 {"status":"ok"}` — for Portainer / proxy probes. |
 | `GET`/`DELETE /mcp` | — | `405` (no sessions in stateless mode). |
-| `GET /ui` | OIDC session (else 302 to the IdP sign-in) | Read-only web dashboard (taxonomy graph). |
-| `GET /ui/callback` | — | OIDC redirect target for the dashboard sign-in. |
-| `GET /ui/api/graph` | OIDC session **or** OAuth bearer | Topics/adapters/tags graph JSON. `?scope=<slugs>` narrows *within* the session's scope. |
-| `GET /ui/api/topic/<slug>` | OIDC session **or** OAuth bearer | Lazy per-topic drill-down: files + citation links. Accepts `?scope=`. |
-| `GET /ui/api/agenda` | OIDC session **or** OAuth bearer | Agenda JSON (overdue / today / upcoming). Accepts `?scope=`. |
-| `/ui/runner` + `/ui/runner/*` | OIDC session, **unscoped only** | brain-runner ops dashboard (jobs, account sign-ins) proxied to `RUNNER_URL`. Managed (scoped) session → `403`; `RUNNER_URL` unset → `404`; no session → 302 to `/ui`. |
+| `GET /ui/api/*` | OAuth bearer only | Data views for the web UI (graph, topic drill-down, agenda, veille, health, status). Scope comes from the token; `?scope=<slugs>` narrows *within* it. `health` and `status` are unscoped-only. |
+| `GET /ui/media/*` | OAuth bearer only | Reel stills/videos from the vault (jpg/mp4), byte ranges honoured. |
+
+Everything a browser sees at `/ui` (the app, the sign-in, `/ui/callback`, the runner console proxy)
+is served by the **brain-web** container, not by this one — see [The web container](#the-web-container-brain-web).
+The brain no longer has any `/ui` page, cookie or redirect: an unknown `/ui/*` path is a `404`.
 
 The server is an **OAuth 2.1 Resource Server**: it validates access tokens issued by an external
 OIDC provider (`OAUTH_ISSUER`) — login, consent, and Dynamic Client Registration all live in that AS,
-never here (see [`src/oauth.ts`](src/oauth.ts)). The dashboard ([`src/web/ui.ts`](src/web/ui.ts)) is
-read-only and follows one rule: **MCP access = UI access**. Browsers sign in through the same
-provider as the **same client** `/mcp` trusts — the first client id listed in `OAUTH_AUDIENCE`
-([`src/uiauth.ts`](src/uiauth.ts); add `<OAUTH_RESOURCE origin>/ui/callback` as an additional
-callback URL on that client at the IdP). The session's topic scope is derived from the verified
-token exactly like a `/mcp` bearer's (granted `mcp:access:*` scopes, or a `topic_scope` claim), so the
-dashboard shows what that client's MCP connection sees; `?scope=` can only narrow it. If
-`OAUTH_AUDIENCE` holds no client id (the RFC 8707 resource-URL default), the `/ui/api/*` endpoints
-accept only an OAuth bearer token.
-
-With `RUNNER_URL` set (the compose file defaults it to `http://brain-runner:8766`), the
-brain-runner ops dashboard is additionally proxied at **`/ui/runner/`** behind that same sign-in —
-one gate for both surfaces. Because that page triggers jobs and accepts credentials, only an
-**unscoped** session may pass: a managed session gets `403` and never sees the GRAPH|JOBS navbar
-tabs (both pages share the SECOND BRAIN navbar; the proxied runner page renders it with JOBS
-active). The runner publishes **no port of its own** — this proxy is the only way in, so browser
-access rides the brain's TLS + OIDC and the runner needs no password. Break-glass (IdP down,
-OAuth misconfigured): temporarily add a `ports:` mapping to `brain-runner` in the stack, fix,
-then remove it — while mapped, the dashboard is open to whatever can reach that bind address.
+never here (see [`src/oauth.ts`](src/oauth.ts)). The browser UI follows one rule: **MCP access = UI
+access**. The web container signs the user in against the same provider as the **same client** `/mcp`
+trusts and calls `/ui/api/*` with that user's access token, so the brain derives the topic scope from the
+token exactly as for `/mcp` (granted `mcp:access:*` scopes, or a `topic_scope` claim) and every gate
+stays here.
 
 `MCP_TRANSPORT=http` **requires** `OAUTH_ISSUER` + `OAUTH_RESOURCE` ([`config.ts`](src/config.ts)
 refuses to start otherwise). Always front the service with a TLS reverse proxy — the OAuth bearer must
 travel over HTTPS — and never expose `:8765` raw to the internet.
+
+### The web container (brain-web)
+
+`brain-web` (image `second-brain-web`, [`web/`](web/)) is the only thing browsers talk to under `/ui`:
+
+| Route | Behaviour |
+|---|---|
+| `GET /ui`, `/ui/<client route>` | The React app, behind the session. No session → 302 to the IdP (`?client=<id>` picks another configured client id). |
+| `GET /ui/callback` | OIDC redirect target (authorization code + PKCE). Unchanged address, so the IdP needs no edit. |
+| `GET /ui/assets/*` | Hashed bundle files, public. |
+| `GET /ui/healthz` | `200 {"status":"ok"}`, no auth (container healthcheck). |
+| `GET /ui/api/*`, `GET /ui/media/*` | Forwarded to `BRAIN_URL` with the session's access token as a bearer (query string, `Range` and `Content-Range` passed through). |
+| `/ui/runner/*` | Forwarded to `RUNNER_URL`, **unscoped sessions only** (managed session → `403`, `RUNNER_URL` unset → `404`, anonymous → 302 `/ui`). |
+
+The access token (and refresh token, if the IdP returns one) is kept **in the container's memory**; the
+browser only holds an opaque `HttpOnly; SameSite=Lax` session id. A restart or an expired token with no
+refresh token just sends the browser back through the IdP, which is instant while its own session lives.
+Every state-changing request (anything but GET/HEAD/OPTIONS — today the runner console's POSTs) passes one
+**action gate**: valid session, same-origin `Origin` (and `Sec-Fetch-Site`, when sent), the
+`X-SB-Action: 1` header the app and the runner pages add, and an unscoped session where the action needs it.
+
+Env of `brain-web`: `OAUTH_ISSUER`, `OAUTH_RESOURCE`, `OAUTH_AUDIENCE` (client ids; first = default),
+`OAUTH_JWKS_URI` (optional) — the same names and values as `brain-mcp` — plus `BRAIN_URL`
+(in-stack, `http://brain-mcp:8765`), `RUNNER_URL` (optional) and `WEB_PORT` (default `8780`).
+No secret lives in it: the sign-in is a public PKCE client.
+
+#### Moving an existing stack to the web container
+
+1. **Portainer, stack editor** — paste the new [`docker/docker-compose.yml`](docker/docker-compose.yml)
+   (it adds the `brain-web` service), or add by hand to the pasted compose:
+   - the `brain-web` service as in the file (image `ghcr.io/pekno/second-brain-web:<edge|latest>`,
+     `ports: "${BIND_ADDR:-127.0.0.1}:8780:8780"`, `depends_on: brain-mcp`);
+   - its `environment`: `OAUTH_ISSUER`, `OAUTH_RESOURCE`, `OAUTH_AUDIENCE`, `OAUTH_JWKS_URI`,
+     `BRAIN_URL=http://brain-mcp:8765`, `RUNNER_URL=http://brain-runner:8766`, `WEB_PORT=8780`.
+   The values of the first four are the ones `brain-mcp` already has — copy them, nothing to invent.
+2. **Nothing to remove from `brain-mcp`**: it still verifies tokens with `OAUTH_ISSUER`/`OAUTH_RESOURCE`/
+   `OAUTH_AUDIENCE`/`OAUTH_JWKS_URI`, and keeps `RUNNER_URL` (it now only enables the `runner` adapter).
+   Only the comment lines about the `/ui` proxy are obsolete.
+3. **Env box** — if the stack uses a `BRAIN_WEB_IMAGE` override, set it; otherwise the default applies.
+   Registry credential for `ghcr.io` already covers the new package (same owner) — make sure the PAT can
+   read `second-brain-web` too (private package).
+4. **Deploy** the stack, then `curl -s http://<nas>:8780/ui/healthz` → `{"status":"ok"}`.
+5. **Nginx Proxy Manager** — on the proxy host for `brain.<your-domain>`:
+   - *Custom locations* → add location `/ui`, scheme `http`, forward host = the NAS, port `8780`
+     (matches `/ui` and `/ui/*`); keep the *default* location pointing at `brain-mcp:8765`.
+   - Leave `X-Forwarded-Proto` as NPM sets it (the runner's credential pages refuse plain HTTP without it).
+     Websockets are not needed. In the location's *Advanced* box add `proxy_buffering off;` so reel videos
+     start and seek promptly (optional but recommended).
+6. **IdP** — nothing: the callback is still `https://brain.<your-domain>/ui/callback`.
+7. **Check** — open `https://brain.<your-domain>/ui`: IdP sign-in, then the app; Veille video seeks;
+   JOBS opens only with the global `mcp:access` client. `curl -I https://brain.<your-domain>/ui/api/me`
+   now answers `401` (bearer needed), as it should.
 
 ### Managed connections (topic scope)
 
@@ -96,15 +139,16 @@ either is configured in this server's `.env`, the IdP owns it:
   Note what "granted" means at the AS: a token carries the **intersection of requested and
   allowed** scopes, so a client that never *asks* for `mcp:access` doesn't get it. That's why the
   server advertises it in `scopes_supported` (MCP hosts read that metadata and request it) and asks
-  for it by name in the `/ui` sign-in. Consequence: after enabling this, **existing connectors must
+  for it by name in the web container's sign-in. Consequence: after enabling this, **existing connectors must
   re-authenticate** to pick up the new scope, and any client the IdP hasn't been granted it for
   fails the authorize with `invalid_request` instead of silently seeing nothing.
 
 - **`topic_scope` claim** — a comma-separated list of topic slugs, descendants included. It wins
   over the scopes and a malformed value fails safe to an *empty* view. Needs an IdP that can put
   custom claims on the token: **access-token** mappers (Keycloak, Authentik, Zitadel, Auth0) scope
-  `/mcp`; an **ID-token** claim (Pocket ID's per-user/group custom claims) scopes the `/ui` session,
-  since that's the token the browser flow verifies.
+  `/mcp` **and** the web UI (the web container forwards the *access* token, so that is the token the
+  brain reads). An ID-token-only claim (Pocket ID's per-user/group custom claims) no longer scopes the UI:
+  give the UI's client an `mcp:access:<root>` grant instead.
 
   **Pocket ID specifics.** Its `mcp:access` lives as a permission on the *Brain MCP* API resource,
   granted per client — and per [`api_resource.go`](https://github.com/pocket-id/pocket-id/blob/main/backend/internal/oidc/api_resource.go)
@@ -123,7 +167,7 @@ either is configured in this server's `.env`, the IdP owns it:
      user-flow tokens.
 
 - **stdio**: set `TOPIC_SCOPE=work` in the env of the MCP client config that spawns the server.
-- **dashboard**: the signed-in session carries the scope its token maps to (see above);
+- **web UI**: the signed-in session's access token carries the scope (see above);
   `?scope=work` narrows the view further but can never escape the session's scope.
 
 ---
@@ -149,6 +193,9 @@ floats to the newest stable `v*` tag (pre-releases are excluded automatically). 
 The package inherits the repository's visibility (private repo → **private** package). Confirm it
 appears under your account's **Packages** after the first successful run.
 
+The web UI ships as its own image, `ghcr.io/<owner>/second-brain-web` (same `:edge` / `:latest` / semver
+channels, built from [`web/Dockerfile`](web/Dockerfile) by the same workflow); the runner as `second-brain-runner`.
+
 The [`Dockerfile`](Dockerfile) is multi-stage on `node:22-bookworm-slim` (glibc, **not** alpine —
 `better-sqlite3` is a native module). The builder compiles and prunes dev dependencies while keeping
 the native binding; the runtime stage only copies the result, so it never needs npm or a compiler.
@@ -165,8 +212,9 @@ OAUTH_ISSUER=https://auth.<your-domain>          # your OIDC provider (Keycloak,
 OAUTH_RESOURCE=https://brain.<your-domain>/mcp   # this server's public https URL
 OBSIDIAN_API_URL=http://<host>:27123             # your Obsidian's Local REST API
 OBSIDIAN_API_KEY=<key from the plugin>           # the key shown in the plugin's settings
-# OAUTH_AUDIENCE=<client id(s)>                    # also drives /ui sign-in (first client id)
-# RUNNER_URL=http://brain-runner:8766              # /ui/runner proxy (compose defaults this; empty = off)
+# OAUTH_AUDIENCE=<client id(s)>                    # token aud; brain-web signs the browser in as the first client id
+# RUNNER_URL=http://brain-runner:8766              # runner adapter (and brain-web's /ui/runner; compose defaults it; empty = off)
+# BRAIN_WEB_IMAGE=ghcr.io/<owner>/second-brain-web:latest     # the browser UI image
 # BRAIN_MCP_IMAGE=ghcr.io/<owner>/mcp-second-brain:latest   # override if your namespace differs
 # + PAPERLESS_* / GITHUB_* / IMMICH_* for the adapters you use
 # NTFY_URL=http://<nas>:<port>/<topic>             # daily agenda digest (optional; unset = off)

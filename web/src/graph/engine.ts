@@ -1,4 +1,4 @@
-// Canvas graph engine, ported from the classic page (src/web/ui.ts): layouts, physics, camera,
+// Canvas graph engine, ported from the old inlined page: layouts, physics, camera,
 // drawing and hit-testing. Pure functions are exported for tests; React only renders the controls.
 
 /** JSON of GET /ui/api/graph (src/web/ui.ts buildGraph). */
