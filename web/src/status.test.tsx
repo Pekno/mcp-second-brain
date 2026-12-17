@@ -9,8 +9,8 @@ const status: StatusView = {
   services: [
     { id: 'obsidian', external: false, capabilities: ['search', 'read'], probe: { ok: true, ms: 12 } },
     { id: 'github', external: true, capabilities: ['search'], probe: { ok: true, ms: 80, detail: 'API 4870/5000 restantes' } },
-    { id: 'paperless', external: true, capabilities: ['search'], probe: { ok: false, ms: 5000, detail: 'délai dépassé (5 s)' } },
-    { id: 'plain', external: true, capabilities: [], probe: null },
+    { id: 'paperless', external: true, capabilities: ['search'], probe: { ok: false, ms: 5000, detail: 'délai dépassé' } },
+    { id: 'plain', external: true, capabilities: [], probe: { ok: true, ms: 3 } },
   ],
   ntfy: true,
   memory: { enabled: true, notes: 321 },
@@ -47,37 +47,79 @@ afterEach(() => vi.unstubAllGlobals());
 describe('Status screen', () => {
   it('renders services, runner and tool stats from fixtures; never shows a credential', async () => {
     const dirty = { ...runner, claude: { ...runner.claude, accessToken: 'sk-ant-LEAK', refreshToken: 'LEAK-2' } };
-    stub({ '/ui/api/me': me({}), '/ui/api/status': status, '/ui/runner/status.json': dirty });
-    const { container } = render(<StatusScreen />);
+    stub({ '/ui/api/status': status, '/ui/runner/status.json': dirty });
+    const { container } = render(<StatusScreen me={me({})} />);
     await waitFor(() => expect(screen.getByText('Ouvrir la console runner').getAttribute('href')).toBe('/ui/runner/'));
-    expect(screen.getByText('2/4')).toBeTruthy(); // services joignables
-    expect(screen.getByText('non vérifié')).toBeTruthy();
+    expect(screen.getByText('3/4')).toBeTruthy(); // up / total, no unverified state
+    expect(screen.queryByText('non vérifié')).toBeNull();
     expect(screen.getByText('injoignable')).toBeTruthy();
     expect(screen.getByText('API 4870/5000 restantes')).toBeTruthy();
-    expect(screen.getByText('≈ $1.50')).toBeTruthy();
+    expect(screen.getByText('$1.50')).toBeTruthy();
+    expect(screen.getByText('Coût ≈, 30 j')).toBeTruthy();
     expect(screen.getByText('erreur ×2')).toBeTruthy();
     expect(screen.getByText('manuel')).toBeTruthy();
     expect(screen.getByText('search_knowledge')).toBeTruthy();
     expect(screen.getByRole('img', { name: /Appels d’outils du brain par jour.*40 appels sur 30 jours/ })).toBeTruthy();
     expect(container.textContent).not.toMatch(/LEAK|sk-ant|accessToken/);
+    expect(container.querySelectorAll('th[scope="col"]').length).toBeGreaterThan(5);
+    expect(container.querySelector('caption')).toBeTruthy();
+  });
+
+  it('shows a failed job message visibly under its state', async () => {
+    stub({ '/ui/api/status': status, '/ui/runner/status.json': runner });
+    render(<StatusScreen me={me({})} />);
+    const msg = await screen.findByText('boom');
+    expect(msg.getAttribute('title')).toBe('boom');
+  });
+
+  it('Instagram: a failed check is "Déconnecté", an unchecked one "Non vérifié"', async () => {
+    const failed = { ...runner, instagram: { ok: false, username: null, checkedAt: '2026-06-13T09:00:00Z' } };
+    stub({ '/ui/api/status': status, '/ui/runner/status.json': failed });
+    const { unmount } = render(<StatusScreen me={me({})} />);
+    expect((await screen.findByText(/^Déconnecté/)).textContent).toMatch(/vérifié/);
+    unmount();
+    stub({ '/ui/api/status': status, '/ui/runner/status.json': { ...runner, instagram: { ok: false, username: null, checkedAt: null } } });
+    render(<StatusScreen me={me({})} />);
+    expect(await screen.findByText('Non vérifié')).toBeTruthy();
+  });
+
+  it('Claude expired with a refresh token says it renews on the next run', async () => {
+    stub({ '/ui/api/status': status, '/ui/runner/status.json': { ...runner, claude: { ...runner.claude, expired: true } } });
+    render(<StatusScreen me={me({})} />);
+    expect(await screen.findByText('Jeton expiré, renouvellement au prochain run')).toBeTruthy();
   });
 
   it('shows the runner section as unavailable when its fetch fails, the rest still renders', async () => {
-    stub({ '/ui/api/me': me({}), '/ui/api/status': status, '/ui/runner/status.json': 502 });
-    render(<StatusScreen />);
+    stub({ '/ui/api/status': status, '/ui/runner/status.json': 502 });
+    render(<StatusScreen me={me({})} />);
     await waitFor(() => expect(screen.getByText(/Runner indisponible : ses jobs/)).toBeTruthy());
     expect(screen.getByText('obsidian')).toBeTruthy();
   });
 
   it('does not call the runner when me.runner is false', async () => {
-    stub({ '/ui/api/me': me({ runner: false }), '/ui/api/status': status });
-    render(<StatusScreen />);
+    stub({ '/ui/api/status': status });
+    render(<StatusScreen me={me({ runner: false })} />);
     await waitFor(() => expect(screen.getByText(/Runner indisponible : ses jobs/)).toBeTruthy());
   });
 
+  it('a failed /ui/api/me makes the runner section unavailable, not a loader forever', async () => {
+    stub({ '/ui/api/status': status });
+    render(<StatusScreen me={null} meFailed />);
+    await waitFor(() => expect(screen.getByText(/Runner indisponible : ses jobs/)).toBeTruthy());
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('an all-zero series prints "aucune donnée", never "max 1"', async () => {
+    const zero = { ...status, tools: { ...status.tools, daily: status.tools.daily.map((d) => ({ ...d, calls: 0, errors: 0 })) } };
+    stub({ '/ui/api/status': zero, '/ui/runner/status.json': { ...runner, daily: [] } });
+    const { container } = render(<StatusScreen me={me({})} />);
+    await waitFor(() => expect(screen.getAllByText('aucune donnée').length).toBe(2));
+    expect(container.textContent).not.toMatch(/max 1\b/);
+  });
+
   it('a scoped session (403) gets a short message, not a crash', async () => {
-    stub({ '/ui/api/me': me({ unscoped: false, runner: false }), '/ui/api/status': 403 });
-    render(<StatusScreen />);
+    stub({ '/ui/api/status': 403 });
+    render(<StatusScreen me={me({ unscoped: false, runner: false })} />);
     await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/réservée aux sessions complètes/));
   });
 });

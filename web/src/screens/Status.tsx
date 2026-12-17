@@ -4,7 +4,7 @@ import { Loading } from '../Loading';
 import { Card, RollingNumber, Stagger, Title } from '../motion-kit';
 
 const nf = new Intl.NumberFormat('fr-FR');
-const usd = (n: number) => `≈ $${n.toFixed(2)}`;
+const usd = (n: number) => `$${n.toFixed(2)}`;
 const tokensText = (n: number) => (n >= 1_000_000 ? `${(n / 1e6).toFixed(1)} M` : n >= 10_000 ? `${Math.round(n / 1000)} k` : nf.format(n));
 const minutes = (ms: number) => (ms < 60_000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60_000)} min`);
 const when = (iso: string | null) =>
@@ -28,7 +28,7 @@ function Kpi({ label, children, note }: { label: string; children: ReactNode; no
   return (
     <Card className="p-5">
       <p className="text-sm text-muted">{label}</p>
-      <div className="big-number">{children}</div>
+      <div className="big-number whitespace-nowrap">{children}</div>
       {note && <p className="mt-1 text-xs text-muted">{note}</p>}
     </Card>
   );
@@ -48,7 +48,8 @@ interface Bar {
 
 /** Plain SVG bars; `errors` (when set) is the part of `value` drawn in the danger colour. */
 function BarChart({ bars, label, unit, format = nf.format }: { bars: Bar[]; label: string; unit: string; format?: (n: number) => string }) {
-  const max = Math.max(1, ...bars.map((b) => b.value));
+  const realMax = Math.max(0, ...bars.map((b) => b.value));
+  const max = realMax > 0 ? realMax : 1; // scale only; the label shows the real max
   const W = 600;
   const H = 120;
   const step = W / bars.length;
@@ -72,7 +73,7 @@ function BarChart({ bars, label, unit, format = nf.format }: { bars: Bar[]; labe
         })}
         <text x="0" y={H + 16} className="fill-muted text-[11px]">{dayLabel(bars[0]!.day)}</text>
         <text x={W} y={H + 16} textAnchor="end" className="fill-muted text-[11px]">{dayLabel(bars[bars.length - 1]!.day)}</text>
-        <text x={W / 2} y={H + 16} textAnchor="middle" className="fill-muted text-[11px]">max {format(max)} {unit}/jour</text>
+        <text x={W / 2} y={H + 16} textAnchor="middle" className="fill-muted text-[11px]">{realMax > 0 ? `max ${format(realMax)} ${unit}/jour` : 'aucune donnée'}</text>
       </svg>
     </figure>
   );
@@ -104,7 +105,7 @@ function HBars({ rows, unit }: { rows: Array<{ name: string; value: number; erro
 
 function claudeTone(c: RunnerStatus['claude']): { tone: Tone; text: string } {
   if (!c.signedIn) return { tone: 'danger', text: 'Non connecté' };
-  if (c.expired) return { tone: 'warn', text: c.hasRefresh ? 'Jeton expiré (renouvelé à chaque exécution)' : 'Jeton expiré, reconnexion nécessaire' };
+  if (c.expired) return { tone: 'warn', text: c.hasRefresh ? 'Jeton expiré, renouvellement au prochain run' : 'Jeton expiré, reconnexion nécessaire' };
   if (!c.hasRefresh && c.daysLeft !== null && c.daysLeft <= 14) return { tone: 'warn', text: `Expire dans ${c.daysLeft} j` };
   return { tone: 'ok', text: c.hasRefresh ? 'Connecté (renouvellement automatique)' : 'Connecté' };
 }
@@ -126,6 +127,7 @@ function RunnerSection({ runner }: { runner: RunnerStatus | 'unavailable' }) {
     );
   }
   const claude = claudeTone(runner.claude);
+  const ig = runner.instagram;
   return (
     <Card className="space-y-5 p-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -139,21 +141,28 @@ function RunnerSection({ runner }: { runner: RunnerStatus | 'unavailable' }) {
         </div>
         <div className="rounded-xl bg-surface-2 p-4">
           <p className="mb-1 text-sm text-muted">Instagram</p>
-          <Dot tone={runner.instagram.ok ? 'ok' : 'idle'} label={runner.instagram.ok ? `Session valide${runner.instagram.username ? ` (@${runner.instagram.username})` : ''}` : 'Non vérifié'} />
+          {ig.ok ? (
+            <Dot tone="ok" label={`Session valide${ig.username ? ` (@${ig.username})` : ''}`} />
+          ) : ig.checkedAt ? (
+            <Dot tone="danger" label={`Déconnecté (vérifié ${when(ig.checkedAt)})`} />
+          ) : (
+            <Dot tone="idle" label="Non vérifié" />
+          )}
         </div>
       </div>
       <div className="overflow-x-auto">
         <table className="w-full text-left text-sm">
+          <caption className="sr-only">Jobs du runner : état, dernier et prochain passage, consommation sur 30 jours</caption>
           <thead className="text-muted">
             <tr>
-              <th className="py-2 pr-3 font-normal">Job</th>
-              <th className="pr-3 font-normal">État</th>
-              <th className="pr-3 font-normal">Dernier passage</th>
-              <th className="pr-3 font-normal">Prochain</th>
-              <th className="pr-3 text-right font-normal">30 j : passages</th>
-              <th className="pr-3 text-right font-normal">temps</th>
-              <th className="pr-3 text-right font-normal">tokens</th>
-              <th className="text-right font-normal">≈ $</th>
+              <th scope="col" className="py-2 pr-3 font-normal">Job</th>
+              <th scope="col" className="pr-3 font-normal">État</th>
+              <th scope="col" className="pr-3 font-normal">Dernier passage</th>
+              <th scope="col" className="pr-3 font-normal">Prochain</th>
+              <th scope="col" className="pr-3 text-right font-normal">30 j : passages</th>
+              <th scope="col" className="pr-3 text-right font-normal">temps</th>
+              <th scope="col" className="pr-3 text-right font-normal">tokens</th>
+              <th scope="col" className="text-right font-normal">≈ $</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
@@ -163,7 +172,12 @@ function RunnerSection({ runner }: { runner: RunnerStatus | 'unavailable' }) {
               return (
                 <tr key={j.id}>
                   <td className="py-2 pr-3 font-medium">{j.id}</td>
-                  <td className="pr-3"><Dot tone={st.tone} label={st.text} /></td>
+                  <td className="pr-3">
+                    <Dot tone={st.tone} label={st.text} />
+                    {st.tone === 'danger' && j.lastResult?.message && (
+                      <p className="mt-0.5 max-w-xs truncate text-xs text-danger" title={j.lastResult.message}>{j.lastResult.message}</p>
+                    )}
+                  </td>
                   <td className="pr-3" title={j.lastResult?.message || undefined}>{when(j.lastRunAt)}</td>
                   <td className="pr-3">{j.manual ? 'manuel' : when(j.nextRunAt)}</td>
                   <td className="pr-3 text-right">{sp ? nf.format(sp.runs) : '0'}</td>
@@ -180,13 +194,13 @@ function RunnerSection({ runner }: { runner: RunnerStatus | 'unavailable' }) {
   );
 }
 
-export function StatusScreen() {
-  const { data: me } = useApi<Me>('/ui/api/me');
+export function StatusScreen({ me = null, meFailed = false }: { me?: Me | null; meFailed?: boolean }) {
   const { data, error } = useApi<StatusView>('/ui/api/status');
   const wantRunner = me?.runner === true;
   const runnerReq = useApi<RunnerStatus>(wantRunner ? '/ui/runner/status.json' : null);
   const forbidden = error?.endsWith(': 403') === true;
-  const runner: RunnerStatus | 'unavailable' | null = !me ? null : !wantRunner || runnerReq.error ? 'unavailable' : runnerReq.data;
+  const runner: RunnerStatus | 'unavailable' | null =
+    meFailed || (me && !wantRunner) || runnerReq.error ? 'unavailable' : !me ? null : runnerReq.data;
 
   return (
     <div className="space-y-6">
@@ -216,7 +230,7 @@ function StatusBody({ data, runner }: { data: StatusView; runner: RunnerStatus |
         <Kpi label="Services joignables">{up}/{data.services.length}</Kpi>
         <Kpi label="Jobs en erreur">{r ? <RollingNumber value={inError} pad={1} /> : '—'}</Kpi>
         <Kpi label="Tokens Claude, 30 j" note="runs du runner uniquement">{r ? tokensText(tokens) : '—'}</Kpi>
-        <Kpi label="Coût, 30 j" note="prix API, payé par l’abonnement">{r ? usd(cost) : '—'}</Kpi>
+        <Kpi label="Coût ≈, 30 j" note="prix API, payé par l’abonnement">{r ? usd(cost) : '—'}</Kpi>
         <Kpi label="Appels d’outils, 30 j"><RollingNumber value={calls} pad={1} /></Kpi>
       </div>
 

@@ -9,17 +9,17 @@ import { GraphScreen } from './screens/Graph';
 import { StatusScreen } from './screens/Status';
 import { VeilleScreen } from './screens/Veille';
 
-function Screen({ route }: { route: string }) {
+function Screen({ route, me, meFailed }: { route: string; me: Me | null; meFailed: boolean }) {
   if (route === '/agenda') return <AgendaScreen />;
   if (route === '/graph') return <GraphScreen />;
-  if (route === '/status') return <StatusScreen />;
+  if (route === '/status') return <StatusScreen me={me} meFailed={meFailed} />;
   return <VeilleScreen />;
 }
 
 function Dashboard() {
   const route = useRoute();
   const reduce = useReducedMotion();
-  const { data: me } = useApi<Me>('/ui/api/me');
+  const { data: me, error: meError } = useApi<Me>('/ui/api/me');
   const blur = reduce ? '' : 'blur(8px)';
   return (
     <div className="min-h-screen pl-28 pr-6 py-8">
@@ -33,7 +33,7 @@ function Dashboard() {
             animate={{ opacity: 1, transition: { duration: 0.4 } }}
             exit={{ opacity: 0, filter: blur || 'none', transition: { duration: 0.4 } }}
           >
-            <Screen route={route} />
+            <Screen route={route} me={me} meFailed={meError !== null} />
           </motion.main>
         </AnimatePresence>
       </div>
