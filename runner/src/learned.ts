@@ -186,6 +186,8 @@ export interface ApplyInput {
   today: string;
   /** This run's material: cited path → its text. A quote must be found here. */
   material: ReadonlyMap<string, string>;
+  /** Source date (YYYY-MM-DD) of each material note; a path without one gets `today`. */
+  dates?: ReadonlyMap<string, string>;
   /** Current text of notes cited by EXISTING evidence (undefined/absent = gone). */
   notes: ReadonlyMap<string, string | null>;
 }
@@ -227,6 +229,7 @@ export function applyOps(before: Learned, ops: readonly Op[], input: ApplyInput)
   // Ids are max+1: deleting the highest observation by hand lets its id be reused (no tombstone) — accepted.
   let next = 1 + Math.max(0, ...[...learned.observations, ...learned.retired].map((o) => Number(o.id.slice(1))));
   const evidenceDropped: string[] = [];
+  const createdBy = new Map<string, { obs: Observation; at: number }>();
   const check = (op: Op): { ok: true; ev: Evidence[] } | { ok: false; reason: string } => {
     if (op.op !== 'create' && !byId.has(op.id)) return { ok: false, reason: `unknown id ${op.id}` };
     if ((op.op === 'create' || op.op === 'refine') && !norm(op.text)) return { ok: false, reason: 'empty text' };
@@ -242,7 +245,7 @@ export function applyOps(before: Learned, ops: readonly Op[], input: ApplyInput)
         : !m.includes(quote) ? `quote not found in ${e.path}`
         : '';
       if (why) evidenceDropped.push(why);
-      else ev.push({ date: today, quote, path: e.path });
+      else ev.push({ date: input.dates?.get(e.path) ?? today, quote, path: e.path });
     }
     return ev.length ? { ok: true, ev } : { ok: false, reason: 'no verified evidence' };
   };
@@ -259,15 +262,27 @@ export function applyOps(before: Learned, ops: readonly Op[], input: ApplyInput)
       dropped.push({ op, reason: c.reason });
       continue;
     }
-    accepted.push(op);
     if (op.op === 'create') {
+      // Two creates citing the same (path, quote) say the same thing: fold the second into the first.
+      const twin = c.ev.map((e) => createdBy.get(`${e.path}\0${e.quote}`)).find((x) => x);
+      if (twin) {
+        addEvidence(twin.obs.evidence, c.ev);
+        const first = accepted[twin.at] as Extract<Op, { op: 'create' }>;
+        accepted[twin.at] = { ...first, evidence: [...first.evidence, ...op.evidence] };
+        counts.dropped++;
+        dropped.push({ op, reason: 'duplicate' });
+        continue;
+      }
+      accepted.push(op);
       const o: Observation = { id: `O${next++}`, text: text1(op.text), evidence: [], contradicted: [] };
       addEvidence(o.evidence, c.ev);
+      for (const e of o.evidence) createdBy.set(`${e.path}\0${e.quote}`, { obs: o, at: accepted.length - 1 });
       learned.observations.push(o);
       byId.set(o.id, o);
       counts.created++;
       continue;
     }
+    accepted.push(op);
     const o = byId.get(op.id)!;
     if (op.op === 'reinforce') {
       addEvidence(o.evidence, c.ev);
@@ -292,7 +307,9 @@ export function applyOps(before: Learned, ops: readonly Op[], input: ApplyInput)
       counts.retired++;
       continue;
     }
-    o.reviewBy ??= addDays(dates(o).at(-1)!, REVIEW_DAYS);
+    // last + 180, but never already past: old source notes would otherwise be due the day they are written.
+    const due = addDays(dates(o).at(-1)!, REVIEW_DAYS);
+    o.reviewBy ??= due < today ? addDays(today, REVIEW_DAYS) : due;
     kept.push(o);
   }
   learned.observations = kept;

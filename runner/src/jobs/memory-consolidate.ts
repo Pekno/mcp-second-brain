@@ -116,7 +116,15 @@ interface Item {
   path: string;
   kind?: string;
   text: string;
+  /** Source date: frontmatter `created`, else a leading YYYY-MM-DD of the file name; none = the run date. */
+  date?: string;
 }
+
+const DAY = /^\d{4}-\d{2}-\d{2}/;
+const sourceDate = (p: string, front: Record<string, unknown>): string | undefined => {
+  const c = typeof front.created === 'string' ? front.created : front.created instanceof Date ? front.created.toISOString() : '';
+  return DAY.exec(c)?.[0] ?? DAY.exec(p.split('/').pop() ?? '')?.[0];
+};
 
 const fm = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {});
 
@@ -143,6 +151,8 @@ Answer with ONE JSON object and nothing else: {"ops":[...]} with at most ${MAX_O
 {"op":"reinforce","id":"O1","evidence":[...]}
 {"op":"refine","id":"O1","text":"better wording","evidence":[...]}
 {"op":"contradict","id":"O1","evidence":[...]}
+Keep only lessons that should change future behaviour: a preference, a rule, a method, a pitfall. Skip one-off facts, the current state of a single operation or object, figures from a single transaction, and anything that will be false once the situation moves on.
+If a candidate overlaps a current observation, use "reinforce" (or "refine" if the wording should change) instead of "create". Within one answer never emit two "create" operations that share a quote or say substantially the same thing: merge them into one "create" with several evidence entries.
 Rules: a quote is copied EXACTLY from one item (single line, at most 300 characters, no double quote character); "path" is that item's path; use only ids listed above; an empty "ops" is a fine answer. Write observation text in the language of the material, one short sentence each.`;
 }
 
@@ -198,10 +208,10 @@ export async function consolidate(deps: ConsolidateDeps): Promise<JobResult> {
         if (front.source === 'memory') continue;
         const body = n.body ?? '';
         if (front.type === 'lesson') {
-          if (body.trim()) items.push({ path: p, kind: String(front.kind ?? ''), text: body.trim() });
+          if (body.trim()) items.push({ path: p, kind: String(front.kind ?? ''), text: body.trim(), date: sourceDate(p, front) });
         } else {
           const text = feedbackSections(body).join('\n\n');
-          if (text) items.push({ path: p, text });
+          if (text) items.push({ path: p, text, date: sourceDate(p, front) });
         }
       }
       const seen = state[t.slug] ?? {};
@@ -273,11 +283,12 @@ export async function consolidate(deps: ConsolidateDeps): Promise<JobResult> {
       }
 
       const material = new Map(fresh.map((i) => [i.path, i.text]));
+      const dates = new Map(fresh.flatMap((i) => (i.date ? [[i.path, i.date] as const] : [])));
       /** Apply the operations to a base note, re-checking the evidence it already cites. */
       const compute = async (base: Learned) => {
         const known = new Map<string, string | null>();
         for (const p of new Set(base.observations.flatMap((o) => o.evidence.map((e) => e.path)))) known.set(p, await noteText(p));
-        const result = applyOps(base, ops, { today, material, notes: known });
+        const result = applyOps(base, ops, { today, material, dates, notes: known });
         return { result, body: renderLearned(result.learned), changed: renderLearned(result.learned) !== renderLearned(base) };
       };
       let { result, body, changed } = await compute(learned);

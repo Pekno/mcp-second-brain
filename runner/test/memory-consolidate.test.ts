@@ -134,6 +134,21 @@ describe('memory-consolidate', () => {
     expect(prop.items).toHaveLength(1);
   });
 
+  it('evidence is dated by the source note: frontmatter created, else the file name, else the run date', async () => {
+    const notes = new Map<string, FakeNote>([
+      ['Cuisine/a.md', { frontmatter: { type: 'lesson', kind: 'k', created: '2026-03-02' }, body: 'alpha quote' }],
+      ['Cuisine/2026-05-06 b.md', lesson('k', 'beta quote')],
+      ['Cuisine/c.md', lesson('k', 'gamma quote')],
+    ]);
+    const ops = ['a', 'b', 'c'].map((x) => ({ op: 'create', text: x, evidence: [{ path: x === 'b' ? 'Cuisine/2026-05-06 b.md' : `Cuisine/${x}.md`, quote: `${{ a: 'alpha', b: 'beta', c: 'gamma' }[x]} quote` }] }));
+    const { run, stateDir } = await setup(notes, answer(ops));
+    await run(false);
+    const dry = await fs.readFile(path.join(stateDir, 'consolidate-dry', 'cuisine.md'), 'utf8');
+    expect(dry).toContain('evidence: 2026-03-02 ·');
+    expect(dry).toContain('evidence: 2026-05-06 ·');
+    expect(dry).toContain('evidence: 2026-12-16 ·');
+  });
+
   it('apply makes zero Claude calls and writes exactly what the dry run showed; a second apply is a no-op', async () => {
     const notes = new Map([['Cuisine/l1.md', lesson('preference', 'pas de coriandre. Et aussi le four.')]]);
     const { run, calls, prompts, stateDir, pushes } = await setup(notes, answer([createOp]));
@@ -280,8 +295,8 @@ describe('memory-consolidate', () => {
   });
 
   it('more than 20 operations are cut to 20 with a warning', async () => {
-    const notes = new Map([['Cuisine/l1.md', lesson('preference', 'pas de coriandre')]]);
-    const tooMany = await setup(notes, answer(Array.from({ length: 21 }, (_, i) => ({ ...createOp, text: `obs ${i}` }))));
+    const notes = new Map([['Cuisine/l1.md', lesson('preference', Array.from({ length: 21 }, (_, i) => `fait ${i}`).join(' '))]]);
+    const tooMany = await setup(notes, answer(Array.from({ length: 21 }, (_, i) => ({ ...createOp, text: `obs ${i}`, evidence: [{ path: 'Cuisine/l1.md', quote: `fait ${i}` }] }))));
     const r = await tooMany.run(false);
     expect(r.warnings).toContain('cuisine: truncated 21→20');
     expect(r.message).toContain('+20');

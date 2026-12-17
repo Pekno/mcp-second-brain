@@ -4,6 +4,7 @@ import {
   feedbackSections,
   LearnedParseError,
   parseLearned,
+  proofOf,
   renderLearned,
   type Learned,
   type Op,
@@ -167,6 +168,48 @@ describe('applyOps rules', () => {
       today: TODAY, material: new Map(Object.entries(m)), notes,
     });
     expect(r2.learned.observations.at(-1)!.id).toBe('O4');
+  });
+});
+
+describe('duplicates and source dates', () => {
+  const mat = { 'Cuisine/new.md': 'le four : adoré, vraiment pas, et un autre fait' };
+  const ev = (quote: string) => ({ path: 'Cuisine/new.md', quote });
+
+  it('two creates sharing a (path, quote): the second is dropped as duplicate and its other evidence folds into the first', () => {
+    const r = run(
+      [
+        { op: 'create', text: 'A', evidence: [ev('le four : adoré')] },
+        { op: 'create', text: 'A bis', evidence: [ev('le four : adoré'), ev('un autre fait')] },
+      ],
+      mat,
+    );
+    expect(r.learned.observations.filter((o) => o.id > 'O3')).toHaveLength(1);
+    const o = r.learned.observations.at(-1)!;
+    expect(o.text).toBe('A');
+    expect(proofOf(o)).toBe(2);
+    expect(r.dropped.map((d) => d.reason)).toEqual(['duplicate']);
+    expect(r.counts).toMatchObject({ created: 1, dropped: 1 });
+    expect(r.accepted).toHaveLength(1);
+    expect((r.accepted[0] as { evidence: unknown[] }).evidence).toHaveLength(3); // replaying the stored op gives the same note
+    const again = applyOps(base, r.accepted, { today: TODAY, material: new Map(Object.entries(mat)), notes: noteTexts });
+    expect(renderLearned(again.learned)).toBe(renderLearned(r.learned));
+  });
+
+  it('evidence carries the source date; review_by is last + 180, or today + 180 when that is already past', () => {
+    const at = (dates: Record<string, string>) =>
+      applyOps(base, [{ op: 'create', text: 'N', evidence: [ev('le four : adoré')] }], {
+        today: TODAY,
+        material: new Map(Object.entries(mat)),
+        dates: new Map(Object.entries(dates)),
+        notes: noteTexts,
+      }).learned.observations.at(-1)!;
+    const recent = at({ 'Cuisine/new.md': '2026-11-01' });
+    expect(recent.evidence[0]!.date).toBe('2026-11-01');
+    expect(recent.reviewBy).toBe('2027-04-30');
+    const old = at({ 'Cuisine/new.md': '2025-01-10' });
+    expect(old.evidence[0]!.date).toBe('2025-01-10');
+    expect(old.reviewBy).toBe('2027-06-14'); // 2025-07-09 is past: today + 180
+    expect(renderLearned({ ...base, observations: [old], retired: [] })).toContain('first: 2025-01-10 · last: 2025-01-10');
   });
 });
 
