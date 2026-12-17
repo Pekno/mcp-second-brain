@@ -1,7 +1,9 @@
 import type { ServerContext } from './context.js';
 import type { Readable } from './adapters/types.js';
 import { BrainError, guardPath, redact } from './gates.js';
-import { noteSection } from './conventions.js';
+import { noteSection, serializeNote } from './conventions.js';
+import { obsidian } from './core.js';
+import { hintVaultWrite } from './memory/sync.js';
 
 /**
  * The veille (saved reels) view: cards built from the notes of the reel-bookmarks topic. Read-only.
@@ -44,12 +46,17 @@ export interface VeilleCard {
   /** true when the note had no speech to transcribe: the summary comes from the caption */
   captionOnly: boolean;
   media: { video: string; still: string } | null;
+  /** trash only: when the reel was moved to the trash (frontmatter `trashed_at`) */
+  trashedAt?: string;
 }
 
 export interface VeillePage {
   cards: VeilleCard[];
   nextCursor: string | null;
 }
+
+/** Trashed reels live in this subfolder of the veille folder; the listing is flat, so they never show up as live reels. */
+export const TRASH_DIR = 'Corbeille';
 
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 40;
@@ -101,15 +108,17 @@ function parseCard(path: string, fm: Record<string, unknown>, body: string): Par
     source: /^https?:\/\//i.test(url) ? redact(url) : null,
     code,
     captionOnly,
+    trashedAt: strOf(fm.trashed_at) || undefined,
     media: code ? { video: `${folder}/media/${code}.mp4`, still: `${folder}/media/${code}.jpg` } : null,
   };
 }
 
 /** The topic's note files, newest first (names start with the saved date), or null when the topic isn't visible. */
-async function listFiles(ctx: ServerContext): Promise<{ read: Readable; paths: string[] } | null> {
+async function listFiles(ctx: ServerContext, sub?: string): Promise<{ read: Readable; paths: string[] } | null> {
   const read = ctx.registry.readable('obsidian');
-  const folder = ctx.store.getTopic(VEILLE_TOPIC) ? ctx.store.folderForTopic(VEILLE_TOPIC) : undefined;
-  if (!read || !folder) return null;
+  const base = ctx.store.getTopic(VEILLE_TOPIC) ? ctx.store.folderForTopic(VEILLE_TOPIC) : undefined;
+  if (!read || !base) return null;
+  const folder = sub ? `${base.replace(/\/+$/, '')}/${sub}` : base;
   try {
     guardPath(ctx, folder);
   } catch {
@@ -261,4 +270,80 @@ export async function readVaultMedia(ctx: ServerContext, path: string): Promise<
     if (/not found/i.test((e as Error).message)) throw new BrainError('not_found', 'Media not found');
     throw e;
   }
+}
+
+// ── trash ────────────────────────────────────────────────────────────────────
+
+/** Trashed reels, newest-trashed first (the trash is small: one read pass, no paging). */
+export async function veilleTrash(ctx: ServerContext): Promise<VeillePage> {
+  const listing = await listFiles(ctx, TRASH_DIR);
+  if (!listing) return { cards: [], nextCursor: null };
+  const cards = (await readAll(listing.read, listing.paths.slice(0, READ_BUDGET)))
+    .filter((p): p is Parsed => p !== null)
+    .map(({ key: _key, ...card }) => card);
+  cards.sort((a, b) => (b.trashedAt ?? '').localeCompare(a.trashedAt ?? ''));
+  return { cards, nextCursor: null };
+}
+
+/** The veille folder of this (scoped) context; refuses when the topic is not visible. */
+function veilleFolder(ctx: ServerContext): string {
+  const folder = ctx.store.getTopic(VEILLE_TOPIC) ? ctx.store.folderForTopic(VEILLE_TOPIC) : undefined;
+  if (!folder) throw new BrainError('unknown_topic', 'Veille topic is not available');
+  return folder.replace(/\/+$/, '');
+}
+
+/** `dir` must be exactly the parent folder of `path`, and `path` a .md note. */
+function requireIn(path: string, dir: string, what: string): void {
+  if (!path.endsWith('.md') || path.slice(0, path.lastIndexOf('/')) !== dir) {
+    throw new BrainError('invalid_path', `Not a reel ${what}`);
+  }
+}
+
+/** `<dir>/<name>`, suffixed `-2`, `-3`… when taken. */
+async function freeName(ctx: ServerContext, dir: string, name: string): Promise<string> {
+  const { write } = obsidian(ctx);
+  const stem = name.replace(/\.md$/, '');
+  for (let n = 1; ; n++) {
+    const to = guardPath(ctx, `${dir}/${n === 1 ? stem : `${stem}-${n}`}.md`);
+    if (!(await write.exists(to))) return to;
+  }
+}
+
+async function relocate(ctx: ServerContext, from: string, dir: string, patch: (fm: Record<string, unknown>) => Record<string, unknown>) {
+  const { read, write } = obsidian(ctx);
+  const current = await read.readNote(from);
+  if (current.frontmatter.type !== undefined && current.frontmatter.type !== 'reel') throw new BrainError('invalid_path', 'Not a reel note');
+  const to = await freeName(ctx, dir, nameOf(from));
+  await write.updateNote(from, serializeNote(patch({ ...current.frontmatter }), current.body));
+  await write.moveNote(from, to);
+  hintVaultWrite(ctx, from, to);
+  countsCache.delete(ctx.config);
+  return { from, to };
+}
+
+/**
+ * Move a reel note to `<veille folder>/Corbeille/` (recoverable; the media stays where it is, so the
+ * runner's importer, which treats a `media/<code>.mp4` as imported, never re-imports it).
+ */
+export async function trashVeilleNote(ctx: ServerContext, args: { path: string; confirm?: boolean }) {
+  const path = guardPath(ctx, args.path);
+  if (args.confirm !== true) throw new BrainError('confirmation_required', 'trashing a reel requires confirm: true');
+  const folder = veilleFolder(ctx);
+  requireIn(path, folder, 'note of the veille folder');
+  return relocate(ctx, path, guardPath(ctx, `${folder}/${TRASH_DIR}`), (fm) => {
+    if (fm.status !== undefined) fm.previous_status = fm.status;
+    return { ...fm, status: 'archived', trashed_at: ctx.now() };
+  });
+}
+
+/** Move a trashed reel back to the veille folder, restoring its previous status. */
+export async function restoreVeilleNote(ctx: ServerContext, args: { path: string; confirm?: boolean }) {
+  const path = guardPath(ctx, args.path);
+  if (args.confirm !== true) throw new BrainError('confirmation_required', 'restoring a reel requires confirm: true');
+  const folder = veilleFolder(ctx);
+  requireIn(path, `${folder}/${TRASH_DIR}`, 'note of the trash');
+  return relocate(ctx, path, guardPath(ctx, folder), (fm) => {
+    const { status: _s, trashed_at: _t, previous_status: prev, ...rest } = fm;
+    return prev === undefined ? rest : { ...rest, status: prev };
+  });
 }

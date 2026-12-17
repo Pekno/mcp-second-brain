@@ -31,7 +31,7 @@ export class FakeVault {
     return this.createNote(p, body);
   }
   async appendNote() {}
-  async moveNote() {}
+  async moveNote(_from?: string, _to?: string) {}
   async deleteNote() {}
   async exists(p: string) {
     return this.notes.has(p);

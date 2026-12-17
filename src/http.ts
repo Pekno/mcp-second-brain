@@ -8,7 +8,8 @@ import { buildGraph, topicResources, agendaView, healthView } from './web/ui.js'
 import { createVerifier, MCP_ACCESS_SCOPE as ACCESS_SCOPE, type TokenVerifier } from './oauth.js';
 import { log } from './brain/logging.js';
 import { BrainError } from './brain/gates.js';
-import { veillePage, veilleCounts, mediaTarget, readVaultMedia } from './brain/veille.js';
+import { SecurityError } from './brain/security.js';
+import { veillePage, veilleCounts, veilleTrash, trashVeilleNote, restoreVeilleNote, mediaTarget, readVaultMedia } from './brain/veille.js';
 import { createMediaCache, sendMedia, type MediaCache } from './web/media.js';
 import { join } from 'node:path';
 
@@ -169,6 +170,44 @@ async function handle(
   // Browser-facing data API: /ui/api/* and /ui/media/*. Bearer-only: the web container (web/) runs
   // the browser sign-in and calls these with the user's access token, so the topic scope below is
   // derived from the token exactly like /mcp's. No cookie, no page, no redirect lives here.
+  // The ONLY write routes of the browser API: move a reel to / back from the veille trash. Same bearer
+  // and scope derivation as the GET views; the core applies guardPath + confirm (the web container's
+  // action gate sits in front, this is the brain's own check).
+  if (method === 'POST' && (path === '/ui/api/veille/trash' || path === '/ui/api/veille/restore')) {
+    const payload = await verifyBearer(auth, req.headers.authorization, res);
+    if (!payload) {
+      unauthorized(res, auth);
+      return;
+    }
+    const effective = narrowScope(tokenScopeRoots(payload), url.searchParams.get('scope'));
+    res.scope = scopeLabel(effective);
+    let args: { path?: unknown; confirm?: unknown };
+    try {
+      args = JSON.parse((await readBody(req)) || '{}') as typeof args;
+    } catch {
+      sendJson(res, 400, { error: 'bad_request' });
+      return;
+    }
+    if (typeof args.path !== 'string') {
+      sendJson(res, 400, { error: 'bad_request' });
+      return;
+    }
+    try {
+      const op = path.endsWith('/trash') ? trashVeilleNote : restoreVeilleNote;
+      const r = await op(scopeContext(ctx, effective), { path: args.path, confirm: args.confirm === true });
+      log.info('veille note moved', { op: path.slice('/ui/api/veille/'.length), from: r.from, to: r.to });
+      sendJson(res, 200, r);
+    } catch (e) {
+      if (e instanceof BrainError || e instanceof SecurityError) sendJson(res, e.code === 'adapter_unavailable' ? 503 : 400, { error: e.code, message: e.message });
+      else if (/not found/i.test((e as Error).message)) sendJson(res, 404, { error: 'not_found' });
+      else {
+        log.warn('veille move failed', { error: (e as Error).message });
+        sendJson(res, 502, { error: 'upstream_error' });
+      }
+    }
+    return;
+  }
+
   if (method === 'GET' && path.startsWith('/ui')) {
     // Vault media (reel stills + videos). Parsed from the RAW url so `..` reaches guardPath instead
     // of being collapsed by URL parsing. Only .jpg/.mp4 ever leave (mediaTarget), cached on disk so
@@ -229,6 +268,10 @@ async function handle(
             limit: Number(url.searchParams.get('limit')) || undefined,
           }),
         );
+        return;
+      }
+      if (path === '/ui/api/veille/trash') {
+        sendJson(res, 200, await veilleTrash(uiCtx));
         return;
       }
       if (path === '/ui/api/veille/counts') {
