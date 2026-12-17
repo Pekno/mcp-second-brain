@@ -10,7 +10,7 @@ import { Dialog } from '../runner-kit';
 import { AccountCards } from '../portfolio/Accounts';
 import { Allocation, Audit, Ledger, Pistes } from '../portfolio/Extras';
 import { Headline } from '../portfolio/Headline';
-import { Positions, type Sort } from '../portfolio/Positions';
+import { Positions, type GroupBy, type Sort } from '../portfolio/Positions';
 import { DETAILS, Section, Summary } from '../portfolio/ui';
 
 /** Which entry form is open (mounted only then), and what it edits. */
@@ -23,6 +23,7 @@ const ghost = 'btn inline-flex items-center gap-1.5 rounded-full border border-b
 function Body({ pf, view, day, refresh }: { pf: PfJson; view: PfView; day: string; refresh: () => Promise<void> }) {
   const [dlg, setDlg] = useState<Dlg | null>(null);
   const [sort, setSort] = useState<Sort>('value');
+  const [by, setBy] = useState<GroupBy>('account');
   const close = () => setDlg(null);
   const done = () => void refresh();
   const totals = portfolioTotals(pf, view.series, day);
@@ -37,6 +38,7 @@ function Body({ pf, view, day, refresh }: { pf: PfJson; view: PfView; day: strin
         <button type="button" className={ghost} aria-label="Ajouter un compte" onClick={() => setDlg({ kind: 'acc', acc: null })}><Icon name="plus" />Compte</button>
       </div>
       <Stagger className="space-y-5">
+        {view.summary && <Audit summary={view.summary} now={day} />}
         <Headline t={totals} />
         <Section title="Valeur du portefeuille" meta={days.size ? `${days.size} jours de relevés` : 'relevés quotidiens des cours'}>
           <ValueChart series={view.series} order={pf.accounts.map((a) => a.id).sort()} />
@@ -49,6 +51,10 @@ function Body({ pf, view, day, refresh }: { pf: PfJson; view: PfView; day: strin
           meta={
             <span className="flex items-center gap-2">
               {held.length} détenues
+              <select aria-label="Regrouper les lignes" className="rounded-lg border border-border bg-surface px-2 py-1 text-xs text-fg" value={by} onChange={(e) => setBy(e.target.value as GroupBy)}>
+                <option value="account">Regrouper : compte</option>
+                <option value="bucket">Regrouper : groupe</option>
+              </select>
               <select aria-label="Trier les lignes" className="rounded-lg border border-border bg-surface px-2 py-1 text-xs text-fg" value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
                 <option value="value">Tri : valeur</option>
                 <option value="gain">Tri : plus-value %</option>
@@ -57,13 +63,12 @@ function Body({ pf, view, day, refresh }: { pf: PfJson; view: PfView; day: strin
             </span>
           }
         >
-          <Positions positions={pf.positions} accounts={pf.accounts} instruments={view.instruments} now={day} sort={sort} onEdit={editInstr} />
+          <Positions positions={pf.positions} accounts={pf.accounts} instruments={view.instruments} now={day} sort={sort} by={by} onEdit={editInstr} />
         </Section>
-        <div className="grid gap-5 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">{/* grid-cols-1: minmax(0,1fr), so the pistes rail scrolls instead of widening the page */}
           <Pistes instruments={view.instruments} positions={pf.positions} now={day} onEdit={editInstr} />
           <Allocation positions={pf.positions} profile={view.settings.profile} />
         </div>
-        {view.summary && <Audit summary={view.summary} now={day} />}
         <Ledger txs={pf.transactions} onEdit={(tx) => setDlg({ kind: 'tx', tx })} />
         <Card className="p-6">
           <details className={DETAILS}>

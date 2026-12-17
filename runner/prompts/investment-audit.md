@@ -222,8 +222,12 @@ sortie par defaut si un fait necessaire au calcul manque.
 
 ## Etape 3 — Rapport
 Ecris `reports/AAAA-MM-JJ.md` avec EXACTEMENT ces sections :
-1. Resume executif (5 lignes max) — doit inclure en tete la ou les prochaines
-   meilleures actions du jour (ou "Rien a faire aujourd'hui" si c'est le cas).
+1. Resume executif (5 lignes max). La ligne 1 est LA prochaine meilleure action
+   du jour et rien d'autre : un titre court en gras (`**Action du jour : ...**`, ou
+   `**Aucune action requise aujourd'hui.**` si c'est le cas), puis une ou deux
+   phrases — quoi faire, sur quelle enveloppe, avant quelle date. Le dashboard
+   affiche cette ligne en tete de page, a part du reste du resume : n'y mets ni
+   chiffres de portefeuille ni contexte de marche, ils vont dans les lignes suivantes.
 2. Mes positions aujourd'hui (cours, variation %, valorisation, P&L latente, points
    d'attention, repartition par bucket et — si `reference_allocation` est renseignee —
    l'ecart vs ce repere, presente comme information, pas comme un objectif a corriger)
@@ -259,7 +263,11 @@ Ecris `reports/AAAA-MM-JJ.md` avec EXACTEMENT ces sections :
      - ce que la veille du jour (news, communautes) dit de cette ligne — cite le
        fait et sa source, ou ecris "rien de neuf" ;
      - un verdict en une ligne — these qui se confirme / a surveiller / a retirer
-       — motive par les deux points precedents, jamais par le seul cours.
+       — motive par les deux points precedents, jamais par le seul cours. Reporte
+       ce verdict dans `confidence` (`high` = la these se confirme, `medium` = a
+       surveiller, `low` = elle s'affaiblit ou est a retirer) : le dashboard
+       l'affiche sur la carte de la piste. Un `confidence` vide se renseigne
+       aujourd'hui.
      Si la condition d'entree est atteinte, la ligne remonte en section 5 comme
      sujet actionnable, chiffree en EUR sur l'enveloppe visee. Si l'echeance
      `review_by` est depassee, TRANCHE explicitement : **entrer** (montant EUR,
@@ -282,7 +290,7 @@ Ecris `reports/AAAA-MM-JJ.md` avec EXACTEMENT ces sections :
      donc suivie automatiquement des le prochain audit (premiere partie de cette
      section). Dans le meme appel, renseigne
      `watch_note` (these, condition d'entree, cours du jour en `intro_price`,
-     `review_by` a 2-4 semaines). Sans ISIN ni symbole verifies, la piste reste
+     `review_by` a 2-4 semaines, `confidence`). Sans ISIN ni symbole verifies, la piste reste
      dans le texte : n'invente jamais un identifiant, n'enregistre rien.
 
    **Ecrire la memoire d'une piste** (outil `mcp__brain__upsert_instrument`,
@@ -296,6 +304,7 @@ Ecris `reports/AAAA-MM-JJ.md` avec EXACTEMENT ces sections :
      entry_condition: "concrete et verifiable : niveau de cours, catalyseur date, fait a confirmer",
      review_by: "AAAA-MM-JJ (echeance de decision, 2 a 4 semaines apres l'introduction)",
      status: "watching | entered | dropped",
+     confidence: "high | medium | low",
      log: [ { date: "AAAA-MM-JJ", note: "une ligne : fait marquant ou changement de verdict" } ]
    })
    ```
@@ -325,7 +334,8 @@ de livrer le rapport et d'archiver les donnees.
 
 ## Critere de succes
 Les fichiers `data/AAAA-MM-JJ.json` et `reports/AAAA-MM-JJ.md` existent sur le
-disque ; le rapport contient les 8 sections. La section 5 "Prochaine meilleure
+disque ; le rapport contient les 8 sections. La ligne 1 du resume executif est la
+prochaine meilleure action, titre en gras. La section 5 "Prochaine meilleure
 action" rattache chaque sujet actionnable au profil de l'utilisateur (objectif de
 performance, strategie, allocation_policy, flag `detenu`) et conclut par des
 options pesees + une recommandation mise en avant, ou par un "Aucune action requise"
@@ -334,7 +344,7 @@ portefeuille et rend compte des deux themes structurels explores du jour (vehicu
 investissable identifie, ou constat explicite qu'il n'y en a pas) ; toute nouvelle
 piste verifiee est enregistree en watchlist via `upsert_instrument`. La memoire
 watchlist est a jour cote outil : chaque ligne `detenu: false` porte un `watch_note`
-complet (these + condition d'entree + `review_by`), chaque verdict cite la veille du
+complet (these + condition d'entree + `review_by` + `confidence`), chaque verdict cite la veille du
 jour ou "rien de neuf", et aucune echeance `review_by` depassee ne reste sans decision
 (entrer / prolonger / retirer).
 Toute operation sur

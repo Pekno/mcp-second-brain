@@ -216,7 +216,7 @@ search over the runner's `/portfolio.json` (positions/PRU/quotes/value history) 
 **ledger-write** tier via the source-specific tools in [`src/mcp/tools/portfolio.ts`](src/mcp/tools/portfolio.ts)
 (`get_portfolio` — the structured read incl. ledger-row ids — plus `record_transaction`,
 `edit_transaction` — confirm-gated per invariant #4 — `upsert_instrument` incl. watchlist lines and their `watch_note` memory — thesis / entry condition /
-`review_by` deadline, the audit agent's own durable notes on a piste, replaced wholesale per call,
+`review_by` deadline / `confidence` level, the audit agent's own durable notes on a piste, replaced wholesale per call,
 `upsert_account`, and the read-only `lookup_instrument` (ISIN → quotable symbol, the one registration
 step needing an external index); add/edit only, deliberately NO delete or settings writes, and the runner
 re-validates every write; `external: false` deliberately: same-stack first-party service where the

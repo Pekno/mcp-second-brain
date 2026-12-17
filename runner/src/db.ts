@@ -50,7 +50,8 @@ CREATE TABLE IF NOT EXISTS watch_notes (
   entry_condition  TEXT NOT NULL DEFAULT '',
   review_by        TEXT NOT NULL DEFAULT '',
   status           TEXT NOT NULL DEFAULT 'watching',
-  log              TEXT NOT NULL DEFAULT '[]'
+  log              TEXT NOT NULL DEFAULT '[]',
+  confidence       TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS snapshots (
   date      TEXT NOT NULL,
@@ -174,6 +175,8 @@ export interface WatchNote {
   reviewBy: string;
   status: string; // watching | entered | dropped
   log: Array<{ date: string; note: string }>;
+  /** How well the thesis holds on the latest evidence: high | medium | low, '' = not rated yet. */
+  confidence: string;
 }
 
 export interface Snapshot {
@@ -227,6 +230,7 @@ interface WatchNoteRow {
   review_by: string;
   status: string;
   log: string;
+  confidence: string;
 }
 interface JobRunRow {
   id: number;
@@ -257,6 +261,7 @@ export class RunnerDb {
       }
     };
     addColumns('instruments', { account: `TEXT NOT NULL DEFAULT ''` });
+    addColumns('watch_notes', { confidence: `TEXT NOT NULL DEFAULT ''` });
     addColumns('job_runs', {
       ms: 'INTEGER NOT NULL DEFAULT 0',
       calls: 'INTEGER NOT NULL DEFAULT 0',
@@ -373,17 +378,18 @@ export class RunnerDb {
       reviewBy: r.review_by,
       status: r.status,
       log: JSON.parse(r.log) as WatchNote['log'],
+      confidence: r.confidence,
     }));
   }
 
   upsertWatchNote(n: WatchNote): void {
     this.db
       .prepare(
-        `INSERT INTO watch_notes (ticker, introduced, intro_price, thesis, entry_condition, review_by, status, log)
-         VALUES (@ticker, @introduced, @introPrice, @thesis, @entryCondition, @reviewBy, @status, @log)
+        `INSERT INTO watch_notes (ticker, introduced, intro_price, thesis, entry_condition, review_by, status, log, confidence)
+         VALUES (@ticker, @introduced, @introPrice, @thesis, @entryCondition, @reviewBy, @status, @log, @confidence)
          ON CONFLICT(ticker) DO UPDATE SET
            introduced=@introduced, intro_price=@introPrice, thesis=@thesis,
-           entry_condition=@entryCondition, review_by=@reviewBy, status=@status, log=@log`,
+           entry_condition=@entryCondition, review_by=@reviewBy, status=@status, log=@log, confidence=@confidence`,
       )
       .run({ ...n, log: JSON.stringify(n.log) });
   }

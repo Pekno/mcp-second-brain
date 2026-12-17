@@ -301,6 +301,7 @@ export function composePortfolioJson(db: RunnerDb): Record<string, unknown> {
               review_by: wn.reviewBy,
               status: wn.status,
               log: wn.log,
+              confidence: wn.confidence,
             }
           : null,
       };

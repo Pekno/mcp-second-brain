@@ -1,13 +1,21 @@
-import { useState } from 'react';
+import { useRef, useState, type UIEvent } from 'react';
 import { Card } from '../motion-kit';
 import {
   agoText, allocation, daysBetween, eur, longDate, pct, qty, referenceAllocation, share,
   type PfInstrument, type PfPosition, type PfTx, type PfView,
 } from '../portfolio-kit';
-import { Icon } from '../icons';
+import { Icon, type IconName } from '../icons';
+import { renderInline } from '../inline-md';
 import { Badge, Bar, DETAILS, EditButton, Empty, Section, Summary, ghostBtn } from './ui';
 
 const STATUS: Record<string, string> = { watching: 'en suivi' };
+/** The audit's read of the thesis. Icon and words carry it, colour only reinforces. */
+const CONFIDENCE: Record<string, { label: string; icon: IconName; tone: string }> = {
+  high: { label: 'Confiance forte', icon: 'circleCheck', tone: 'text-ok' },
+  medium: { label: 'Confiance moyenne', icon: 'eye', tone: 'text-warn' },
+  low: { label: 'Confiance faible', icon: 'circleAlert', tone: 'text-danger' },
+};
+const navBtn = 'btn inline-flex rounded-full border border-border p-1.5 text-fg hover:border-accent hover:text-accent disabled:hover:border-border disabled:hover:text-fg';
 
 function Countdown({ date, now, watching }: { date: string; now: string; watching: boolean }) {
   const d = daysBetween(now, date);
@@ -16,18 +24,36 @@ function Countdown({ date, now, watching }: { date: string; now: string; watchin
 }
 
 export function Pistes({ instruments, positions, now, onEdit }: { instruments: PfInstrument[]; positions: PfPosition[]; now: string; onEdit: (t: string) => void }) {
+  const pos = new Map(positions.map((p) => [p.ticker, p]));
   const watched = instruments.filter((i) => i.watch === 1);
+  const isDropped = (i: PfInstrument) => pos.get(i.ticker)?.watch_note?.status === 'dropped';
+  const due = (i: PfInstrument) => pos.get(i.ticker)?.watch_note?.review_by || '9999'; // no deadline: last
+  // The carousel is for pistes still in play, nearest decision first (so overdue ones lead); dropped ones are folded below.
+  const active = watched.filter((i) => !isDropped(i)).sort((a, b) => due(a).localeCompare(due(b)));
+  const dropped = watched.filter(isDropped);
+  const rail = useRef<HTMLUListElement>(null);
+  const [at, setAt] = useState(0);
+  const last = active.length - 1;
+  const go = (k: number) => rail.current?.children[k]?.scrollIntoView?.({ inline: 'start', block: 'nearest' });
+  // Position as a share of the scrollable width: the last card stops flush right, short of its own snap point.
+  const onScroll = (e: UIEvent<HTMLUListElement>) => {
+    const el = e.currentTarget;
+    setAt(Math.round((el.scrollLeft / (el.scrollWidth - el.clientWidth)) * last) || 0);
+  };
   return (
     <Section title="Pistes" meta="liste de suivi, jamais détenue">
       {watched.length === 0 ? <Empty>Aucune piste. Cochez « Liste de suivi » sur un instrument pour en suivre une.</Empty> : (
-        <ul className="space-y-3">
-          {watched.map((i) => {
-            const pos = positions.find((p) => p.ticker === i.ticker);
-            const n = pos?.watch_note ?? null;
-            const price = pos?.quote?.price ?? null;
+        <>
+        {active.length === 0 && <Empty>Aucune piste active.</Empty>}
+        <ul ref={rail} onScroll={onScroll} className="flex snap-x snap-mandatory gap-3 overflow-x-auto scroll-smooth [scrollbar-width:none] motion-reduce:scroll-auto">
+          {active.map((i) => {
+            const p = pos.get(i.ticker);
+            const n = p?.watch_note ?? null;
+            const price = p?.quote?.price ?? null;
             const perf = price !== null && n?.intro_price ? (price / n.intro_price - 1) * 100 : null;
+            const conf = n?.confidence && Object.hasOwn(CONFIDENCE, n.confidence) ? CONFIDENCE[n.confidence] : undefined;
             return (
-              <li key={i.ticker} className="space-y-1.5 rounded-xl border border-transparent bg-surface-2 p-4 text-sm transition-[border-color,box-shadow] duration-200 ease-out hover:border-accent/40 hover:shadow-lg">
+              <li key={i.ticker} className={`${last > 0 ? 'basis-[88%]' : 'basis-full'} shrink-0 snap-start space-y-1.5 rounded-xl border border-transparent bg-surface-2 p-4 text-sm transition-[border-color] duration-200 ease-out hover:border-accent/40`}>
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <p className="font-medium">{i.name}</p>
@@ -35,10 +61,11 @@ export function Pistes({ instruments, positions, now, onEdit }: { instruments: P
                   </div>
                   <EditButton label={`Modifier l’instrument ${i.ticker}`} onClick={() => onEdit(i.ticker)} />
                 </div>
+                {conf && <p className={`inline-flex items-center gap-1.5 rounded-full border border-current/30 px-2.5 py-0.5 text-xs font-medium ${conf.tone}`}><Icon name={conf.icon} size={14} />{conf.label}</p>}
                 {n?.thesis && <p><span className="text-muted">Thèse :</span> {n.thesis}</p>}
                 {n?.entry_condition && <p><span className="text-muted">Entrée :</span> {n.entry_condition}</p>}
                 {n?.review_by && (
-                  <p><span className="text-muted">À trancher avant le</span> {longDate(n.review_by)} · <Countdown date={n.review_by} now={now} watching={n.status === 'watching'} /></p>
+                  <p><span className="text-muted">L’audit tranche avant le</span> {longDate(n.review_by)} · <Countdown date={n.review_by} now={now} watching={n.status === 'watching'} /></p>
                 )}
                 {price !== null && (
                   <p className="tabular-nums">
@@ -56,6 +83,27 @@ export function Pistes({ instruments, positions, now, onEdit }: { instruments: P
             );
           })}
         </ul>
+        {last > 0 && (
+          <div className="mt-3 flex items-center justify-center gap-3 text-sm text-muted">
+            <button type="button" aria-label="Piste précédente" disabled={at <= 0} onClick={() => go(at - 1)} className={navBtn}><Icon name="chevronRight" size={14} className="rotate-180" /></button>
+            <span className="tabular-nums" aria-live="polite">{Math.min(at, last) + 1} / {active.length}</span>
+            <button type="button" aria-label="Piste suivante" disabled={at >= last} onClick={() => go(at + 1)} className={navBtn}><Icon name="chevronRight" size={14} /></button>
+          </div>
+        )}
+        {dropped.length > 0 && (
+          <details className={`${DETAILS} mt-4 text-sm`}>
+            <Summary>Pistes retirées par l’audit ({dropped.length})</Summary>
+            <ul className="mt-2 divide-y divide-border">
+              {dropped.map((i) => (
+                <li key={i.ticker} className="flex items-center justify-between gap-3 py-2">
+                  <span><span className="font-mono text-xs font-medium">{i.ticker}</span> <span className="text-muted">{i.name}</span></span>
+                  <EditButton label={`Modifier l’instrument ${i.ticker}`} onClick={() => onEdit(i.ticker)} />
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+        </>
       )}
     </Section>
   );
@@ -66,7 +114,9 @@ export function Allocation({ positions, profile }: { positions: PfPosition[]; pr
   const ref = referenceAllocation(profile);
   return (
     <Section title="Répartition par groupe" meta="lignes détenues et valorisées">
-      {rows.length === 0 ? <Empty>Aucune ligne valorisée.</Empty> : (
+      {rows.length === 0 ? <Empty>Aucune ligne valorisée.</Empty> : rows.every((r) => !r.bucket) ? (
+        <Empty>Aucun instrument n’a de groupe. Donnez-en un à chacun (Monde, US, Europe, Obligations…) avec « Modifier » pour voir ici le poids de chaque groupe.</Empty>
+      ) : (
         <ul className="space-y-3">
           {rows.map((r) => {
             const mark = ref[r.bucket];
@@ -86,14 +136,32 @@ export function Allocation({ positions, profile }: { positions: PfPosition[]; pr
   );
 }
 
+/** The audit's executive summary. Its line 1 is the next best action (the audit prompt's contract): shown large, the other lines folded. */
 export function Audit({ summary, now }: { summary: NonNullable<PfView['summary']>; now: string }) {
-  const [open, setOpen] = useState(false);
-  const long = summary.text.split('\n').length > 3 || summary.text.length > 240; // no layout to measure: a heuristic for "more than 3 lines"
+  const [first = '', ...rest] = summary.text.split('\n').map((l) => l.replace(/^\s*(?:\d+[.)]|[-*•])\s+/, '').trim()).filter(Boolean); // list markers dropped
+  const lead = /^\*\*(.+?)\*\*\s*(.*)$/.exec(first); // "**Titre.** détail"
+  const title = lead?.[1] ?? first;
+  const detail = lead?.[2] ?? '';
+  const calm = /aucune action|rien [àa] faire/i.test(title); // nothing to do today: same card, quieter
   return (
-    <Section title="Dernier audit" meta={`${longDate(summary.date)} · ${agoText(daysBetween(summary.date, now))}`}>
-      <p className={`text-sm whitespace-pre-line ${open ? '' : 'line-clamp-3'}`}>{summary.text}</p>
-      {long && <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="btn mt-2 inline-flex items-center gap-1 text-sm text-accent hover:underline"><Icon name="chevronRight" size={14} className={`transition-transform duration-200 ease-out motion-reduce:transition-none ${open ? '-rotate-90' : 'rotate-90'}`} />{open ? 'Réduire' : 'Lire la suite'}</button>}
-    </Section>
+    <Card className="relative overflow-hidden p-6 pl-7">
+      <span aria-hidden className={`pointer-events-none absolute inset-y-0 left-0 w-1.5 ${calm ? 'bg-ok' : 'bg-accent'}`} />
+      {!calm && <span aria-hidden className="pointer-events-none absolute inset-0 bg-linear-to-r from-accent/10 to-transparent to-60%" />}
+      <div className="relative">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className={`flex items-center gap-1.5 text-xs font-semibold tracking-widest uppercase ${calm ? 'text-ok' : 'text-accent'}`}><Icon name={calm ? 'circleCheck' : 'flag'} size={14} />Prochaine meilleure action</h2>
+          <span className="text-sm text-muted">Audit du {longDate(summary.date)} · {agoText(daysBetween(summary.date, now))}</span>
+        </div>
+        <p className="mt-2 text-2xl leading-snug font-medium">{renderInline(title, 't')}</p>
+        {detail && <p className="mt-2 max-w-prose">{renderInline(detail, 'd')}</p>}
+        {rest.length > 0 && (
+          <details className={`${DETAILS} mt-4 text-sm`}>
+            <Summary>Reste du résumé ({rest.length})</Summary>
+            <ul className="mt-2 space-y-1.5">{rest.map((l, k) => <li key={k}>{renderInline(l, `${k}-`)}</li>)}</ul>
+          </details>
+        )}
+      </div>
+    </Card>
   );
 }
 

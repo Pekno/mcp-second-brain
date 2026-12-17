@@ -165,6 +165,7 @@ describe('upsert_instrument', () => {
         review_by: '2026-08-28',
         status: 'watching',
         log: [{ date: '2026-08-07', note: 'introduite' }],
+        confidence: 'high',
       },
     });
     expect(JSON.parse(calls[0]!.body!).watchNote).toEqual({
@@ -175,6 +176,7 @@ describe('upsert_instrument', () => {
       reviewBy: '2026-08-28',
       status: 'watching',
       log: [{ date: '2026-08-07', note: 'introduite' }],
+      confidence: 'high',
     });
   });
 });

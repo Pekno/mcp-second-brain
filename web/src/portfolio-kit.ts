@@ -37,6 +37,8 @@ export interface WatchNote {
   review_by: string;
   status: string;
   log: Array<{ date: string; note: string }>;
+  /** high | medium | low, written by the audit; absent or '' = not rated. */
+  confidence?: string;
 }
 export interface PfPosition {
   ticker: string;

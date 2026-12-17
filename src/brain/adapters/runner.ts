@@ -36,6 +36,7 @@ interface RunnerPosition {
     review_by: string;
     status: string;
     log: { date: string; note: string }[];
+    confidence?: string;
   } | null;
 }
 
@@ -113,6 +114,7 @@ export interface RunnerInstrument {
     reviewBy?: string;
     status?: string;
     log?: { date: string; note: string }[];
+    confidence?: string;
   };
 }
 

@@ -176,6 +176,7 @@ const toWatchNote = (raw: unknown): NonNullable<RunnerInstrument['watchNote']> =
     ...(n.review_by !== undefined && { reviewBy: String(n.review_by) }),
     ...(n.status !== undefined && { status: String(n.status) }),
     ...(n.log !== undefined && { log: n.log as { date: string; note: string }[] }),
+    ...(n.confidence !== undefined && { confidence: String(n.confidence) }),
   };
 };
 
@@ -210,6 +211,10 @@ export const upsertInstrumentTool: ToolFactory = (ctx: ServerContext): ToolDef =
             .array(z.object({ date: z.string(), note: z.string() }))
             .optional()
             .describe('Dated one-liners, newest last — resend the existing ones plus yours (oldest are dropped past 50)'),
+          confidence: z
+            .enum(['high', 'medium', 'low'])
+            .optional()
+            .describe('How well the thesis holds on the latest evidence — shown on the piste card'),
         })
         .optional()
         .describe('Watchlist memory for a `watch: true` line. Replaces the stored note wholesale — resend it whole, do not send only your change'),
