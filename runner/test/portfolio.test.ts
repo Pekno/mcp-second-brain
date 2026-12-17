@@ -214,6 +214,17 @@ describe('accounts', () => {
     expect(per.lines).toBe(1);
   });
 
+  it('counts a sell fee as a cost: the sale returns amount − fees', async () => {
+    const db = await seed();
+    db.addTransaction({ at: '2026-02-01', ticker: 'PSP5', side: 'buy', quantity: 2, unitPrice: 50, fees: 1.5, note: '' });
+    db.addTransaction({ at: '2026-03-01', ticker: 'PSP5', side: 'sell', quantity: 4, unitPrice: 60, fees: 0.8, note: '' });
+    const txs = db.transactions();
+    const pea = accountViews(db.accounts(), positionViews(db.instruments(), txs, db.snapshots()), txs).find((a) => a.id === 'pea')!;
+    const expected = 10 * 50 + (2 * 50 + 1.5) - (4 * 60 - 0.8);
+    expect(pea.invested).toBeCloseTo(expected, 5);
+    expect(investedSeries(txs, ['2026-03-01'], new Set(['PSP5']))[0]!.total).toBeCloseTo(expected, 5);
+  });
+
   it('invents no P&L for an account nothing was invested in', async () => {
     const db = await tmpDb();
     db.upsertAccount({ id: 'cto', label: 'CTO', kind: 'cto', currency: 'EUR', managed: 0 });
