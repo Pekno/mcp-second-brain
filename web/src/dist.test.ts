@@ -24,6 +24,10 @@ describe('web/dist', () => {
     expect(files(join(DIST, 'assets')).length).toBeGreaterThan(0);
   });
 
+  it('index.html links the favicon', () => {
+    expect(readFileSync(join(DIST, 'index.html'), 'utf8')).toMatch(/<link[^>]*rel="icon"[^>]*href="[^"]+"/);
+  });
+
   it('index.html has no inline script or style (the CSP forbids both)', () => {
     const html = readFileSync(join(DIST, 'index.html'), 'utf8');
     expect(html).not.toMatch(/<script(?![^>]*\bsrc=)/);
