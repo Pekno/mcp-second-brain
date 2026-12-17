@@ -59,8 +59,12 @@ describe('veille screen: chips and infinite scroll', () => {
     render(<VeilleScreen />);
     await waitFor(() => screen.getByText('Titre a'));
     expect(screen.queryByText('Charger la suite')).toBeNull();
-    act(() => fire?.());
-    await waitFor(() => screen.getByText('Titre b'));
+    // Page 1 can show while its load is still settling, and a fire then is rightly ignored: keep
+    // intersecting until page 2 shows. Repeated fires must still fetch it once (checked below).
+    await waitFor(() => {
+      act(() => fire?.());
+      screen.getByText('Titre b');
+    });
     expect(urls.filter((u) => u.includes('cursor=c1'))).toHaveLength(1);
   });
 });
