@@ -1,37 +1,21 @@
 import { useState, type ReactNode } from 'react';
 import { useApi, type Me, type RunnerStatus, type StatusView } from '../api';
 import { Loading } from '../Loading';
+import { Dot, claudeTone, jobState, minutes, nf, tokensText, usd, when, type Tone } from '../runner-kit';
+import { Link } from '../router';
 import { Card, RollingNumber, Stagger, Title } from '../motion-kit';
 
-const nf = new Intl.NumberFormat('fr-FR');
-const usd = (n: number) => `$${n.toFixed(2)}`;
-const tokensText = (n: number) => (n >= 1_000_000 ? `${(n / 1e6).toFixed(1)} M` : n >= 10_000 ? `${Math.round(n / 1000)} k` : nf.format(n));
-const minutes = (ms: number) => (ms < 60_000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60_000)} min`);
-const when = (iso: string | null) =>
-  iso ? new Date(iso).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—';
 const dayLabel = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 const uptime = (s: number) => (s >= 86_400 ? `${Math.floor(s / 86_400)} j ${Math.floor((s % 86_400) / 3600)} h` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`);
 
-type Tone = 'ok' | 'warn' | 'danger' | 'idle';
-const DOT: Record<Tone, string> = { ok: 'bg-ok', warn: 'bg-warn', danger: 'bg-danger', idle: 'bg-muted' };
-
-function Dot({ tone, label }: { tone: Tone; label: string }) {
-  return (
-    <span className="inline-flex items-center gap-2 text-sm">
-      <span aria-hidden className={`h-2.5 w-2.5 rounded-full ${DOT[tone]}`} />
-      {label}
-    </span>
-  );
-}
-
-/** Sign-in lives on the runner console (it accepts credentials, so it stays out of this read-only app). */
+/** Sign-in lives on the Jobs screen. */
 function AccountHead({ title, anchor, healthy }: { title: string; anchor: string; healthy: boolean }) {
   return (
     <p className="mb-1 flex justify-between gap-3 text-sm text-muted">
       {title}
-      <a href={`/ui/runner/#${anchor}`} className={healthy ? 'hover:text-fg' : 'font-medium text-accent hover:underline'}>
+      <Link to={`/jobs#${anchor}`} className={healthy ? 'hover:text-fg' : 'font-medium text-accent hover:underline'}>
         {healthy ? 'Gérer' : 'Reconnecter →'}
-      </a>
+      </Link>
     </p>
   );
 }
@@ -135,20 +119,6 @@ function HBars({ rows, unit }: { rows: Array<{ name: string; value: number; erro
   );
 }
 
-function claudeTone(c: RunnerStatus['claude']): { tone: Tone; text: string } {
-  if (!c.signedIn) return { tone: 'danger', text: 'Non connecté' };
-  if (c.expired) return { tone: 'warn', text: c.hasRefresh ? 'Jeton expiré, renouvellement au prochain run' : 'Jeton expiré, reconnexion nécessaire' };
-  if (!c.hasRefresh && c.daysLeft !== null && c.daysLeft <= 14) return { tone: 'warn', text: `Expire dans ${c.daysLeft} j` };
-  return { tone: 'ok', text: c.hasRefresh ? 'Connecté (renouvellement automatique)' : 'Connecté' };
-}
-
-function jobState(j: RunnerStatus['jobs'][number]): { tone: Tone; text: string } {
-  if (j.running) return { tone: 'warn', text: 'en cours' };
-  if (j.lastResult && !j.lastResult.ok) return { tone: 'danger', text: j.consecutiveFailures > 1 ? `erreur ×${j.consecutiveFailures}` : 'erreur' };
-  if (!j.lastResult) return { tone: 'idle', text: 'jamais lancé' };
-  return { tone: 'ok', text: 'ok' };
-}
-
 function RunnerSection({ runner }: { runner: RunnerStatus | 'unavailable' }) {
   if (runner === 'unavailable') {
     return (
@@ -164,7 +134,7 @@ function RunnerSection({ runner }: { runner: RunnerStatus | 'unavailable' }) {
     <Card className="space-y-5 p-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-lg">Runner</h2>
-        <a href="/ui/runner/" className="rounded-full border border-border px-4 py-1.5 text-sm hover:text-accent">Ouvrir la console runner</a>
+        <Link to="/jobs" className="rounded-full border border-border px-4 py-1.5 text-sm hover:text-accent">Gérer les jobs</Link>
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="rounded-xl bg-surface-2 p-4">

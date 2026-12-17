@@ -184,3 +184,38 @@ export interface RunnerStatus {
   spend30: Record<string, RunnerSpend>;
   daily: Array<{ day: string; runs: number; ms: number; tokensIn: number; tokensOut: number; costUsd: number }>;
 }
+
+/** `/ui/runner/runs.json` — latest job runs (never a credential). */
+export interface RunnerRun {
+  id: number;
+  job: string;
+  at: string;
+  ok: boolean;
+  items: number;
+  message: string;
+  notes: string[];
+  ms: number;
+  tokensIn: number;
+  tokensOut: number;
+  costUsd: number;
+}
+
+/**
+ * The one write helper: POST JSON with the action header the web server's gate requires.
+ * Resolves the parsed JSON; throws the server's `error` (runner: `error` or IG's `message`) on a non-2xx.
+ */
+export async function action<T = Record<string, unknown>>(path: string, body: Record<string, unknown> = {}): Promise<T> {
+  const res = await fetch(path, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', 'X-SB-Action': '1' },
+    body: JSON.stringify(body),
+  });
+  if (res.status === 401) reloadForSignIn();
+  const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!res.ok) {
+    const msg = json.error ?? json.message;
+    throw new Error(typeof msg === 'string' && msg ? msg : `${path}: ${res.status}`);
+  }
+  return json as T;
+}
