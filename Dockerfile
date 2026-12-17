@@ -56,14 +56,6 @@ RUN set -eu; \
       "f80102d3f2a1229f387d3c81909990d8945513e347b0eab049f7de3c6f98c193  onnx/model_quantized.onnx" \
       | sha256sum -c -
 
-# The dashboard (web/): Vite build to static files, copied into the runtime image below.
-FROM node:22-bookworm-slim AS web
-WORKDIR /web
-COPY web/package.json web/package-lock.json ./
-RUN npm ci
-COPY web ./
-RUN npm run build
-
 FROM node:22-bookworm-slim AS runtime
 ENV NODE_ENV=production
 WORKDIR /app
@@ -76,8 +68,6 @@ COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
 # <package root>/models: where the embedder looks (src/brain/memory/embedder.ts defaultModelDir).
 COPY --from=model /models ./models
-# The brain finds the app next to its package.json: /app/web/dist (src/web/static.ts).
-COPY --from=web /web/dist ./web/dist
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 # DATA_DIR (topics.db) is provided at runtime and must be a writable mounted volume.

@@ -2,7 +2,8 @@
 # brain.example.com and gate access with OAuth (OAUTH_* below);
 # never expose the raw port unauthenticated to the internet.
 #
-# This stack runs ONLY brain-mcp. Point it at an Obsidian you already run (desktop or a headless
+# This stack runs brain-mcp (the MCP + data API), brain-web (the browser UI at /ui) and brain-runner.
+# Point brain-mcp at an Obsidian you already run (desktop or a headless
 # node) that has the Local REST API plugin enabled:
 #   - OBSIDIAN_API_URL — where that plugin listens (e.g. http://192.168.1.50:27123).
 #   - OBSIDIAN_API_KEY — the key configured in the plugin; brain-mcp sends it as a bearer token.
@@ -25,16 +26,12 @@ services:
       OAUTH_RESOURCE: ${OAUTH_RESOURCE:-}
       OAUTH_AUDIENCE: ${OAUTH_AUDIENCE:-} # defaults to OAUTH_RESOURCE when empty (RFC 8707 resource binding)
       OAUTH_JWKS_URI: ${OAUTH_JWKS_URI:-}
-      # /ui dashboard: no extra keys — browser sign-in runs as the first client id in
-      # OAUTH_AUDIENCE (add <OAUTH_RESOURCE origin>/ui/callback to that client at the IdP).
-      # Access + managed connections need no key here: every OIDC client must hold an `mcp:access`
+      # The /ui browser sign-in now lives in brain-web (same OAUTH_* keys, below): the brain only
+      # verifies the access token it forwards on /ui/api and /ui/media. Access + managed connections need no key here: every OIDC client must hold an `mcp:access`
       # (global) or `mcp:access:<topic-root>` (scoped) grant at the IdP, else its tokens see
       # nothing. See DEPLOY.md. (TOPIC_SCOPE itself is stdio-only — not listed.)
-      # brain-runner ops dashboard proxied at /ui/runner (unscoped /ui sessions only) —
-      # same-stack DNS name; empty disables the proxy (and hides the JOBS link).
-      # RUNNER_URL also enables the `runner` adapter (gather-only portfolio search).
-      # The runner publishes no port: this proxy is its ONLY entry, so the OIDC session
-      # is its auth — no password of its own.
+      # Enables the `runner` adapter (portfolio search + ledger tools) at the runner's same-stack DNS
+      # name; empty disables it. (The /ui/runner proxy for browsers is brain-web's, not this one.)
       RUNNER_URL: ${RUNNER_URL:-http://brain-runner:8766}
       OBSIDIAN_API_URL: ${OBSIDIAN_API_URL}
       OBSIDIAN_API_KEY: ${OBSIDIAN_API_KEY}
@@ -69,10 +66,34 @@ services:
       - "${BIND_ADDR:-127.0.0.1}:8765:8765"
     restart: unless-stopped
 
+  # brain-web: the browser UI. Serves the React app, runs the OIDC sign-in (the access token stays in
+  # this process, never in the browser), and forwards /ui/api + /ui/media to brain-mcp with that token
+  # and /ui/runner to brain-runner (unscoped sessions only). Reverse proxy: send `/ui` (and `/ui/*`)
+  # here, everything else to brain-mcp — see DEPLOY.md. The callback stays <origin>/ui/callback.
+  brain-web:
+    image: ${BRAIN_WEB_IMAGE:-ghcr.io/pekno/second-brain-web:latest}
+    environment:
+      # Same names and values as brain-mcp's (the issuer, the public /mcp URL, the client ids).
+      OAUTH_ISSUER: ${OAUTH_ISSUER:-}
+      OAUTH_RESOURCE: ${OAUTH_RESOURCE:-}
+      OAUTH_AUDIENCE: ${OAUTH_AUDIENCE:-} # needs at least one client id: the first is the default sign-in client
+      OAUTH_JWKS_URI: ${OAUTH_JWKS_URI:-}
+      BRAIN_URL: ${BRAIN_URL:-http://brain-mcp:8765} # in-stack address, never the public one
+      RUNNER_URL: ${RUNNER_URL:-http://brain-runner:8766} # empty = no /ui/runner and no JOBS tab
+      WEB_PORT: "8780"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      TZ: ${TZ:-Europe/Paris}
+    ports:
+      # Same rule as brain-mcp: only the interface your reverse proxy reaches, never 0.0.0.0.
+      - "${BIND_ADDR:-127.0.0.1}:8780:8780"
+    depends_on:
+      - brain-mcp
+    restart: unless-stopped
+
   # brain-runner: scheduled LLM-enrichment jobs (Instagram bookmark summarizer) + the
   # auth/status dashboard. brain-mcp itself makes no LLM calls (TDD §14) — this
   # container is the "external agentic runtime" that design assumed, now first-party.
-  # NO published port: the dashboard is reachable ONLY through brain-mcp's /ui/runner/
+  # NO published port: the dashboard is reachable ONLY through brain-web's /ui/runner/
   # proxy (OIDC sign-in, unscoped sessions), so the runner needs no password of its own.
   # Claude billing is the SUBSCRIPTION: sign in via the dashboard (ANTHROPIC_API_KEY is
   # deliberately never set here). Instagram sign-in also happens on the dashboard; both
@@ -89,7 +110,7 @@ services:
       JITTER_MINUTES: "60"
       # Credential endpoints refuse plain HTTP unless this is true. Behind NPM/TLS the
       # proxy forwards x-forwarded-proto=https, so leave it unset; set it only for
-      # first-boot setup while brain-mcp is still plain-HTTP LAN, then unset it.
+      # first-boot setup while brain-web is still plain-HTTP LAN, then unset it.
       ALLOW_INSECURE_AUTH: ${RUNNER_ALLOW_INSECURE_AUTH:-}
       NTFY_URL: ${NTFY_URL:-}
       NTFY_TOKEN: ${NTFY_TOKEN:-}
@@ -125,7 +146,7 @@ services:
       # priced between audit runs. Minutes between Yahoo fetches; 0 disables. Default 60.
       QUOTES_INTERVAL_MINUTES: ${QUOTES_INTERVAL_MINUTES:-60}
       TZ: ${TZ:-Europe/Paris}
-    # No ports: — docker-network-only. Browsers come in via brain-mcp's /ui/runner/ proxy.
+    # No ports: — docker-network-only. Browsers come in via brain-web's /ui/runner/ proxy.
     volumes:
       - runner-state:/state # claude token, IG session, runner.db, processed.json, staging
       - whisper-cache:/models # ggml model (~466 MB), downloaded on first run
