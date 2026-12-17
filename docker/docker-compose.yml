@@ -12,7 +12,7 @@ services:
   brain-mcp:
     # Image is built+pushed to GHCR by .github/workflows/docker-publish.yml.
     # Override the tag/owner via BRAIN_MCP_IMAGE in .env if your namespace differs.
-    image: ${BRAIN_MCP_IMAGE:-ghcr.io/pekno/mcp-second-brain:latest}
+    image: ${BRAIN_MCP_IMAGE:-ghcr.io/pekno/second-brain-mcp:latest}
     # Secrets come from ${VAR} interpolation, NOT env_file: in Portainer the env box
     # feeds interpolation, and ../.env is not on the Portainer host. For local
     # `docker compose up`, keep a .env in the dir you run from (compose reads it for
