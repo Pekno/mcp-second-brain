@@ -745,6 +745,34 @@ describe('Brouillons (dry runs)', () => {
     expect((await within(await screen.findByRole('dialog')).findByRole('alert')).textContent).toContain('404');
   });
 
+  it('Relire opens the folder of its own job: newest file first, another one a click away', async () => {
+    const two = { dirs: [{ dir: 'persona-review-dry', files: [
+      { name: 'topic-b.md', size: 10, mtime: '2026-06-14T08:00:00Z' },
+      { name: 'topic-a.md', size: 10, mtime: '2026-06-13T08:00:00Z' },
+    ] }] };
+    const status = healthy([job({ id: 'persona-review', manual: true, nextRunAt: null }), job({ id: 'persona-review-apply', manual: true, nextRunAt: null })]);
+    stub({
+      '/ui/runner/dry-runs.json': () => ({ body: two }),
+      '/ui/runner/dry-runs/persona-review-dry/topic-a.md': () => ({ body: { ...file('topic-a.md'), text: 'Texte A' } }),
+      '/ui/runner/dry-runs/persona-review-dry/topic-b.md': () => ({ body: { ...file('topic-b.md'), text: 'Texte B' } }),
+    }, status);
+    render(<JobsScreen me={me()} clock={() => NOW} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Lire les propositions' }));
+    const dlg = await screen.findByRole('dialog', { name: 'Revue des personas : propositions' });
+    expect(await within(dlg).findByText('Texte B')).toBeTruthy();
+    fireEvent.click(within(dlg).getByRole('button', { name: 'topic-a' }));
+    expect(await within(dlg).findByText('Texte A')).toBeTruthy();
+    expect(within(dlg).getByRole('button', { name: 'topic-a' }).getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('Relire with no file yet says to run the dry run first', async () => {
+    const status = healthy([job({ id: 'memory-consolidate', manual: true, nextRunAt: null }), job({ id: 'memory-consolidate-apply', manual: true, nextRunAt: null })]);
+    stub({ '/ui/runner/dry-runs.json': () => ({ body: list }) }, status); // consolidate-dry is empty
+    render(<JobsScreen me={me()} clock={() => NOW} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Lire les propositions' }));
+    expect(await within(await screen.findByRole('dialog')).findByText(/lancez d’abord l’essai/)).toBeTruthy();
+  });
+
   it('a failed listing shows an alert', async () => {
     stub({ '/ui/runner/dry-runs.json': () => ({ status: 500, body: {} }) });
     render(<JobsScreen me={me()} />);

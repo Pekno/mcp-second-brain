@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { getJson, type RunnerRun } from '../api';
 import { renderInline } from '../inline-md';
 import { Loading } from '../Loading';
@@ -40,27 +40,91 @@ function Markdown({ text }: { text: string }) {
   );
 }
 
-export function DryViewer({ file, onClose }: { file: DryRef; onClose: () => void }) {
+/** One file, fetched and shown as read-only text. */
+function DryFileBody({ file }: { file: DryRef }) {
   const [doc, setDoc] = useState<DryFile | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
+    setDoc(null);
+    setError(null);
     getJson<DryFile>(url(file)).then((d) => live && setDoc(d), (e: Error) => live && setError(e.message));
     return () => { live = false; };
-  }, [file]);
+  }, [file.dir, file.name]);
+  if (error) return <p role="alert">Lecture impossible ({error}).</p>;
+  if (!doc) return <Loading />;
+  return (
+    <>
+      <Markdown text={doc.text} />
+      {doc.truncated && <p className="mt-3 text-xs text-muted">Fichier tronqué : seul le début est affiché.</p>}
+    </>
+  );
+}
+
+function ViewerHead({ title, sub, onClose }: { title: string; sub: ReactNode; onClose: () => void }) {
+  return (
+    <div className="mb-3 flex items-start justify-between gap-4">
+      <div>
+        <h2 className="text-lg">{title}</h2>
+        <p className="text-xs text-muted break-all">{sub}</p>
+      </div>
+      <button type="button" onClick={onClose} className="btn rounded-full border border-border px-3 py-1 text-sm hover:text-accent">Fermer</button>
+    </div>
+  );
+}
+
+export function DryViewer({ file, onClose }: { file: DryRef; onClose: () => void }) {
   return (
     <Dialog title={`${DIRS[file.dir] ?? file.dir} : ${file.name}`} onClose={onClose} className="max-w-3xl">
-      <div className="mb-3 flex items-start justify-between gap-4">
-        <div>
-          <h2 className="text-lg">{DIRS[file.dir] ?? file.dir}</h2>
-          <p className="text-xs text-muted break-all">{file.name}{doc && ` · ${when(doc.mtime)}`}</p>
-        </div>
-        <button type="button" onClick={onClose} className="btn rounded-full border border-border px-3 py-1 text-sm hover:text-accent">Fermer</button>
-      </div>
-      {error ? <p role="alert">Lecture impossible ({error}).</p> : !doc ? <Loading /> : (
+      <ViewerHead title={DIRS[file.dir] ?? file.dir} sub={file.name} onClose={onClose} />
+      <DryFileBody file={file} />
+    </Dialog>
+  );
+}
+
+/** The dry-run folder of a paired job (`persona-review` → `persona-review-dry`), else null. */
+export function dryDirOf(jobId: string): string | null {
+  const dir = jobId === 'memory-consolidate' ? 'consolidate-dry' : `${jobId}-dry`;
+  return dir in DIRS ? dir : null;
+}
+
+/** A whole dry-run folder in one dialog: its files newest first, the selected one read below. */
+export function DryFolderViewer({ dir, onClose }: { dir: string; onClose: () => void }) {
+  const [files, setFiles] = useState<DryList['dirs'][number]['files'] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [name, setName] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    getJson<DryList>('/ui/runner/dry-runs.json').then(
+      (d) => {
+        if (!live) return;
+        const f = d.dirs.find((x) => x.dir === dir)?.files ?? [];
+        setFiles(f);
+        setName(f[0]?.name ?? null);
+      },
+      (e: Error) => live && setError(e.message),
+    );
+    return () => { live = false; };
+  }, [dir]);
+  const current = files?.find((f) => f.name === name);
+  return (
+    <Dialog title={`${DIRS[dir] ?? dir} : propositions`} onClose={onClose} className="max-w-3xl">
+      <ViewerHead title={`${DIRS[dir] ?? dir} : propositions`} sub={current ? `${current.name} · ${when(current.mtime)}` : ''} onClose={onClose} />
+      {error ? <p role="alert">Propositions indisponibles ({error}).</p> : !files ? <Loading /> : files.length === 0 || !name ? (
+        <p className="text-sm text-muted">Aucune proposition : lancez d’abord l’essai à blanc.</p>
+      ) : (
         <>
-          <Markdown text={doc.text} />
-          {doc.truncated && <p className="mt-3 text-xs text-muted">Fichier tronqué : seul le début est affiché.</p>}
+          {files.length > 1 && (
+            <div className="mb-4 flex flex-wrap gap-1.5" role="group" aria-label="Fichiers">
+              {files.map((f) => (
+                <button key={f.name} type="button" aria-pressed={f.name === name} onClick={() => setName(f.name)}
+                  className={`btn rounded-full border px-3 py-1 text-xs ${f.name === name ? 'border-accent text-accent' : 'border-border text-muted hover:text-accent'}`}>
+                  {f.name.replace(/\.md$/, '')}
+                </button>
+              ))}
+            </div>
+          )}
+          <DryFileBody file={{ dir, name }} />
         </>
       )}
     </Dialog>

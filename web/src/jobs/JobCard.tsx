@@ -1,9 +1,9 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { safeHttpUrl, type RunnerRun } from '../api';
 import { Icon } from '../icons';
 import { Card } from '../motion-kit';
 import { Dot, jobState, when } from '../runner-kit';
-import { dryRef, useOpenDry } from './DryRuns';
+import { DryFolderViewer, dryDirOf, dryRef, useOpenDry } from './DryRuns';
 import { costLine, dryWarning, failing, jobMeta, relTime, scheduleText, type Job, type Spend } from './model';
 
 export function NoteList({ notes }: { notes: string[] }) {
@@ -124,6 +124,8 @@ export function PairCard({ dry, apply, dryRun, ...p }: CardProps & { dry: Job; a
   const dryDone = dry.lastResult?.ok === true && warn === null && !dry.running;
   const applyDone = apply.lastResult?.ok === true && !apply.running && !!apply.lastRunAt && !!dry.lastRunAt && Date.parse(apply.lastRunAt) > Date.parse(dry.lastRunAt);
   const extra = dryRun ? dryRun.notesTotal - dryRun.notes.length : 0;
+  const dir = dryDirOf(dry.id);
+  const [reading, setReading] = useState(false);
   return (
     <Card className={`relative overflow-hidden p-5 transition-[border-color,box-shadow] duration-200 ease-out lg:col-span-2 ${bad ? 'border-danger! shadow-[0_0_28px_-10px_var(--color-danger)]' : 'hover:border-accent/40 hover:shadow-lg'}`}>
       {(dry.running || apply.running) && <div aria-hidden className="absolute inset-x-0 top-0 h-0.5 animate-[shimmer_1.4s_linear_infinite] bg-[linear-gradient(90deg,transparent,var(--color-accent),transparent)] bg-[length:200%_100%] motion-reduce:animate-none" />}
@@ -153,7 +155,9 @@ export function PairCard({ dry, apply, dryRun, ...p }: CardProps & { dry: Job; a
             <div className="mt-auto pt-1"><RunButton job={dry} title={meta.title} busy={p.busy === dry.id} label="Lancer l’essai" onRun={() => p.onRun(dry.id)} /></div>
           </Step>
           <Step n={2} title="Relire">
-            <p className="text-muted">Ouvrez les propositions de l’essai (ses fichiers, ou Brouillons plus bas) et relisez-les avant d’appliquer.</p>
+            <p className="text-muted">Relisez les propositions de l’essai avant d’appliquer.</p>
+            {dir && <div className="mt-auto pt-1"><button type="button" onClick={() => setReading(true)} className="btn inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border px-4 py-1.5 text-sm hover:text-accent"><Icon name="eye" size={14} />Lire les propositions</button></div>}
+            {reading && dir && <DryFolderViewer dir={dir} onClose={() => setReading(false)} />}
           </Step>
           <Step n={3} title="Appliquer" done={applyDone} last>
             <div id={`job-${apply.id}`} className="scroll-mt-8 space-y-2"><Result job={apply} now={p.now} /></div>
