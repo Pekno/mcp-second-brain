@@ -54,7 +54,7 @@ No sessions, no SSE, no per-client state to leak — ideal for a single-user bra
 | `GET /ui/api/*` | OAuth bearer only | Data views for the web UI (graph, topic drill-down, agenda, veille, health, status). Scope comes from the token; `?scope=<slugs>` narrows *within* it. `health` and `status` are unscoped-only. |
 | `GET /ui/media/*` | OAuth bearer only | Reel stills/videos from the vault (jpg/mp4), byte ranges honoured. |
 
-Everything a browser sees at `/ui` (the app, the sign-in, `/ui/callback`, the runner console proxy)
+Everything a browser sees at `/ui` (the app, the sign-in, `/ui/callback`, the runner proxy)
 is served by the **brain-web** container, not by this one — see [The web container](#the-web-container-brain-web).
 The brain no longer has any `/ui` page, cookie or redirect: an unknown `/ui/*` path is a `404`.
 
@@ -86,9 +86,9 @@ travel over HTTPS — and never expose `:8765` raw to the internet.
 The access token (and refresh token, if the IdP returns one) is kept **in the container's memory**; the
 browser only holds an opaque `HttpOnly; SameSite=Lax` session id. A restart or an expired token with no
 refresh token just sends the browser back through the IdP, which is instant while its own session lives.
-Every state-changing request (anything but GET/HEAD/OPTIONS — today the runner console's POSTs) passes one
+Every state-changing request (anything but GET/HEAD/OPTIONS — today the runner's POSTs: jobs, sign-ins, the portfolio ledger) passes one
 **action gate**: valid session, same-origin `Origin` (and `Sec-Fetch-Site`, when sent), the
-`X-SB-Action: 1` header the app and the runner pages add, and an unscoped session where the action needs it.
+`X-SB-Action: 1` header the app adds, and an unscoped session where the action needs it.
 
 Env of `brain-web`: `OAUTH_ISSUER`, `OAUTH_RESOURCE`, `OAUTH_AUDIENCE` (client ids; first = default),
 `OAUTH_JWKS_URI` (optional) — the same names and values as `brain-mcp` — plus `BRAIN_URL`

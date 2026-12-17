@@ -22,7 +22,7 @@ const schema = z.object({
   DASHBOARD_PORT: z.coerce.number().int().positive().default(8766),
   /**
    * Credential-accepting endpoints (IG password, Claude code) refuse plain HTTP unless this
-   * is set. The dashboard is reached only through the web container's /ui/runner/ proxy, which
+   * is set. The runner API is reached only through the web container's /ui/runner/ proxy, which
    * forwards x-forwarded-proto from the TLS front (NPM) — override only for a first-boot
    * setup while the web container is still plain-HTTP LAN.
    */
@@ -39,7 +39,7 @@ const schema = z.object({
   NTFY_TOKEN: z.string().default(''),
   /**
    * Where a run alert opens on tap. Empty = derived from BRAIN_MCP_RESOURCE (the brain's public
-   * URL) + /ui/runner/ — the proxy that is the dashboard's only entry. Set it for a split deploy.
+   * URL) + /ui/jobs — the web app's Jobs screen. Set it for a split deploy.
    */
   DASHBOARD_PUBLIC_URL: z.string().default(''),
   /** Daily enriched briefing (job #2). Empty = job not scheduled. Container-local HH:MM. */

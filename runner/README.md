@@ -35,10 +35,10 @@ only after the mp4 PUT and `create_note` both succeed — failures retry next cy
    `finance/investissement/audits` (constants in the jobs, not env). Each topic routes its
    obsidian folder: `Bookmarks/Instagram` and `Finance/Investments`.
 
-2. **Sign in on the dashboard** — at `https://<brain-host>/ui/runner/`, where brain-mcp
-   proxies it behind the `/ui` OIDC sign-in (needs `RUNNER_URL` on brain-mcp — the compose
+2. **Sign in on the Jobs screen** — at `https://<brain-host>/ui/jobs`, where the web container
+   proxies the runner behind the `/ui` OIDC sign-in (needs `RUNNER_URL` on brain-mcp — the compose
    file defaults it; unscoped sessions only, TLS comes with the brain's proxy). The runner
-   publishes no port of its own, so this proxy is the ONLY way in — no dashboard password.
+   publishes no port of its own and renders no pages, so this proxy is the ONLY way in — no password.
    Credential endpoints refuse plain HTTP unless `ALLOW_INSECURE_AUTH=true` — use that only
    for a first boot while brain-mcp is still plain-HTTP LAN, then unset:
    - **Claude** — "Sign in with Claude" → authorize on claude.ai → paste the one code
@@ -56,7 +56,7 @@ only after the mp4 PUT and `create_note` both succeed — failures retry next cy
      (fewer challenges), copy your old `session.json` into the `runner-state` volume at
      `/state/ig/session.json` before first login.
 
-3. **Trigger the first run** from the dashboard ("Run now") and watch `docker logs`.
+3. **Trigger the first run** from the Jobs screen ("Lancer") and watch `docker logs`.
 
 ## Migrating pre-runner notes
 
@@ -111,7 +111,7 @@ once `review_by` passes the agent must conclude enter / extend / drop instead of
 the thesis forever. The same minted token writes the report.
 
 The portfolio itself lives in the runner's SQLite DB (`/state/runner.db`) and is managed on
-the dashboard **/portfolio** page: instruments, buy/sell transactions (quantity + PRU are
+the web app's **Portfolio** screen (`/ui/portfolio`): instruments, buy/sell transactions (quantity + PRU are
 *derived* from the ledger — PRU is the weighted-average buy price incl. fees), the investor
 profile JSON, and a value-over-time chart fed by the quote snapshots the poller keeps fresh.
 
@@ -173,7 +173,7 @@ fallback collector.
 
 ## Job #5: reel stills (manual only)
 
-`reel-stills` is **never scheduled**: it runs only when you press it on the dashboard, because it
+`reel-stills` is **never scheduled**: it runs only when you press it on the Jobs screen, because it
 writes new files into the vault. For every `media/{code}.mp4` without a `media/{code}.jpg` it
 downloads the video, cuts one 480 px-wide still a third of the way in (ffmpeg/ffprobe), and
 uploads it. One file at a time, at most 60 per run (press again for the rest), idempotent
@@ -212,8 +212,8 @@ spelled out first ("Reconnect Claude: dashboard → Claude → Sign in", "Reconn
   error is one push, not 24;
 - **recovered**: the first OK run after failures (low priority), which confirms a reconnect worked;
 - **needs attention**: a run that succeeded degraded (e.g. the brain's topic folder differs from
-  the runner's folder setting). Pushed every run, and shown in the dashboard's run history.
+  the runner's folder setting). Pushed every run, and shown in the Jobs screen's run history.
 
-Tapping an alert opens the dashboard: `DASHBOARD_PUBLIC_URL`, or by default
-`BRAIN_MCP_RESOURCE`'s origin + `/ui/runner/` (the brain's public proxy). Policy, wording and
+Tapping an alert opens the Jobs screen: `DASHBOARD_PUBLIC_URL`, or by default
+`BRAIN_MCP_RESOURCE`'s origin + `/ui/jobs`. Policy, wording and
 the error → fix table live in `src/alerts.ts`.

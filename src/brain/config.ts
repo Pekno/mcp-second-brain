@@ -18,7 +18,7 @@ const schema = z.object({
   OAUTH_AUDIENCE: z.string().optional(), // required token aud; comma-separate to accept several (e.g. one client_id per MCP host). Defaults to OAUTH_RESOURCE when unset (see http.ts). Client-id entries also drive the web container's browser sign-in (its own env, same names)
   OAUTH_JWKS_URI: z.string().url().optional(), // override OIDC discovery if needed
 
-  // brain-runner ops dashboard (jobs, account sign-ins), proxied at /ui/runner behind the SAME
+  // brain-runner API (jobs, account sign-ins, portfolio ledger; the web app's screens), proxied at /ui/runner behind the SAME
   // /ui sign-in — but only for an UNSCOPED session (a managed session never sees it). Unset = 404.
   // Also enables the `runner` adapter: gather-only search over the runner's investment portfolio.
   // The runner publishes no port of its own — this proxy is its only entry, so no password.

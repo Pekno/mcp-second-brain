@@ -111,7 +111,7 @@ describe('dashboardUrl', () => {
       'https://x.example/r/',
     );
     expect(dashboardUrl({ DASHBOARD_PUBLIC_URL: '', BRAIN_MCP_RESOURCE: 'https://brain.example.com/mcp' })).toBe(
-      'https://brain.example.com/ui/runner/',
+      'https://brain.example.com/ui/jobs',
     );
     expect(dashboardUrl({ DASHBOARD_PUBLIC_URL: '', BRAIN_MCP_RESOURCE: '' })).toBeUndefined();
     expect(dashboardUrl({ DASHBOARD_PUBLIC_URL: '', BRAIN_MCP_RESOURCE: 'not a url' })).toBeUndefined();

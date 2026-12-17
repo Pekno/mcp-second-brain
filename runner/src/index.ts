@@ -21,7 +21,7 @@ import { personaReviewJobs } from './jobs/persona-review.js';
  * brain-runner boot: the stack's LLM-runtime companion to brain-mcp. The MCP server
  * stays LLM-free by design (TDD §14); this container is the "external agentic runtime"
  * that design always assumed — now first-party, scheduled, and observable via the
- * dashboard brain-mcp proxies at /ui/runner/ (the runner publishes no port of its own).
+ * web app's Jobs and Portfolio screens (the web container proxies /ui/runner/; the runner publishes no port of its own).
  */
 const cfg = loadConfig();
 

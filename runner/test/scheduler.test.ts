@@ -94,11 +94,11 @@ describe('notify', () => {
     }) as unknown as typeof fetch;
     await notify({ url: 'https://ntfy.example/brain' }, 't', 'b', fetchImpl, 'brain', {
       priority: 4,
-      click: 'https://brain.example/ui/runner/',
-      actions: 'view, Open dashboard, https://brain.example/ui/runner/',
+      click: 'https://brain.example/ui/jobs',
+      actions: 'view, Open dashboard, https://brain.example/ui/jobs',
     });
     expect(headers.Priority).toBe('4');
-    expect(headers.Click).toBe('https://brain.example/ui/runner/');
+    expect(headers.Click).toBe('https://brain.example/ui/jobs');
     expect(headers.Actions).toContain('Open dashboard');
   });
 });
@@ -258,7 +258,7 @@ describe('JobScheduler', () => {
     const db = await tmpDb();
     const sched = new JobScheduler(
       db,
-      { url: 'https://ntfy.example/brain', dashboardUrl: 'https://brain.example/ui/runner/' },
+      { url: 'https://ntfy.example/brain', dashboardUrl: 'https://brain.example/ui/jobs' },
       Math.random,
       fetchImpl,
     );
@@ -277,7 +277,7 @@ describe('JobScheduler', () => {
     await vi.waitFor(() => expect(pushes.length).toBe(2));
     expect(pushes[0]!.Title).toBe('brain-runner: fake failed');
     expect(pushes[0]!.Priority).toBe('4');
-    expect(pushes[0]!.Click).toBe('https://brain.example/ui/runner/');
+    expect(pushes[0]!.Click).toBe('https://brain.example/ui/jobs');
     expect(pushes[0]!.body).toMatch(/^Reconnect Claude/);
     expect(pushes[1]!.Title).toBe('brain-runner: fake recovered');
     expect(pushes[1]!.Priority).toBe('2');
