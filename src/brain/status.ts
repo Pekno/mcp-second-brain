@@ -2,7 +2,6 @@ import type { ServerContext } from './context.js';
 import {
   isAgendable,
   isMediaReadable,
-  isProbeable,
   isReadable,
   isRelatable,
   isSearchable,
@@ -10,7 +9,6 @@ import {
   isWritable,
   isExternalAdapter,
   type Adapter,
-  type ProbeResult,
 } from './adapters/types.js';
 import { TOOL_STATS_DAYS } from './taxonomy/store.js';
 import { redact } from './gates.js';
@@ -47,37 +45,59 @@ export function recordToolCall(ctx: ServerContext, tool: string, ms: number, err
   }
 }
 
-const probeCache = new WeakMap<Adapter, { at: number; result: ProbeResult }>();
+export interface ServiceCheck {
+  ok: boolean;
+  ms: number;
+  detail?: string;
+}
 
-/** One adapter's probe, bounded by a timeout and cached per adapter for a minute. */
-export async function probeAdapter(a: Adapter & { probe(): Promise<{ ok: boolean; detail?: string }> }, nowMs: number): Promise<ProbeResult> {
-  const hit = probeCache.get(a);
-  if (hit && nowMs - hit.at < PROBE_TTL_MS) return hit.result;
+const checkCache = new WeakMap<Adapter, { at: number; result: ServiceCheck }>();
+const inflight = new WeakMap<Adapter, Promise<ServiceCheck>>();
+/** Failure details that are safe to show as they are; anything else (a raw error may carry a host or URL) is generalized. */
+const SAFE_DETAIL = /^(HTTP \d{3}|clé refusée)$/;
+
+async function runCheck(a: Adapter, timeoutMs: number): Promise<ServiceCheck> {
+  const signal = AbortSignal.timeout(timeoutMs);
   const t0 = performance.now();
-  let timer: NodeJS.Timeout | undefined;
-  let result: ProbeResult;
+  const fail = (detail: string | undefined): ServiceCheck => ({
+    ok: false,
+    ms: Math.round(performance.now() - t0),
+    detail: detail && SAFE_DETAIL.test(detail) ? detail : signal.aborted ? 'délai dépassé' : 'injoignable',
+  });
   try {
     const r = await Promise.race([
-      a.probe(),
-      new Promise<never>((_, rej) => {
-        timer = setTimeout(() => rej(new Error('délai dépassé (5 s)')), PROBE_TIMEOUT_MS);
-      }),
+      a.healthcheck(signal),
+      // An adapter that ignores the signal must not hold the page up either.
+      new Promise<never>((_, rej) => signal.addEventListener('abort', () => rej(new Error('timeout')), { once: true })),
     ]);
-    result = { ok: r.ok, ms: Math.round(performance.now() - t0), ...(r.detail ? { detail: clip(r.detail) } : {}) };
-  } catch (e) {
-    result = { ok: false, ms: Math.round(performance.now() - t0), detail: clip((e as Error).message) };
-  } finally {
-    clearTimeout(timer);
+    if (!r.ok) return fail(r.detail);
+    return { ok: true, ms: Math.round(performance.now() - t0), ...(r.detail ? { detail: clip(r.detail) } : {}) };
+  } catch {
+    return fail(undefined);
   }
-  probeCache.set(a, { at: nowMs, result });
-  return result;
+}
+
+/** One adapter's healthcheck: 5 s abort, cached 60 s, and concurrent callers share one in-flight check. */
+export function checkAdapter(a: Adapter, nowMs: number, timeoutMs = PROBE_TIMEOUT_MS): Promise<ServiceCheck> {
+  const hit = checkCache.get(a);
+  if (hit && nowMs - hit.at < PROBE_TTL_MS) return Promise.resolve(hit.result);
+  const running = inflight.get(a);
+  if (running) return running;
+  const p = runCheck(a, timeoutMs)
+    .then((result) => {
+      checkCache.set(a, { at: nowMs, result });
+      return result;
+    })
+    .finally(() => inflight.delete(a));
+  inflight.set(a, p);
+  return p;
 }
 
 const clip = (s: string): string => redact(s).slice(0, 200);
 
 export interface StatusView {
   brain: { version: string; startedAt: string; uptimeSec: number };
-  services: Array<{ id: string; external: boolean; capabilities: string[]; probe: ProbeResult | null }>;
+  services: Array<{ id: string; external: boolean; capabilities: string[]; probe: ServiceCheck }>;
   ntfy: boolean;
   memory: { enabled: boolean; notes?: number };
   tools: {
@@ -97,7 +117,7 @@ export async function statusView(ctx: ServerContext, opts: { version: string; st
       id: a.id,
       external: isExternalAdapter(a),
       capabilities: CAPABILITIES.filter(([, g]) => g(a)).map(([n]) => n),
-      probe: isProbeable(a) ? await probeAdapter(a, nowMs) : null,
+      probe: await checkAdapter(a, nowMs),
     })),
   );
 

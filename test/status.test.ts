@@ -11,7 +11,8 @@ import { TopicStore } from '../src/brain/taxonomy/store.js';
 import { scopeContext, type ServerContext } from '../src/brain/context.js';
 import { createServer } from '../src/mcp/server.js';
 import { loadConfig } from '../src/brain/config.js';
-import { clientOf, probeAdapter, statusView, PROBE_TTL_MS } from '../src/brain/status.js';
+import type { Adapter } from '../src/brain/adapters/types.js';
+import { clientOf, checkAdapter, statusView, PROBE_TTL_MS } from '../src/brain/status.js';
 
 const NOW = '2026-06-13T10:00:00.000Z';
 const { config } = loadConfig({ DATA_DIR: './data' } as NodeJS.ProcessEnv);
@@ -83,60 +84,106 @@ describe('recording on a tool call', () => {
   });
 });
 
-describe('probes', () => {
-  it('caches a result for 60 s and times out a hung probe', async () => {
-    const probe = vi.fn(async () => ({ ok: true }));
-    const a = { id: 'x', healthcheck: async () => ({ ok: true }), probe };
-    await probeAdapter(a, 1000);
-    await probeAdapter(a, 1000 + PROBE_TTL_MS - 1);
-    expect(probe).toHaveBeenCalledTimes(1);
-    await probeAdapter(a, 1000 + PROBE_TTL_MS);
-    expect(probe).toHaveBeenCalledTimes(2);
-
-    vi.useFakeTimers();
-    const hung = { id: 'h', healthcheck: async () => ({ ok: true }), probe: () => new Promise<never>(() => {}) };
-    const p = probeAdapter(hung, 0);
-    await vi.advanceTimersByTimeAsync(5001);
-    expect(await p).toMatchObject({ ok: false, detail: expect.stringContaining('délai') });
-    vi.useRealTimers();
+describe('service checks', () => {
+  const ok = { ok: true };
+  it('caches 60 s, shares one in-flight check, and passes an abort signal', async () => {
+    let signal: AbortSignal | undefined;
+    const healthcheck = vi.fn(async (sig?: AbortSignal) => {
+      signal = sig;
+      await new Promise((r) => setTimeout(r, 10));
+      return ok;
+    });
+    const a = { id: 'x', healthcheck };
+    await Promise.all([checkAdapter(a, 1000), checkAdapter(a, 1000)]);
+    expect(healthcheck).toHaveBeenCalledTimes(1);
+    expect(signal).toBeInstanceOf(AbortSignal);
+    await checkAdapter(a, 1000 + PROBE_TTL_MS - 1);
+    expect(healthcheck).toHaveBeenCalledTimes(1);
+    await checkAdapter(a, 1000 + PROBE_TTL_MS);
+    expect(healthcheck).toHaveBeenCalledTimes(2);
   });
 
-  it('statusView marks adapters without the capability as unverified (null probe)', async () => {
-    const registry = new AdapterRegistry();
-    registry.register({ id: 'plain', healthcheck: async () => ({ ok: true }) });
-    const v = await statusView(ctxWith(registry), { version: '1', startedAt: NOW });
-    expect(v.services).toEqual([{ id: 'plain', external: true, capabilities: [], probe: null }]);
+  it('really aborts: the signal reaches fetch and a hung service reads "délai dépassé"', async () => {
+    let seen: AbortSignal | undefined | null;
+    const fetchImpl: FetchLike = (_url, init) =>
+      new Promise((_res, rej) => {
+        seen = init?.signal;
+        init?.signal?.addEventListener('abort', () => rej(new Error('aborted https://secret.host/x')));
+      });
+    const a = new GitHubAdapter({ token: 't', fetchImpl });
+    const r = await checkAdapter(a, 0, 20);
+    expect(seen).toBeInstanceOf(AbortSignal);
+    expect(seen?.aborted).toBe(true);
+    expect(r).toMatchObject({ ok: false, detail: 'délai dépassé' });
+  });
+
+  it('shows only HTTP <n>, délai dépassé or injoignable on failure, never a raw error', async () => {
+    const net = { id: 'n', healthcheck: async () => { throw new Error('connect ECONNREFUSED 10.0.0.5:443'); } };
+    const http = { id: 'h', healthcheck: async () => ({ ok: false, detail: 'HTTP 502' }) };
+    const raw = { id: 'r', healthcheck: async () => ({ ok: false, detail: 'getaddrinfo ENOTFOUND nas.lan' }) };
+    expect(await checkAdapter(net, 0)).toMatchObject({ ok: false, detail: 'injoignable' });
+    expect(await checkAdapter(http, 0)).toMatchObject({ ok: false, detail: 'HTTP 502' });
+    expect(await checkAdapter(raw, 0)).toMatchObject({ ok: false, detail: 'injoignable' });
   });
 
   const spyFetch = (body: unknown = {}, status = 200) => {
-    const urls: string[] = [];
-    const fetchImpl: FetchLike = async (url) => {
-      urls.push(url);
+    const calls: Array<{ url: string; signal?: AbortSignal | null }> = [];
+    const fetchImpl: FetchLike = async (url, init) => {
+      calls.push({ url, signal: init?.signal });
       return new Response(JSON.stringify(body), { status });
     };
-    return { fetchImpl, urls };
+    return { fetchImpl, calls };
   };
+  const makers: Array<[string, (f: FetchLike) => Adapter, unknown, string]> = [
+    ['paperless', (f) => new PaperlessAdapter({ baseUrl: 'http://p', token: 't', fetchImpl: f }), {}, '/api/tags/?page_size=1'],
+    ['immich', (f) => new ImmichAdapter({ baseUrl: 'http://i', apiKey: 'k', fetchImpl: f }), {}, '/users/me'],
+    ['runner', (f) => new RunnerAdapter({ baseUrl: 'http://r', fetchImpl: f }), {}, 'http://r/portfolio.json'],
+    ['obsidian', (f) => new ObsidianAdapter({ baseUrl: 'http://o', apiKey: 'k', fetchImpl: f, now: () => NOW }), { authenticated: true }, 'http://o/'],
+  ];
+  it.each(makers)('%s checks one authenticated endpoint, passes the signal, and reports a 401 as down', async (_n, make, body, expected) => {
+    const good = spyFetch(body);
+    const sig = AbortSignal.timeout(1000);
+    expect(await make(good.fetchImpl).healthcheck(sig)).toEqual({ ok: true });
+    expect(good.calls).toHaveLength(1);
+    expect(good.calls[0]!.url).toContain(expected);
+    expect(good.calls[0]!.signal).toBe(sig);
+    if (_n !== 'runner') {
+      expect(await make(spyFetch({}, 401).fetchImpl).healthcheck()).toEqual({ ok: false, detail: 'HTTP 401' });
+    }
+  });
 
-  it.each([
-    ['paperless', (f: FetchLike) => new PaperlessAdapter({ baseUrl: 'http://p', token: 't', fetchImpl: f }), 'http://p/api/'],
-    ['immich', (f: FetchLike) => new ImmichAdapter({ baseUrl: 'http://i', apiKey: 'k', fetchImpl: f }), '/server/ping'],
-    ['runner', (f: FetchLike) => new RunnerAdapter({ baseUrl: 'http://r', fetchImpl: f }), 'http://r/status.json'],
-    ['obsidian', (f: FetchLike) => new ObsidianAdapter({ baseUrl: 'http://o', apiKey: 'k', fetchImpl: f, now: () => NOW }), 'http://o/'],
-  ])('%s probes one cheap read-only endpoint', async (_n, make, expected) => {
-    const { fetchImpl, urls } = spyFetch();
-    expect(await make(fetchImpl).probe()).toEqual({ ok: true });
-    expect(urls).toHaveLength(1);
-    expect(urls[0]).toContain(expected);
+  it('obsidian: an answering but unauthenticated Local REST API is down', async () => {
+    const f = spyFetch({ authenticated: false });
+    expect(await new ObsidianAdapter({ baseUrl: 'http://o', apiKey: 'bad', fetchImpl: f.fetchImpl, now: () => NOW }).healthcheck()).toEqual({
+      ok: false,
+      detail: 'clé refusée',
+    });
   });
 
   it('github reads /rate_limit and reports the quota left; a failure reports down', async () => {
-    const ok = spyFetch({ resources: { core: { remaining: 4870, limit: 5000 } } });
-    expect(await new GitHubAdapter({ token: 't', fetchImpl: ok.fetchImpl }).probe()).toEqual({
+    const good = spyFetch({ resources: { core: { remaining: 4870, limit: 5000 } } });
+    expect(await new GitHubAdapter({ token: 't', fetchImpl: good.fetchImpl }).healthcheck()).toEqual({
       ok: true,
       detail: 'API 4870/5000 restantes',
     });
-    expect(ok.urls[0]).toMatch(/\/rate_limit$/);
-    const bad = spyFetch({}, 401);
-    expect(await new GitHubAdapter({ token: 't', fetchImpl: bad.fetchImpl }).probe()).toEqual({ ok: false, detail: 'HTTP 401' });
+    expect(good.calls[0]!.url).toMatch(/\/rate_limit$/);
+    expect(await new GitHubAdapter({ token: 't', fetchImpl: spyFetch({}, 401).fetchImpl }).healthcheck()).toEqual({ ok: false, detail: 'HTTP 401' });
+  });
+
+  it('statusView lists every adapter with its check', async () => {
+    const registry = new AdapterRegistry();
+    registry.register({ id: 'plain', healthcheck: async () => ({ ok: true }) });
+    const v = await statusView(ctxWith(registry), { version: '1', startedAt: NOW });
+    expect(v.services).toEqual([{ id: 'plain', external: true, capabilities: [], probe: { ok: true, ms: expect.any(Number) } }]);
+  });
+});
+
+describe('stats prune is once a day per database', () => {
+  it('a second (scoped) view on the same db does not prune again', () => {
+    const s = ctxWith().store;
+    s.recordToolCall('2026-06-13', 't', 'c', 1, false);
+    const view = s.scoped(['x']);
+    view.recordToolCall('2026-05-01', 'old', 'c', 1, false); // day <= last prune: no prune run, row stays
+    expect(s.toolStats('2026-01-01')).toHaveLength(2);
   });
 });

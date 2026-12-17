@@ -14,7 +14,6 @@ import {
   type MediaReadable,
   type AgendaEntry,
   type AgendaScope,
-  Probeable,
 } from './types.js';
 import { parseNote, serializeNote, extractAgendaItems, isStale, noteSection, WIKILINK, linkKey } from '../conventions.js';
 import type { MemoryIndex } from '../memory/index.js';
@@ -82,7 +81,7 @@ interface SimpleSearchMatch {
  * plugin's OpenAPI spec (coddingtonbear/obsidian-local-rest-api).
  */
 export class ObsidianAdapter
-  implements Readable, Writable, Searchable, Taggable, Relatable, Agendable, MediaReadable, Probeable
+  implements Readable, Writable, Searchable, Taggable, Relatable, Agendable, MediaReadable
 {
   readonly id = 'obsidian';
   readonly external = false; // local vault — never gated for high-sensitivity topics
@@ -132,18 +131,16 @@ export class ObsidianAdapter
       .join('/');
   }
 
-  async healthcheck(): Promise<HealthStatus> {
+  async healthcheck(signal?: AbortSignal): Promise<HealthStatus> {
     try {
-      const res = await this.request('/');
-      return res.ok ? { ok: true } : { ok: false, detail: `HTTP ${res.status}` };
+      // `GET /` answers without auth; its body says whether the key was accepted.
+      const res = await this.request('/', { signal });
+      if (!res.ok) return { ok: false, detail: `HTTP ${res.status}` };
+      const body = (await res.json().catch(() => ({}))) as { authenticated?: boolean };
+      return body.authenticated === true ? { ok: true } : { ok: false, detail: 'clé refusée' };
     } catch (e) {
       return { ok: false, detail: (e as Error).message };
     }
-  }
-
-  /** Status-page probe: the same cheap call as the healthcheck. */
-  probe(): Promise<HealthStatus> {
-    return this.healthcheck();
   }
 
   async readNote(path: string): Promise<NoteContent> {

@@ -6,7 +6,6 @@ import type {
   Agendable,
   AgendaEntry,
   AgendaScope,
-  Probeable,
 } from './types.js';
 import type { FetchLike } from './obsidian.js';
 
@@ -36,7 +35,7 @@ interface CodeSearchItem {
  * GitHub REST adapter (read/gather). Resolves a topic's repo list, code-searches
  * each repo and surfaces READMEs. Endpoints follow https://docs.github.com/en/rest.
  */
-export class GitHubAdapter implements Searchable, Agendable, Probeable {
+export class GitHubAdapter implements Searchable, Agendable {
   readonly id = 'github';
   readonly external = true;
   readonly routeSchema = githubRouteSchema;
@@ -71,19 +70,10 @@ export class GitHubAdapter implements Searchable, Agendable, Probeable {
     return repo.includes('/') ? repo : this.owner ? `${this.owner}/${repo}` : repo;
   }
 
-  async healthcheck(): Promise<HealthStatus> {
+  async healthcheck(signal?: AbortSignal): Promise<HealthStatus> {
     try {
-      const res = await this.request('/rate_limit');
-      return res.ok ? { ok: true } : { ok: false, detail: `HTTP ${res.status}` };
-    } catch (e) {
-      return { ok: false, detail: (e as Error).message };
-    }
-  }
-
-  /** Status-page probe: /rate_limit costs no quota and tells how much is left. */
-  async probe(): Promise<HealthStatus> {
-    try {
-      const res = await this.request('/rate_limit');
+      // /rate_limit costs no quota; the remaining count is worth showing.
+      const res = await this.request('/rate_limit', { signal });
       if (!res.ok) return { ok: false, detail: `HTTP ${res.status}` };
       const core = ((await res.json().catch(() => ({}))) as { resources?: { core?: { remaining?: number; limit?: number } } })
         .resources?.core;

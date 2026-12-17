@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS tool_stats (
 `;
 
 export const TOOL_STATS_DAYS = 30;
+const lastStatsPrune = new WeakMap<object, string>();
 
 export interface ToolStatRow {
   day: string;
@@ -374,8 +375,6 @@ export class TopicStore {
     return row ? (JSON.parse(row.counts) as Record<string, number>) : undefined;
   }
 
-  private lastStatsPrune = '';
-
   /**
    * Add one tool call to its (day, tool, client) bucket. `day` is a UTC `YYYY-MM-DD` from the
    * injected clock; rows older than 30 days are dropped at most once per day. Scoped views share
@@ -389,8 +388,9 @@ export class TopicStore {
            ms_total = ms_total + excluded.ms_total, ms_max = MAX(ms_max, excluded.ms_max)`,
       )
       .run(day, tool, client, error ? 1 : 0, Math.round(ms), Math.round(ms));
-    if (day > this.lastStatsPrune) {
-      this.lastStatsPrune = day;
+    // Per database, not per instance: scoped views are built per request.
+    if (day > (lastStatsPrune.get(this.db) ?? '')) {
+      lastStatsPrune.set(this.db, day);
       const cutoff = new Date(Date.parse(`${day}T00:00:00Z`) - (TOOL_STATS_DAYS - 1) * 86_400_000).toISOString().slice(0, 10);
       this.db.prepare('DELETE FROM tool_stats WHERE day < ?').run(cutoff);
     }

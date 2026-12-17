@@ -193,7 +193,7 @@ describe('ObsidianAdapter', () => {
   });
 
   it('healthcheck reflects HTTP status', async () => {
-    const { adapter } = harness(() => new Response('ok', { status: 200 }));
+    const { adapter } = harness(() => new Response(JSON.stringify({ authenticated: true }), { status: 200 }));
     expect(await adapter.healthcheck()).toEqual({ ok: true });
   });
 
