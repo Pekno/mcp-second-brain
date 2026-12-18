@@ -108,7 +108,15 @@ const TOPICS_SECTION = /^##\s+Related topics[ \t]*$\s*(^[^#\s].*$\n?)?/im;
 export function parseSummary(summary: string, vocabulary: string[] = []): ParsedSummary {
   const split = splitTags(summary);
   const categoryLine = CATEGORY_SECTION.exec(summary)?.[1] ?? ''; // found before or after Tags
-  const body = split.body.replace(TOPICS_SECTION, '').replace(CATEGORY_SECTION, '').trimEnd();
+  // A summary never links or embeds: "[[" would be a wikilink in the vault, and an embed above
+  // "## Source" would pass for the item's own media. Doubled brackets are spaced out, not rejected:
+  // a repository about wikilinks, TOML or bash quotes them in good faith, on every retry.
+  const body = split.body
+    .replace(TOPICS_SECTION, '')
+    .replace(CATEGORY_SECTION, '')
+    .replace(/\[(?=\[)/g, '[ ')
+    .replace(/\](?=\])/g, '] ')
+    .trimEnd();
   const topics = (TOPICS_SECTION.exec(summary)?.[1] ?? '').split(/[\s,]+/).filter((s) => s && s.toLowerCase() !== 'none');
   const category = normalizeTag(categoryLine.replace(/[`*#]/g, ''));
 
@@ -127,7 +135,6 @@ export function parseSummary(summary: string, vocabulary: string[] = []): Parsed
   const firstLine = body.split('\n').find((l) => l.trim() !== '')?.trim() ?? '';
   if (!/^\*\*[^*].*\*\*$/.test(firstLine)) problems.push('the first line is not a bold one-line description');
   if (!/^##\s+Ideas & actions\s*$/m.test(body)) problems.push('the "## Ideas & actions" section is missing');
-  if (body.includes('[[')) problems.push('it contains wikilink brackets');
   if (tags.length < 3) problems.push(`it has ${tags.length} usable tag(s), 3 to 6 are needed`);
   if (!(CATEGORIES as readonly string[]).includes(category)) {
     problems.push(`the category "${categoryLine.trim()}" is not one of ${CATEGORIES.join(', ')}`);
