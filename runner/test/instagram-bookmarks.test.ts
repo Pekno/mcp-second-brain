@@ -12,7 +12,7 @@ vi.mock('../src/claude.js', async (original) => ({
 
 import { fetchReels } from '../src/ig.js';
 import { runClaude } from '../src/claude.js';
-import { instagramBookmarksJob } from '../src/jobs/instagram-bookmarks.js';
+import { STILLS_PER_RUN, instagramBookmarksJob } from '../src/jobs/instagram-bookmarks.js';
 import { loadConfig } from '../src/config.js';
 import { loadJson, saveJson } from '../src/jobs/types.js';
 import type { ClaudeAuth } from '../src/claude.js';
@@ -21,14 +21,19 @@ import type { VaultClient } from '../src/vault.js';
 const fetchMock = vi.mocked(fetchReels);
 const claudeMock = vi.mocked(runClaude);
 
-/** A vault whose media folder holds `media`, recording what the job writes (the mp4 only: notes go through the brain). */
-function fakeVault(media: string[], opts: { failList?: boolean } = {}) {
-  const calls = { list: [] as string[], binaries: [] as string[] };
+/** A vault whose media folder holds `media`, recording what the job reads and writes there (notes go through the brain). */
+function fakeVault(media: string[], opts: { failList?: boolean; failGet?: string } = {}) {
+  const calls = { list: [] as string[], binaries: [] as string[], gets: [] as string[] };
   const vault = {
     async list(folder: string) {
       calls.list.push(folder);
       if (opts.failList) throw new Error('vault LIST failed (502)');
       return media;
+    },
+    async getBinary(p: string) {
+      calls.gets.push(p);
+      if (opts.failGet && p.includes(opts.failGet)) throw new Error(`vault GET ${p} failed (502)`);
+      return new Uint8Array([1]);
     },
     async putBinary(p: string) {
       calls.binaries.push(p);
@@ -325,5 +330,57 @@ describe('instagram-bookmarks poster still', () => {
     const result = await jobWithExec(vault, execFor(true).exec).run();
     expect(result).toMatchObject({ ok: true, items: 1 });
     expect(calls.binaries).toEqual(['Bookmarks/Instagram/media/SSS.mp4']);
+  });
+
+  const M = 'Bookmarks/Instagram/media';
+
+  it('gives earlier reels their poster on a normal run: only videos without one, never an unsafe name, and says so', async () => {
+    const { vault, calls } = fakeVault(['a.mp4', 'a.jpg', 'b.mp4', 'c.mp4', '../evil.mp4', 'a b.mp4', 'yt-x.jpg']);
+    const result = await jobWithExec(vault, execFor().exec).run();
+    expect(result).toMatchObject({ ok: true, items: 0, message: 'posters: 2 added' });
+    expect(calls.gets).toEqual([`${M}/b.mp4`, `${M}/c.mp4`]);
+    expect(calls.binaries).toEqual([`${M}/b.jpg`, `${M}/c.jpg`]);
+    expect((await fs.readdir(stateFile('staging'))).filter((f) => f.startsWith('still-'))).toEqual([]); // nothing left behind
+
+    const settled = await jobWithExec(fakeVault(['a.mp4', 'a.jpg']).vault, execFor().exec).run();
+    expect(settled.message).toBeUndefined(); // every video has its poster: nothing to say
+  });
+
+  it('cuts at most STILLS_PER_RUN posters a run and counts the rest', async () => {
+    const { vault, calls } = fakeVault(Array.from({ length: STILLS_PER_RUN + 2 }, (_, i) => `r${i}.mp4`));
+    const result = await jobWithExec(vault, execFor().exec).run();
+    expect(calls.binaries).toHaveLength(STILLS_PER_RUN);
+    expect(result.message).toBe(`posters: ${STILLS_PER_RUN} added, 2 left for later runs`);
+  });
+
+  it('remembers a video ffmpeg cannot read and goes on with the others, also when Instagram refuses the run', async () => {
+    const exec = async (file: string, args: string[]) => {
+      if (file === 'ffmpeg') {
+        if (args.some((a) => a.includes('still-bad'))) throw new Error('bad video');
+        await fs.writeFile(args.at(-1)!, 'jpegbytes');
+      }
+      return { stdout: '9.0\n' };
+    };
+    const first = fakeVault(['bad.mp4', 'ok.mp4']);
+    fetchMock.mockRejectedValueOnce(new Error('Instagram session expired'));
+    await expect(jobWithExec(first.vault, exec).run()).rejects.toThrow(/session expired/);
+    expect(first.calls.binaries).toEqual([`${M}/ok.jpg`]); // cut before the fetch: it needs no Instagram
+    expect(await loadJson(stateFile('stills-failed.json'), [])).toEqual(['bad']);
+
+    const second = fakeVault(['bad.mp4', 'ok.mp4', 'ok.jpg', 'new.mp4']);
+    const result = await jobWithExec(second.vault, exec).run();
+    expect(second.calls.gets).toEqual([`${M}/new.mp4`]); // the unreadable one is not tried again
+    expect(result.message).toBe('posters: 1 added');
+  });
+
+  it('stops at a vault refusal without blaming the video, and still imports', async () => {
+    fetchMock.mockResolvedValueOnce(await reel());
+    const { vault, calls } = fakeVault(['a.mp4', 'b.mp4', 'c.mp4'], { failGet: 'b.mp4' });
+    const result = await jobWithExec(vault, execFor().exec).run();
+    expect(calls.gets).toEqual([`${M}/a.mp4`, `${M}/b.mp4`]); // c waits for a later run
+    expect(await loadJson(stateFile('stills-failed.json'), [])).toEqual([]);
+    expect(result).toMatchObject({ ok: true, items: 1 });
+    expect(result.message).toMatch(/^posters: 1 added, 2 left for later runs — last error: vault GET .*b\.mp4 failed \(502\)$/);
+    expect(calls.binaries).toEqual([`${M}/a.jpg`, `${M}/SSS.mp4`, `${M}/SSS.jpg`]);
   });
 });

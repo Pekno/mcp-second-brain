@@ -16,6 +16,9 @@ import type { RunnerConfig } from '../config.js';
 
 export { BOOKMARKS_TOPIC } from '../veille.js';
 
+/** Posters cut per run for reels that lack one, so a run stays short; the next runs do the rest. */
+export const STILLS_PER_RUN = 20;
+
 /**
  * Job #1: saved Instagram reels → conventions-compliant vault notes.
  * fetch (python/instagrapi) → transcribe (whisper.cpp) → summarize+title (claude -p,
@@ -43,8 +46,61 @@ export function instagramBookmarksJob(
   const pendingFile = path.join(cfg.STATE_DIR, 'pending.json');
   const stagingDir = path.join(cfg.STATE_DIR, 'staging');
   const mediaFolder = `${cfg.VAULT_FOLDER}/media`;
+  // Codes whose video ffmpeg could not read: skipped from then on, so a broken video is not tried
+  // on every run. Delete the file to try them again.
+  const unreadableFile = path.join(cfg.STATE_DIR, 'stills-failed.json');
 
   type Veille = Awaited<ReturnType<typeof openVeille>>;
+
+  /**
+   * A poster `media/{code}.jpg` for every reel video that has none: a reel imported before posters
+   * existed, or whose still failed at import. `files` is the media folder's listing. Never throws;
+   * returns what it did, for the run's message, or undefined when every video has its poster.
+   */
+  async function missingStills(files: string[]): Promise<string | undefined> {
+    const have = new Set(files.filter((f) => f.endsWith('.jpg')).map((f) => f.slice(0, -'.jpg'.length)));
+    const unreadable = new Set(await loadJson<string[]>(unreadableFile, []));
+    const todo = files
+      .filter((f) => f.endsWith('.mp4'))
+      .map((f) => f.slice(0, -'.mp4'.length))
+      .filter((code) => /^[\w-]+$/.test(code) && !have.has(code) && !unreadable.has(code));
+    if (todo.length === 0) return undefined;
+    let added = 0;
+    let refused = 0;
+    let lastError = '';
+    for (const code of todo.slice(0, STILLS_PER_RUN)) {
+      const video = path.join(stagingDir, `still-${code}.mp4`);
+      const still = path.join(stagingDir, `still-${code}.jpg`);
+      try {
+        await fs.writeFile(video, await vault.getBinary(`${mediaFolder}/${code}.mp4`));
+        let jpeg: Uint8Array;
+        try {
+          await cutStill(video, still, exec);
+          jpeg = await fs.readFile(still);
+        } catch (e) {
+          unreadable.add(code);
+          await saveJson(unreadableFile, [...unreadable].sort());
+          refused++;
+          log.warn('video not readable, no poster for it from now on', { code, error: (e as Error).message });
+          continue;
+        }
+        await vault.putBinary(`${mediaFolder}/${code}.jpg`, jpeg);
+        added++;
+      } catch (e) {
+        // The vault, not the video: the rest would fail too, and a later run finds them again.
+        lastError = (e as Error).message;
+        log.warn('posters stopped, the rest waits for a later run', { code, error: lastError });
+        break;
+      } finally {
+        await Promise.all([fs.unlink(video), fs.unlink(still)].map((p) => p.catch(() => {})));
+      }
+    }
+    const left = todo.length - added - refused;
+    const report = [`posters: ${added} added`, refused > 0 && `${refused} video(s) ffmpeg cannot read`, left > 0 && `${left} left for later runs`]
+      .filter(Boolean)
+      .join(', ');
+    return lastError ? `${report} — last error: ${lastError}` : report;
+  }
 
   async function processReel(reel: Reel, template: string, pending: Set<string>, veille: Veille): Promise<string> {
     const transcript = await transcribeVideo(reel.file, stagingDir, cfg.MODELS_DIR, cfg.WHISPER_MODEL);
@@ -98,18 +154,21 @@ export function instagramBookmarksJob(
       // could only guess. shortcut: a code left pending AND a lost state volume together leave
       // an mp4 without a note that is skipped for good — add a note check if that ever happens.
       const pending = new Set(await loadJson<string[]>(pendingFile, []));
-      const imported = (await vault.list(mediaFolder))
+      const media = await vault.list(mediaFolder);
+      const imported = media
         .filter((f) => f.endsWith('.mp4'))
         .map((f) => f.slice(0, -'.mp4'.length))
         .filter((code) => !pending.has(code));
       await saveJson(skipFile, [...processed, ...imported]); // pks + codes: the helper tests both
 
+      // Before the fetch: earlier reels get their poster whether or not Instagram lets this run in.
+      const posters = await missingStills(media);
       const reels = await fetchReels(cfg, stagingDir, skipFile);
       log.info('reels fetched', { count: reels.length });
 
       if (reels.length > 0) await veille.prepare();
       const done = new Set(processed);
-      return veille.run(reels, (reel) => reel.code, async (reel) => {
+      const result = await veille.run(reels, (reel) => reel.code, async (reel) => {
         try {
           const notePath = await processReel(reel, template, pending, veille);
           done.add(reel.pk);
@@ -119,6 +178,8 @@ export function instagramBookmarksJob(
           await fs.unlink(reel.file).catch(() => {});
         }
       });
+      // A failed run keeps its message as it is: alerts compare it from one run to the next.
+      return posters && result.ok ? { ...result, message: posters } : result;
     },
   };
 }

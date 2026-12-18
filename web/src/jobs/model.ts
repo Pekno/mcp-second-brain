@@ -47,7 +47,6 @@ const META: Record<string, Meta> = {
   'instagram-bookmarks': { title: 'Reels Instagram', icon: 'bookmark', text: 'Importe vos reels enregistrés dans le coffre sous forme de notes.' },
   'youtube-bookmarks': { title: 'Vidéos YouTube', icon: 'film', text: 'Importe les vidéos et shorts de votre playlist dans le coffre sous forme de notes.' },
   'github-stars': { title: 'Étoiles GitHub', icon: 'folderGit', text: 'Importe vos dépôts GitHub étoilés dans le coffre sous forme de notes.' },
-  'reel-stills': { title: 'Vignettes des reels', icon: 'images', text: 'Crée l’affiche des vidéos de reels qui n’en ont pas.' },
   'daily-briefing': { title: 'Briefing du jour', icon: 'calendar', text: 'Envoie l’agenda enrichi du jour en notification.' },
   'investment-audit': { title: 'Audit du portefeuille', icon: 'chartLine', text: 'Rédige l’audit quotidien du portefeuille dans une note.' },
   quotes: { title: 'Cours de bourse', icon: 'trendingUp', text: 'Relève les cours des lignes et de la watchlist.' },
