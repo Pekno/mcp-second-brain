@@ -26,16 +26,18 @@ jobs:
 
   runner:
     runs-on: ubuntu-latest
+    # The runner image's own base and ffmpeg package (runner/Dockerfile): test/still.test.ts cuts real
+    # stills with them, since a conversion that works on another ffmpeg can fail on this one.
+    # REQUIRE_FFMPEG makes a missing ffmpeg a failure here, where a dev machine skips those tests.
+    container: node:22-bookworm-slim
+    env:
+      REQUIRE_FFMPEG: '1'
     defaults:
       run:
         working-directory: runner
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: runner/package-lock.json
+      - run: apt-get update && apt-get install -y --no-install-recommends ffmpeg
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
