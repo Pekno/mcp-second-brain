@@ -50,13 +50,16 @@ export interface RunnerLedgerRow {
   unitPrice: number;
   fees: number;
   note: string;
+  /** No money crossed the envelope (fee taken in units, reinvested coupon, arbitrage leg). */
+  internal?: boolean;
 }
 
 /**
  * An envelope (PEA, CTO, assurance vie, PER, …) with its own totals. `invested` is net money in,
- * derived from the ledger (Σ buys − Σ sells), so `pnl` counts the fees taken since inception and
- * legitimately differs from the sum of the lines' latent P&L. `managed` (gestion pilotée) is an
- * advice constraint, not a data one: the numbers are derived exactly as anywhere else.
+ * derived from the ledger (Σ buys − Σ sells, `internal` rows left out), so `pnl` bears the fees
+ * taken since inception and legitimately differs from the sum of the lines' latent P&L. `managed`
+ * (gestion pilotée) is an advice constraint, not a data one: the numbers are derived exactly as
+ * anywhere else.
  */
 export interface RunnerAccount {
   id: string;
@@ -87,6 +90,8 @@ export interface RunnerTransaction {
   unitPrice: number;
   fees?: number;
   note?: string;
+  /** Omitted: false on a new row, the stored value on an edit. */
+  internal?: boolean;
 }
 
 /**

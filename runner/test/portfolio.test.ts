@@ -160,7 +160,7 @@ describe('accounts', () => {
     const db = await tmpDb();
     db.upsertAccount({ id: 'per', label: 'Insurer Retirement PER', kind: 'per', currency: 'EUR', managed: 1 });
     db.upsertAccount({ id: 'pea', label: 'PEA', kind: 'pea', currency: 'EUR', managed: 0 });
-    db.upsertInstrument({ ticker: 'USFUND', name: 'US Equity Fund', isin: 'IE00B4L5Y983', yahooSymbol: '', bucket: 'US', role: '', watch: 0, account: 'per' });
+    db.upsertInstrument({ ticker: 'USFUND', name: 'US Equity Fund', isin: 'IE00B4L5Y983', yahooSymbol: '0P0000TEST.F', bucket: 'US', role: '', watch: 0, account: 'per' });
     db.upsertInstrument({ ticker: 'PSP5', name: 'Amundi PEA S&P 500', isin: '', yahooSymbol: 'PSP5.PA', bucket: 'US', role: '', watch: 0, account: 'pea' });
     for (const [at, side, quantity, unitPrice] of USFUND) {
       db.addTransaction({ at, ticker: 'USFUND', side, quantity, unitPrice, fees: 0, note: '' });
@@ -183,7 +183,7 @@ describe('accounts', () => {
     expect(v.pnl).toBeCloseTo(173.55, 0);
   });
 
-  it('prices an unquotable line off its last ledger operation, never over a real quote', async () => {
+  it('prices an unquotable line off its last ledger operation, never over a fresher quote', async () => {
     const db = await seed();
     // Private Equity Fund: unlisted private equity, absent from every market data source.
     // Its only valuation is the valeur de part printed on the statement, which its operations carry.
@@ -199,8 +199,67 @@ describe('accounts', () => {
     expect(fcpr.quantity).toBeCloseTo(1.1085 - 0.01068 + 0.25455, 5);
     expect(fcpr.value).toBeCloseTo(fcpr.quantity * 116.21, 5);
 
-    // The quoted line keeps its snapshot: the ledger fallback fills holes, it never competes.
+    // The quoted line keeps its snapshot: it is dated after the line's last operation.
     expect(views.find((v) => v.ticker === 'USFUND')!.latestPrice).toBe(123.43);
+  });
+
+  it('ignores a stored quote on a line that has no quote symbol', async () => {
+    const db = await seed();
+    db.upsertInstrument({ ticker: 'PEFUND', name: 'Private Equity Fund', isin: 'FR0000000002', yahooSymbol: '', bucket: 'PE', role: '', watch: 0, account: 'per' });
+    db.addTransaction({ at: '2026-12-11', ticker: 'PEFUND', side: 'buy', quantity: 1, unitPrice: 119.31, fees: 0, note: '' });
+    // What the audit used to write back every day: July's price under a fresh date.
+    db.upsertSnapshot({ date: '2026-12-17', ticker: 'PEFUND', price: 116.21, currency: 'EUR', source: 'yahoo' });
+
+    expect(db.snapshots().some((s) => s.ticker === 'PEFUND')).toBe(false);
+    const fcpr = positionViews(db.instruments(), db.transactions(), db.snapshots()).find((v) => v.ticker === 'PEFUND')!;
+    expect(fcpr.latestPrice).toBe(119.31);
+    expect(fcpr.latestPriceDate).toBe('2026-12-11');
+    // The value curve reads the same prices, so its last point is the ledger's too.
+    expect(valueSeries(db.transactions(), db.snapshots(), new Set(['PEFUND'])).at(-1)).toEqual({ date: '2026-12-11', total: 119.31 });
+  });
+
+  it('lets a ledger operation newer than the last quote take over; the quote wins the same day', async () => {
+    const db = await seed();
+    const price = (): number | null =>
+      positionViews(db.instruments(), db.transactions(), db.snapshots()).find((v) => v.ticker === 'USFUND')!.latestPrice;
+    // Same day as the 07-20 quote: the quote stands.
+    db.addTransaction({ at: '2026-07-20', ticker: 'USFUND', side: 'buy', quantity: 0.1, unitPrice: 120, fees: 0, note: '' });
+    expect(price()).toBe(123.43);
+    // The feed stopped on 07-20; September's statement carries a fresher valeur de part.
+    db.addTransaction({ at: '2026-09-18', ticker: 'USFUND', side: 'sell', quantity: 0.01, unitPrice: 126.5, fees: 0, note: 'frais' });
+    expect(price()).toBe(126.5);
+    // Free units recorded at 0 are not a price: neither the table nor the curve may value the line at 0.
+    db.addTransaction({ at: '2026-10-01', ticker: 'USFUND', side: 'buy', quantity: 1, unitPrice: 0, fees: 0, note: 'attribution gratuite' });
+    expect(price()).toBe(126.5);
+    const last = valueSeries(db.transactions(), db.snapshots(), new Set(['USFUND'])).at(-1)!;
+    expect(last.date).toBe('2026-09-18');
+    expect(last.total).toBeGreaterThan(0);
+  });
+
+  it('leaves internal rows out of net money in, not out of the positions', async () => {
+    const db = await seed();
+    const view = (): { invested: number; quantity: number; pru: number | null } => {
+      const txs = db.transactions();
+      const views = positionViews(db.instruments(), txs, db.snapshots());
+      const v = views.find((x) => x.ticker === 'USFUND')!;
+      return { invested: accountViews(db.accounts(), views, txs).find((a) => a.id === 'per')!.invested, quantity: v.quantity, pru: v.pru };
+    };
+    const before = view();
+    // Flag the relevé's two management fees and its arbitrage sell, then add a reinvested coupon.
+    for (const t of db.transactions().filter((x) => x.ticker === 'USFUND' && x.side === 'sell')) {
+      db.updateTransaction({ ...t, internal: true });
+    }
+    const flagged = view();
+    // Net money in is now the versements alone: every buy of the relevé.
+    const versements = USFUND.reduce((n, [, side, q, p]) => n + (side === 'buy' ? q * p : 0), 0);
+    expect(flagged.invested).toBeCloseTo(versements, 5);
+    expect(flagged.quantity).toBe(before.quantity);
+    expect(flagged.pru).toBe(before.pru);
+
+    db.addTransaction({ at: '2026-07-10', ticker: 'USFUND', side: 'buy', quantity: 0.05, unitPrice: 124, fees: 0, note: 'coupon réinvesti', internal: true });
+    expect(view().invested).toBeCloseTo(versements, 5);
+    expect(view().quantity).toBeCloseTo(before.quantity + 0.05, 5);
+    expect(investedSeries(db.transactions(), ['2026-07-20'], new Set(['USFUND']))[0]!.total).toBeCloseTo(versements, 5);
   });
 
   it('derives net money in from the ledger — arbitrages net out, fees do not', async () => {

@@ -635,12 +635,13 @@ describe('Portfolio screen', () => {
     type(f.getByLabelText('Prix unitaire (€)'), '1 234,5');
     type(f.getByLabelText('Frais (€)'), '0,99');
     type(f.getByLabelText('Note (facultatif)'), 'test');
+    fireEvent.click(f.getByLabelText(/Opération interne/));
     fireEvent.click(f.getByText('Ajouter la transaction'));
     await waitFor(() => expect(posts(calls)).toHaveLength(1));
     const p = posts(calls)[0]!;
     expect(p.path).toBe('/ui/runner/portfolio/tx');
     expect((p.init!.headers as Record<string, string>)['X-SB-Action']).toBe('1');
-    expect(body(p)).toEqual({ at: '2026-07-20', ticker: 'AI', side: 'buy', quantity: 2.5, unitPrice: 1234.5, fees: 0.99, note: 'test' });
+    expect(body(p)).toEqual({ at: '2026-07-20', ticker: 'AI', side: 'buy', quantity: 2.5, unitPrice: 1234.5, fees: 0.99, note: 'test', internal: true });
     await waitFor(() => expect(calls.filter((c) => c.path === '/ui/runner/portfolio.json').length).toBeGreaterThan(1));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
@@ -691,7 +692,7 @@ describe('Portfolio screen', () => {
     fireEvent.click(within(await confirmDialog()).getByText('Modifier'));
     await waitFor(() => expect(posts(calls)).toHaveLength(1));
     expect(posts(calls)[0]!.path).toBe('/ui/runner/portfolio/tx/2');
-    expect(body(posts(calls)[0]!)).toEqual({ at: '2026-07-02', ticker: 'FCPR', side: 'buy', quantity: 12, unitPrice: 100, fees: 1.5, note: '' });
+    expect(body(posts(calls)[0]!)).toEqual({ at: '2026-07-02', ticker: 'FCPR', side: 'buy', quantity: 12, unitPrice: 100, fees: 1.5, note: '', internal: false });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull()); // confirmation and form both gone
   });
 

@@ -8,8 +8,8 @@ import { fetchYahooClose } from '../yahoo.js';
  * close for every instrument carrying a yahoo_symbol and upserts it into `snapshots`, so
  * the dashboard's Last price / Value / P&L stay populated between audit runs and the
  * daily audit agent starts from pre-collected quotes (portfolio.json's `quote` field).
- * Yahoo sometimes 403s the server IP — the audit agent remains the fallback collector,
- * and an all-fail run reports ok:false so the scheduler's alerting notices a block.
+ * It is the only writer of `snapshots`. Yahoo sometimes 403s the server IP: quotes then keep
+ * their last date, and an all-fail run reports ok:false so the scheduler's alerting notices a block.
  *
  * Snapshot date = the close bar's own trading date (asOf), not "today": weekend runs
  * idempotently overwrite Friday's row instead of minting flat weekend chart points.

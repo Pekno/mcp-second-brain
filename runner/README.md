@@ -124,9 +124,12 @@ identical. The x axis is built from ledger dates as well as snapshot dates (a tr
 unit price of its own day), so the curve starts at the first operation rather than at the day quote
 polling began. An
 account stores no apports figure: net money in is derived from its own ledger (Σ buys − Σ sells,
-so an arbitrage nets to zero, a versement is buys only, management fees and withdrawals are sells
-only). Nothing to refresh, nothing to go stale — and it reads slightly below the provider's
-headline apports, by exactly the fees taken since inception, which is the honest number.
+so a versement is buys, a withdrawal is sells, an arbitrage nets to zero). Nothing to refresh,
+nothing to go stale. A row where no money crossed the envelope — a management fee taken in units, a
+reinvested coupon or dividend, an arbitrage leg — is flagged **`internal`**: it still moves quantity
+and PRU, but not net money in. With those rows flagged, net money in is the provider's own
+"versements" figure and the account P&L bears the fees; left unflagged, a fee reads as a withdrawal
+and a coupon as a deposit.
 
 The same fund held in two envelopes is **two instruments** — distinct tickers (`PEA:PSP5`,
 `AV:PSP5`), same ISIN and same `yahoo_symbol`, one account each. They genuinely are two positions
@@ -153,7 +156,12 @@ Pricing an unlisted line, in three steps that degrade one into the next:
 3. **The ledger** for what is genuinely unquotable — an FCPR whose NAV the manager sets quarterly and
    no data source carries (`FR0000000002` is on neither Yahoo nor Boursorama). The line takes the
    unit price of its own most recent operation, tagged `source: 'ledger'` and dated, so a frozen
-   price reads as frozen. A real snapshot always wins over it.
+   price reads as frozen.
+
+Between a stored quote and a ledger operation the most recent date wins (the quote on the same
+day), so a line whose feed stops is taken over by its next operation. A line with no `yahoo_symbol`
+ignores stored quotes altogether: clear the symbol of a line whose feed has gone stale and it is
+valued off its ledger.
 The prompt's continuity step reads previous reports from `/state/invest/reports/`. The job
 runs **dormant** until at least one position is held. The DB also persists every job's run
 history + produced notes (it replaced `jobs.json`, which is imported once on first boot).
@@ -169,8 +177,9 @@ included) into the `snapshots` table, so the dashboard's Last price / Value / P&
 value chart stay current between audit runs — and the audit agent reads them pre-collected
 from `portfolio.json`. Snapshots are stamped with the close's own trading date, so weekend
 runs just rewrite Friday's row. Dormant while no instrument has a symbol; if Yahoo blocks
-the container IP the run fails (alert after 3 in a row) and the audit agent remains the
-fallback collector.
+the container IP the run fails (alert after 3 in a row) and prices keep their last date. The
+poller is the only writer of `snapshots`: the audit's own quotes serve its report and are not
+stored.
 
 ## Job #5: reel stills (manual only)
 

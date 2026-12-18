@@ -26,11 +26,12 @@ function runnerOf(ctx: ServerContext): RunnerAdapter | null {
 const LEDGER_CONVENTIONS = [
   'The ledger (buy/sell rows) is the source of truth: positions and PRU are derived from it. Double-check numbers with the user before writing.',
   'Instruments are filed under accounts (envelopes: PEA, CTO, AV, PER…) so each one tracks its own value, net invested and P&L.',
-  'An account stores no apports figure: net invested = Σ buys − Σ sells over its ledger (an arbitrage nets to zero, a versement is buys only, fees/withdrawals sells only). It reads slightly below a provider\'s headline apports by the fees taken since inception.',
-  'Account P&L (value − net invested, fees included) and the sum of its lines\' latent P&L answer different questions; a gap is expected.',
+  'An account stores no apports figure: net invested = Σ buys − Σ sells over its ledger (a versement is buys, a withdrawal is sells, an arbitrage nets to zero).',
+  'Set `internal: true` on a row where no money crossed the envelope: a management fee taken in units (a sell), a reinvested coupon or dividend (a buy), an arbitrage leg. It still moves quantity and PRU but not net invested. With those rows flagged, net invested equals the provider\'s "versements" figure — check it against the statement after an import. Unflagged, a fee reads as a withdrawal and a coupon as a deposit.',
+  'Account P&L (value − net invested, so it bears the fees) and the sum of its lines\' latent P&L answer different questions; a gap is expected.',
   'managed: true = gestion pilotée: the allocation is not the user\'s, so do not advise line-by-line arbitrages they cannot execute. It changes nothing in how positions/PRU are derived.',
   'The same fund in two envelopes = two tickers (e.g. PEA:PSP5 / AV:PSP5).',
-  'Quotes degrade in three steps: Yahoo ISIN search, then Boursorama (Morningstar 0P…F symbol), then the unit price of the line\'s latest ledger row (source: ledger). A line registered with an empty yahoo_symbol is valued off its ledger rows.',
+  'Quotes degrade in three steps: Yahoo ISIN search, then Boursorama (Morningstar 0P…F symbol), then the unit price of the line\'s latest ledger row (source: ledger). Between a stored quote and a ledger row the most recent date wins. A line registered with an empty yahoo_symbol is valued off its ledger rows alone: clear the symbol of a line whose feed has gone stale.',
   'lookup_instrument resolves an ISIN to listings (Euronext Paris first); pass the chosen symbol as yahoo_symbol to upsert_instrument. An empty result means no source carries it.',
   'upsert_instrument is a partial update (omitted fields keep their value) except watch_note, which replaces the stored note wholesale: read it back here and resend it whole.',
   'record_transaction with a `transactions` array is all-or-nothing. The runner rejects unknown instruments and sells exceeding the held quantity. Mistakes are fixed with edit_transaction (confirm: true), never deleted.',
@@ -47,6 +48,10 @@ const txShape = {
   unit_price: z.number().nonnegative().describe('Price per unit actually paid/received'),
   fees: z.number().nonnegative().default(0),
   note: z.string().default('').describe('Free-form context, e.g. "DCA July"'),
+  internal: z
+    .boolean()
+    .optional()
+    .describe('true = no money crossed the envelope (fee taken in units, reinvested coupon, arbitrage leg). Omitted: false on a new row, unchanged on an edit'),
 };
 
 const toTx = (args: Record<string, unknown>): RunnerTransaction => ({
@@ -57,6 +62,7 @@ const toTx = (args: Record<string, unknown>): RunnerTransaction => ({
   unitPrice: Number(args.unit_price),
   fees: (args.fees as number | undefined) ?? 0,
   note: String(args.note ?? ''),
+  ...(args.internal !== undefined && { internal: args.internal === true }),
 });
 
 export const getPortfolioTool: ToolFactory = (ctx: ServerContext): ToolDef => ({
@@ -143,7 +149,8 @@ export const editTransactionTool: ToolFactory = (ctx: ServerContext): ToolDef =>
   config: {
     title: 'Edit portfolio transaction (runner)',
     description:
-      'Rewrite an existing ledger row in place (all fields, not a patch). Requires `confirm: true`. ' +
+      'Rewrite an existing ledger row in place (all fields, not a patch — only `internal` keeps its ' +
+      'value when omitted). Requires `confirm: true`. ' +
       'Row ids come from get_portfolio `transactions`.',
     inputSchema: {
       id: z.number().int().positive().describe('Ledger row id to rewrite'),

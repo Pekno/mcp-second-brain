@@ -282,6 +282,8 @@ export function buildDashboard(
     unitPrice: z.coerce.number().nonnegative(),
     fees: z.coerce.number().nonnegative().default(0),
     note: z.string().default(''),
+    /** No money crossed the envelope (fee taken in units, reinvested coupon, arbitrage leg). */
+    internal: z.boolean().optional(),
   });
 
   // Shared add/edit checks; excludeId keeps an edited sell from counting itself as held.
@@ -347,7 +349,10 @@ export function buildDashboard(
       res.status(400).json({ error: err });
       return;
     }
-    if (!db.updateTransaction({ id, ...parsed.data })) {
+    // An edit rewrites the whole row; `internal` alone is kept when omitted, so a caller fixing a
+    // price cannot drop the flag by not resending it.
+    const internal = parsed.data.internal ?? db.transactions().find((t) => t.id === id)?.internal;
+    if (!db.updateTransaction({ id, ...parsed.data, internal })) {
       res.status(404).json({ error: `Transaction #${id} not found.` });
       return;
     }

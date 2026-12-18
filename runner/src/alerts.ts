@@ -62,7 +62,7 @@ const DIAGNOSES: Array<[RegExp, string]> = [
   ],
   [
     /quotes failed/i,
-    'Yahoo is refusing quotes (often a temporary IP block) — the audit agent stays the fallback source.',
+    'Yahoo is refusing quotes (often a temporary IP block) — prices keep their last date until it lifts.',
   ],
   [
     /produced no reports\//i,

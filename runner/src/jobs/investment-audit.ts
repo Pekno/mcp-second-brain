@@ -6,7 +6,7 @@ import { BrainToolError, openBrain } from '../brain-client.js';
 import type { ClaudeAuth, RunClaudeOptions } from '../claude.js';
 import { notify } from '../scheduler.js';
 import { composePortfolioJson } from '../portfolio.js';
-import type { RunnerDb, Snapshot } from '../db.js';
+import type { RunnerDb } from '../db.js';
 import type { VaultClient } from '../vault.js';
 import type { RunnerConfig } from '../config.js';
 import { log } from '../log.js';
@@ -16,33 +16,12 @@ import { log } from '../log.js';
  * day's facts itself (WebSearch/WebFetch ride Anthropic's infra, so Yahoo/Reddit don't
  * 403 the container IP), analyzes them against the portfolio derived from the runner DB,
  * and writes data/ + reports/ into a work dir on the state volume (past reports feed the
- * prompt's continuity step). The report lands in the vault through the brain's `create_note`; each
- * "ok" quote is snapshotted into the DB for the dashboard's value-over-time chart.
+ * prompt's continuity step). The report lands in the vault through the brain's `create_note`.
+ *
+ * The quotes in its data JSON serve the report only and are never stored: most are copies of the
+ * quote it was handed, and storing a copy under today's date kept a stale price looking fresh for
+ * good, ahead of the valeur de part the ledger carries. Only the quotes job writes `snapshots`.
  */
-
-/** Quote entries of the day's data JSON that are snapshot-worthy (sourced, priced). */
-export function snapshotsFromData(raw: string, date: string): Snapshot[] {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return [];
-  }
-  const quotes = (parsed as { quotes?: Record<string, unknown> }).quotes ?? {};
-  const snapshots: Snapshot[] = [];
-  for (const [ticker, q] of Object.entries(quotes)) {
-    const quote = q as { price?: unknown; currency?: unknown; source?: unknown; status?: unknown };
-    if (typeof quote.price !== 'number' || quote.status === 'indisponible') continue;
-    snapshots.push({
-      date,
-      ticker,
-      price: quote.price,
-      currency: typeof quote.currency === 'string' ? quote.currency : 'EUR',
-      source: typeof quote.source === 'string' ? quote.source : '',
-    });
-  }
-  return snapshots;
-}
 
 /** Section 1 of a report (Resume executif, <=5 lines) — heads the web app's Portfolio screen; its line 1 is the next best action. */
 export function summaryFromReport(report: string): string {
@@ -140,13 +119,6 @@ export function investmentAuditJob(
       await runClaude(prompt, cfg, auth, 1_800_000, auditClaudeOptions(workDir, brainMcp));
 
       const today = now.toISOString().slice(0, 10);
-      const dataRaw = await fs
-        .readFile(path.join(workDir, 'data', `${today}.json`), 'utf8')
-        .catch(() => '');
-      const snapshots = snapshotsFromData(dataRaw, today);
-      for (const s of snapshots) db.upsertSnapshot(s);
-      log.info('quotes snapshotted', { count: snapshots.length });
-
       let report: string;
       try {
         report = await fs.readFile(path.join(workDir, 'reports', `${today}.md`), 'utf8');

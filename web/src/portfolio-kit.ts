@@ -63,6 +63,8 @@ export interface PfTx {
   unitPrice: number;
   fees: number;
   note: string;
+  /** No money crossed the envelope (fee taken in units, reinvested coupon, arbitrage leg). */
+  internal?: boolean;
 }
 /** `GET /portfolio.json` (the part the screen reads). */
 export interface PfJson {

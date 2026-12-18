@@ -191,7 +191,7 @@ export function Ledger({ txs, onEdit }: { txs: PfTx[]; onEdit: (t: PfTx) => void
                 <td className={num}>{qty(t.quantity)}</td>
                 <td className={num}>{eur(t.unitPrice)}</td>
                 <td className={num}>{t.fees ? eur(t.fees) : '—'}</td>
-                <td className={`${td} text-muted`}>{t.note}</td>
+                <td className={`${td} text-muted`}>{t.internal && <span className="mr-1.5 rounded border border-border px-1 text-[11px]">interne</span>}{t.note}</td>
                 <td className={td}><EditButton label={`Modifier la transaction ${t.id}`} onClick={() => onEdit(t)} /></td>
               </tr>
             ))}
