@@ -4,6 +4,7 @@ import {
   isMediaReadable,
   isReadable,
   isRelatable,
+  isSchedulable,
   isSearchable,
   isTaggable,
   isWritable,
@@ -25,6 +26,7 @@ const CAPABILITIES: Array<[string, (a: Adapter) => boolean]> = [
   ['tag', isTaggable],
   ['relations', isRelatable],
   ['agenda', isAgendable],
+  ['schedule', isSchedulable],
   ['media', isMediaReadable],
 ];
 

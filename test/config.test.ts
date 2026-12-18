@@ -28,6 +28,13 @@ describe('loadConfig', () => {
     expect(() => load('nope')).toThrow(/DIGEST_SUMMARY/);
   });
 
+  it('gcal is available only with the OAuth client id, secret and refresh token', () => {
+    const gcal = (env: Record<string, string>) => loadConfig(env as NodeJS.ProcessEnv).available.gcal;
+    expect(gcal({})).toBe(false);
+    expect(gcal({ GCAL_CLIENT_ID: 'id', GCAL_CLIENT_SECRET: 's' })).toBe(false);
+    expect(gcal({ GCAL_CLIENT_ID: 'id', GCAL_CLIENT_SECRET: 's', GCAL_REFRESH_TOKEN: 'r' })).toBe(true);
+  });
+
   it('requires OAuth for http transport', () => {
     expect(() => loadConfig({ MCP_TRANSPORT: 'http' } as NodeJS.ProcessEnv)).toThrow(
       /OAUTH_ISSUER/,

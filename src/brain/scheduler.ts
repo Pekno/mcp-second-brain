@@ -86,7 +86,8 @@ export async function sendDigest(
   // Delayed per-item pushes for today's timed items still ahead of us (ntfy needs >10s lead;
   // anything already past was covered by the morning summary — the digest or the briefing).
   const now = new Date(ctx.now());
-  for (const item of sendable.filter((i) => i.daysUntil === 0 && i.time)) {
+  // Not for calendar events: Google already notifies its own.
+  for (const item of sendable.filter((i) => i.daysUntil === 0 && i.time && i.kind !== 'event')) {
     const [h = 0, m = 0] = item.time!.split(':').map(Number);
     const at = new Date(now);
     at.setHours(h, m, 0, 0);

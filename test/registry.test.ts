@@ -49,6 +49,13 @@ describe('AdapterRegistry', () => {
     expect(ids).toEqual(['readwise']);
   });
 
+  it('schedulable() returns only adapters that can create events', () => {
+    const r = new AdapterRegistry();
+    r.register(plainAdapter);
+    r.register({ id: 'cal', healthcheck: async () => ({ ok: true }), createEvent: async () => undefined } as Adapter);
+    expect(r.schedulable().map((a) => a.id)).toEqual(['cal']);
+  });
+
   it('routeSchemaFor exposes the adapter route schema', () => {
     const r = new AdapterRegistry();
     r.register(new FakeReadwiseAdapter());

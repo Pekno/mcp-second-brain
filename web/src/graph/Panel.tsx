@@ -57,7 +57,7 @@ function AgendaList({ items, model, onSelect }: { items: AgendaItem[]; model: Gr
       {items.map((it, i) => {
         const slug = it.domain[0];
         const target = slug && model.topicSlug[slug] ? model.topicSlug[slug] : null;
-        const label = ['due', 'remind', 'review'].includes(it.kind) ? it.text : `${it.text} — ${it.title}`;
+        const label = ['due', 'remind', 'review', 'event'].includes(it.kind) ? it.text : `${it.text} — ${it.title}`;
         const when = (it.daysUntil < 0 ? `J+${-it.daysUntil}` : it.daysUntil === 0 ? 'aujourd’hui' : `dans ${it.daysUntil} j`) + (it.time ? ` · ${it.time}` : '');
         const external = model.byId[`adapter:${it.source}`]?.external ?? true;
         return (

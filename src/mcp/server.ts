@@ -6,6 +6,7 @@ import { ObsidianAdapter } from '../brain/adapters/obsidian.js';
 import { PaperlessAdapter } from '../brain/adapters/paperless.js';
 import { GitHubAdapter } from '../brain/adapters/github.js';
 import { ImmichAdapter } from '../brain/adapters/immich.js';
+import { GcalAdapter } from '../brain/adapters/gcal.js';
 import { RunnerAdapter } from '../brain/adapters/runner.js';
 import { TopicStore } from '../brain/taxonomy/store.js';
 import { isoNow, type ServerContext } from '../brain/context.js';
@@ -73,6 +74,16 @@ export function buildContext(loaded: LoadedConfig): ServerContext {
         baseUrl: config.IMMICH_API_URL!,
         apiKey: config.IMMICH_API_KEY!,
         publicUrl: config.IMMICH_PUBLIC_URL,
+      }),
+    );
+  }
+  if (available.gcal) {
+    registry.register(
+      new GcalAdapter({
+        clientId: config.GCAL_CLIENT_ID!,
+        clientSecret: config.GCAL_CLIENT_SECRET!,
+        refreshToken: config.GCAL_REFRESH_TOKEN!,
+        now: isoNow,
       }),
     );
   }

@@ -346,6 +346,19 @@ export async function createReminder(
   if (!topic) {
     throw new BrainError('unknown_topic', slug ? `Unknown topic '${slug}'` : 'Provide note_path or topic');
   }
+  // One home per item: a standalone reminder is an appointment, so it lives in the calendar this
+  // topic routes, when there is one and sensitivity lets it leave the box (invariant #3).
+  for (const cal of ctx.registry.schedulable()) {
+    const route = topic.sources[cal.id];
+    if (route === undefined || externalBlocked(ctx, cal, [slug])) continue;
+    const made = await cal.createEvent(route, {
+      text: redact(text),
+      date,
+      time: args.time,
+      description: `Second Brain · ${slug}`,
+    });
+    if (made) return { uri: made.uri, date, source: cal.id, created: made.created };
+  }
   const folder = ctx.store.folderForTopic(slug) ?? slug;
   const safeTitle = text.replace(/[\\/:*?"<>|]/g, '-').trim();
   const path = guardPath(ctx, `${folder}/${safeTitle}.md`);

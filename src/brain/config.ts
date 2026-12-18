@@ -44,6 +44,11 @@ const schema = z.object({
   IMMICH_API_KEY: z.string().optional(),
   IMMICH_PUBLIC_URL: z.string().url().optional(),
 
+  // google calendar — your own OAuth client + a refresh token granted once by the calendar's owner
+  GCAL_CLIENT_ID: z.string().optional(),
+  GCAL_CLIENT_SECRET: z.string().optional(),
+  GCAL_REFRESH_TOKEN: z.string().optional(),
+
   // daily digest — POST a factual agenda digest to a ntfy topic every day at DIGEST_TIME
   // (container-local time). The scheduler is a no-op unless NTFY_URL is set.
   NTFY_URL: z.string().url().optional(), // full topic URL, e.g. https://ntfy.example.com/brain
@@ -89,6 +94,7 @@ export interface AdapterAvailability {
   paperless: boolean;
   github: boolean;
   immich: boolean;
+  gcal: boolean;
   runner: boolean;
 }
 
@@ -126,6 +132,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): LoadedConfig {
     paperless: Boolean(config.PAPERLESS_URL && config.PAPERLESS_TOKEN),
     github: Boolean(config.GITHUB_PAT && config.GITHUB_OWNER),
     immich: Boolean(config.IMMICH_API_URL && config.IMMICH_API_KEY),
+    gcal: Boolean(config.GCAL_CLIENT_ID && config.GCAL_CLIENT_SECRET && config.GCAL_REFRESH_TOKEN),
     runner: Boolean(config.RUNNER_URL),
   };
 

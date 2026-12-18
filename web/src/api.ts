@@ -10,7 +10,7 @@ export interface Me {
 export interface AgendaItem {
   title: string;
   text: string;
-  kind: 'due' | 'remind' | 'task' | 'review' | 'milestone';
+  kind: 'due' | 'remind' | 'task' | 'review' | 'milestone' | 'event';
   date: string;
   time?: string;
   uri: string;

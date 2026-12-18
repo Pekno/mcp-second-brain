@@ -111,7 +111,7 @@ export async function collectAgenda(
 export function formatDigest(items: AgendaItem[]): string {
   if (items.length === 0) return '';
   const line = (i: AgendaItem): string => {
-    const label = i.kind === 'due' || i.kind === 'remind' || i.kind === 'review' ? i.text : `${i.text} — ${i.title}`;
+    const label = i.kind === 'due' || i.kind === 'remind' || i.kind === 'review' || i.kind === 'event' ? i.text : `${i.text} — ${i.title}`;
     return `• ${label}${i.time ? ` à ${i.time}` : ''}${i.kind === 'remind' ? ' (rappel)' : i.kind === 'review' ? ' (à relire)' : ''} [${i.uri}]`;
   };
   const overdue = items.filter((i) => i.daysUntil < 0);

@@ -24,6 +24,7 @@ then **opts into capabilities** by implementing their interfaces:
 | Write notes | `Writable` | `createNote`, `updateNote`, `appendNote`, `moveNote`, `deleteNote`, `exists` + `routeSchema` | write tools, scaffolding |
 | Create tags | `Taggable` | `ensureTag` | topic scaffolding |
 | Relations | `Relatable` | `relations(ref, limit)` | `get_related` |
+| Schedule | `Schedulable` | `createEvent(route, event)` — create one dated event where the topic's route points (`undefined` = no place to write; idempotent) | `create_reminder` (standalone, non-`high` topic) |
 | Agenda | `Agendable` | `agenda(scopes)` — dated items (deadlines, milestones) in the source's own terms | `get_agenda`, `daily_briefing` prompt, ntfy digest scheduler |
 
 Most new "API tools like GitHub" are **gather** sources, so they implement **`Searchable`** and that's

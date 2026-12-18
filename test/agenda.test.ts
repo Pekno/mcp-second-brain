@@ -15,8 +15,10 @@ import type {
   AgendaEntry,
   AgendaScope,
   NoteContent,
+  NewEvent,
   NoteRef,
   Readable,
+  Schedulable,
   Writable,
 } from '../src/brain/adapters/types.js';
 
@@ -599,6 +601,115 @@ describe('agenda tools', () => {
     const agenda = await getAgenda(ctx).handler({ days: 30 });
     const out = agenda.structuredContent as { upcoming: AgendaItem[] };
     expect(out.upcoming).toEqual([]);
+  });
+});
+
+/** Fake calendar: records what it was asked to create. */
+class FakeCalendar implements Schedulable {
+  readonly id = 'cal';
+  readonly external = true;
+  readonly routeSchema = z.object({ calendars: z.array(z.string()).default([]) }).strict();
+  seen: Array<{ route: unknown; event: NewEvent }> = [];
+  constructor(private result: { uri: string; created: boolean } | null = { uri: 'https://g/1', created: true }) {}
+  async healthcheck() {
+    return { ok: true };
+  }
+  async createEvent(route: unknown, event: NewEvent) {
+    this.seen.push({ route, event });
+    return this.result ?? undefined;
+  }
+}
+
+describe('create_reminder with a Schedulable source', () => {
+  function build(cal: FakeCalendar) {
+    const obs = new FakeObsidian();
+    const registry = new AdapterRegistry();
+    registry.register(obs);
+    registry.register(cal);
+    const store = new TopicStore(':memory:', registry);
+    const { config } = loadConfig({ DATA_DIR: './data' } as NodeJS.ProcessEnv);
+    const ctx: ServerContext = { config, registry, store, now: () => NOW };
+    const sources = { obsidian: { folder: 'Sante' }, cal: { calendars: ['a@x.com'] } };
+    store.createTopic({ slug: 'sante', label: 'Santé', tags: ['sante'], sources }, NOW);
+    return { ctx, obs, store };
+  }
+
+  it('creates the event in the calendar and writes nothing to the vault', async () => {
+    const cal = new FakeCalendar();
+    const { ctx, obs } = build(cal);
+    const res = await createReminder(ctx).handler({ text: 'Dentiste', date: '2026-07-15', time: '14:30', topic: 'sante' });
+    expect(res.structuredContent).toEqual({ uri: 'https://g/1', date: '2026-07-15', source: 'cal', created: true });
+    expect(cal.seen[0]).toMatchObject({
+      route: { calendars: ['a@x.com'] },
+      event: { text: 'Dentiste', date: '2026-07-15', time: '14:30', description: 'Second Brain · sante' },
+    });
+    expect(obs.notes.size).toBe(0);
+  });
+
+  it('redacts a secret in the text before the adapter sees it', async () => {
+    const cal = new FakeCalendar();
+    const { ctx } = build(cal);
+    await createReminder(ctx).handler({ text: 'RDV ghp_012345678901234567890123456789012345x', date: '2026-07-15', topic: 'sante' });
+    expect(cal.seen[0]?.event.text).toContain('[REDACTED:github_token]');
+  });
+
+  it('keeps note_path in the vault as a task line, without calling the calendar', async () => {
+    const cal = new FakeCalendar();
+    const { ctx, obs } = build(cal);
+    obs.notes.set('Sante/Dents.md', '---\ndomain:\n  - sante\n---\n\nx');
+    await createReminder(ctx).handler({ text: 'RDV', date: '2026-07-15', note_path: 'Sante/Dents.md', topic: 'sante' });
+    expect(obs.notes.get('Sante/Dents.md')).toContain('- [ ] RDV 📅 2026-07-15');
+    expect(cal.seen).toEqual([]);
+  });
+
+  it('falls back to the vault when the adapter has no place to write', async () => {
+    const cal = new FakeCalendar(null);
+    const { ctx, obs } = build(cal);
+    const res = await createReminder(ctx).handler({ text: 'Mutuelle', date: '2026-07-20', topic: 'sante' });
+    expect((res.structuredContent as { path: string }).path).toBe('Sante/Mutuelle.md');
+    expect(obs.notes.has('Sante/Mutuelle.md')).toBe(true);
+  });
+
+  it('never calls an external calendar for a high topic (own or inherited): the vault note is written', async () => {
+    const cal = new FakeCalendar();
+    const { ctx, obs, store } = build(cal);
+    // both route the calendar, so only the sensitivity gate keeps them out of it
+    store.createTopic({ slug: 'secret', label: 'S', sensitivity: 'high', sources: { obsidian: { folder: 'Secret' }, cal: { calendars: ['a@x.com'] } } }, NOW);
+    store.createTopic({ slug: 'secret/sub', label: 'Sub', sources: { obsidian: { folder: 'Secret/Sub' }, cal: { calendars: ['a@x.com'] } } }, NOW);
+    for (const topic of ['secret', 'secret/sub']) {
+      const res = await createReminder(ctx).handler({ text: `RDV ${topic.length}`, date: '2026-07-20', topic });
+      expect(res.isError).toBeFalsy();
+      expect((res.structuredContent as { path?: string }).path).toBeTruthy();
+    }
+    expect(cal.seen).toEqual([]);
+    expect(obs.notes.size).toBe(2);
+  });
+});
+
+describe('calendar events in the agenda', () => {
+  const ev = (over: Partial<AgendaItem>): AgendaItem => ({
+    ...entry({ kind: 'event', title: 'Dentiste', text: 'Dentiste', uri: 'https://g/2', time: '14:30' }),
+    source: 'cal',
+    daysUntil: 0,
+    high: false,
+    ...over,
+  });
+
+  it('formatDigest prints an event by its text alone', () => {
+    expect(formatDigest([ev({})])).toContain('• Dentiste à 14:30 [https://g/2]');
+  });
+
+  it('sendDigest sends no delayed push for a timed event', async () => {
+    const cal = new FakeAgendable('cal', true, [entry({ kind: 'event', text: 'Dentiste', time: '23:59', uri: 'https://g/2' })]);
+    const { ctx } = ctxWith([cal]);
+    ctx.config = { ...ctx.config, NTFY_URL: 'https://ntfy.example.com/brain' };
+    const titles: Array<string | undefined> = [];
+    const fetchImpl: FetchLike = async (_url, init) => {
+      titles.push(((init?.headers ?? {}) as Record<string, string>).Title);
+      return new Response('', { status: 200 });
+    };
+    expect(await sendDigest(ctx, fetchImpl)).toBe(true);
+    expect(titles).toEqual([`Agenda du ${TODAY}`]);
   });
 });
 
