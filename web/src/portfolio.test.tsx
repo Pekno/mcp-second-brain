@@ -441,6 +441,26 @@ describe('Portfolio screen', () => {
     expect(screen.queryByLabelText('Piste suivante')).toBeNull();
   });
 
+  it('a long thesis or entry condition is cut to 4 lines until "Lire la suite"; short ones have no toggle', async () => {
+    stub();
+    const { unmount } = renderScreen();
+    await screen.findByText(/Émergents décotés/);
+    expect(screen.queryByRole('button', { name: 'Lire la suite' })).toBeNull();
+    unmount();
+    const thesis = 'Une thèse longue. '.repeat(12).trim();
+    stub(withPf({ positions: pf.positions.map((p) => (p.ticker === 'WSEM' ? { ...p, watch_note: { ...p.watch_note!, thesis } } : p)) }));
+    renderScreen();
+    const text = (await screen.findByText(thesis)).closest('p')!;
+    const entry = screen.getByText('sous 19 €').closest('p')!;
+    expect(text.className).toMatch(/line-clamp-4/);
+    const more = screen.getByRole('button', { name: 'Lire la suite' });
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(more);
+    expect(text.className).not.toMatch(/line-clamp/);
+    expect(entry.className).not.toMatch(/line-clamp/); // one toggle opens both texts
+    expect(screen.getByRole('button', { name: 'Réduire' }).getAttribute('aria-expanded')).toBe('true');
+  });
+
   it('an overdue piste under watch says so', async () => {
     stub(withPf({ positions: pf.positions.map((p) => (p.ticker === 'WSEM' ? { ...p, watch_note: { ...p.watch_note!, review_by: '2026-07-10' } } : p)) }));
     renderScreen();
