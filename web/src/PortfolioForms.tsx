@@ -99,6 +99,7 @@ export function TxForm({ instruments, accounts, editing, onDone, onCancel }: { i
   const [price, setPrice] = useState('');
   const [fees, setFees] = useState('');
   const [note, setNote] = useState('');
+  const [internal, setInternal] = useState(false);
   const [hint, setHint] = useState('');
   const [pending, setPending] = useState<Record<string, unknown> | null>(null);
   const auto = useRef('');
@@ -114,6 +115,7 @@ export function TxForm({ instruments, accounts, editing, onDone, onCancel }: { i
     setPrice(num(editing.unitPrice));
     setFees(editing.fees ? num(editing.fees) : '');
     setNote(editing.note);
+    setInternal(editing.internal === true);
     w.setError(null);
   }, [editing]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -143,6 +145,7 @@ export function TxForm({ instruments, accounts, editing, onDone, onCancel }: { i
     setPrice('');
     setFees('');
     setNote('');
+    setInternal(false);
     setHint('');
     auto.current = '';
     onCancel();
@@ -161,7 +164,7 @@ export function TxForm({ instruments, accounts, editing, onDone, onCancel }: { i
     if (q === null || q <= 0) return w.setError('Quantité invalide (nombre positif).');
     if (p === null || p < 0) return w.setError('Prix unitaire invalide.');
     if (f === null || f < 0) return w.setError('Frais invalides.');
-    const body = { at, ticker, side, quantity: q, unitPrice: p, fees: f, note };
+    const body = { at, ticker, side, quantity: q, unitPrice: p, fees: f, note, internal };
     w.setError(null);
     if (editing) setPending(body); // editing the ledger needs an explicit yes (invariant #4)
     else void send(body);
@@ -198,6 +201,10 @@ export function TxForm({ instruments, accounts, editing, onDone, onCancel }: { i
         <Field label="Frais (€)"><input inputMode="decimal" className={input} value={fees} onChange={(e) => setFees(e.target.value)} placeholder="0" /></Field>
       </div>
       <Field label="Note (facultatif)"><input className={input} value={note} onChange={(e) => setNote(e.target.value)} placeholder="ex : renforcement mensuel" /></Field>
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={internal} onChange={(e) => setInternal(e.target.checked)} />
+        Opération interne (frais de gestion, coupon réinvesti, arbitrage) : ne compte pas dans le versé net
+      </label>
       <Err message={w.error} />
       <div className="flex gap-2">
         <button type="submit" disabled={w.busy} className={btn}>{editing ? 'Enregistrer la modification' : 'Ajouter la transaction'}</button>

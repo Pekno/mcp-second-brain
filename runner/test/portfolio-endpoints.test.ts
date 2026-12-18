@@ -113,7 +113,7 @@ describe('portfolio endpoints', () => {
 
   it('GET /portfolio/view.json: full instrument rows, a series per envelope, summary and settings', async () => {
     db.upsertAccount({ id: 'av-life2', label: 'Insurer Life 2', kind: 'av', currency: 'EUR', managed: 1 });
-    db.upsertInstrument({ ticker: 'AVSPDR', name: 'SPDR Euro Agg', isin: '', yahooSymbol: '', bucket: '', role: '', watch: 0, account: 'av-life2' });
+    db.upsertInstrument({ ticker: 'AVSPDR', name: 'SPDR Euro Agg', isin: '', yahooSymbol: 'SYBA.DE', bucket: '', role: '', watch: 0, account: 'av-life2' });
     db.addTransaction({ at: '2026-07-02', ticker: 'AVSPDR', side: 'buy', quantity: 10, unitPrice: 100, fees: 0, note: '' });
     db.upsertSnapshot({ date: '2026-07-15', ticker: 'AVSPDR', price: 100, currency: 'EUR', source: 's' });
     db.upsertSnapshot({ date: '2026-07-16', ticker: 'AVSPDR', price: 105, currency: 'EUR', source: 's' });
@@ -259,6 +259,24 @@ describe('portfolio endpoints', () => {
     expect(back.status).toBe(200);
   });
 
+  it('an internal row keeps its flag through an edit that does not resend it', async () => {
+    // A management fee taken in units: a sell no money came out of.
+    const fee = { at: '2026-07-16', ticker: 'PSP5', side: 'sell', quantity: 1, unitPrice: 52 };
+    expect((await post('/portfolio/tx', { ...fee, internal: true })).status).toBe(200);
+    const row = (): { id: number; internal?: boolean; unitPrice: number } =>
+      db.transactions().find((t) => t.ticker === 'PSP5' && t.side === 'sell')!;
+    expect(row().internal).toBe(true);
+    const served = (await (await fetch(`${base}/portfolio.json`)).json()) as { transactions: Array<{ id: number; internal: boolean }> };
+    expect(served.transactions.find((t) => t.id === row().id)!.internal).toBe(true);
+
+    // A price fix that omits the flag must not turn the fee into a withdrawal.
+    expect((await post(`/portfolio/tx/${row().id}`, { ...fee, unitPrice: 53 })).status).toBe(200);
+    expect(row()).toMatchObject({ unitPrice: 53, internal: true });
+    // Sent explicitly, it is rewritten like any other field.
+    expect((await post(`/portfolio/tx/${row().id}`, { ...fee, internal: false })).status).toBe(200);
+    expect(row().internal).toBe(false);
+  });
+
   it('price lookup: last close at/before the date; snapshot fallback when Yahoo is blocked', async () => {
     // PSP5 chart has closes on 07-14 (50), 07-15 (51.5), 07-17 (99): a 07-16 tx gets 07-15's close.
     const yahoo = await fetch(`${base}/portfolio/price?ticker=PSP5&date=2026-07-16`);
@@ -354,8 +372,8 @@ describe('portfolio view series', () => {
     // Ids deliberately out of display order: series come back sorted by id, whatever the insert order.
     db.upsertAccount({ id: 'z-per', label: 'PER', kind: 'per', currency: 'EUR', managed: 1 });
     db.upsertAccount({ id: 'a-av', label: 'AV', kind: 'av', currency: 'EUR', managed: 1 });
-    db.upsertInstrument({ ticker: 'FUND1', name: 'Fund one', isin: '', yahooSymbol: '', bucket: '', role: '', watch: 0, account: 'z-per' });
-    db.upsertInstrument({ ticker: 'FUND2', name: 'Fund two', isin: '', yahooSymbol: '', bucket: '', role: '', watch: 0, account: 'a-av' });
+    db.upsertInstrument({ ticker: 'FUND1', name: 'Fund one', isin: '', yahooSymbol: 'FUND1.PA', bucket: '', role: '', watch: 0, account: 'z-per' });
+    db.upsertInstrument({ ticker: 'FUND2', name: 'Fund two', isin: '', yahooSymbol: 'FUND2.PA', bucket: '', role: '', watch: 0, account: 'a-av' });
     db.addTransaction({ at: '2026-07-01', ticker: 'FUND1', side: 'buy', quantity: 10, unitPrice: 100, fees: 0, note: '' });
     db.addTransaction({ at: '2026-07-01', ticker: 'FUND2', side: 'buy', quantity: 2, unitPrice: 50, fees: 0, note: '' });
     for (const [date, p1, p2] of [['2026-07-15', 101, 51], ['2026-07-16', 103, 49]] as const) {

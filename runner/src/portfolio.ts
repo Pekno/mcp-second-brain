@@ -15,9 +15,12 @@ export interface Position {
 
 /**
  * Money one ledger row moves into the envelope: a buy costs amount + fees, a sell returns amount − fees.
- * Fees are a cost on both sides, so they raise net money in either way.
+ * Fees are a cost on both sides, so they raise net money in either way. An `internal` row moves
+ * none: the units of a management fee, a reinvested coupon or an arbitrage leg never left or entered
+ * the envelope. Counting them made fees look like withdrawals and coupons like deposits.
  */
 export function cashIn(t: Transaction): number {
+  if (t.internal) return 0;
   const amount = t.quantity * t.unitPrice;
   return t.side === 'buy' ? amount + t.fees : -(amount - t.fees);
 }
@@ -86,7 +89,8 @@ export function valueSeries(
     at.set(ticker, price);
     events.set(date, at);
   };
-  for (const t of transactions) if (mine(t.ticker)) put(t.at, t.ticker, t.unitPrice);
+  // A zero unit price is units handed over for free (an attribution gratuite), not a valuation.
+  for (const t of transactions) if (mine(t.ticker) && t.unitPrice > 0) put(t.at, t.ticker, t.unitPrice);
   for (const s of snapshots) if (mine(s.ticker)) put(s.date, s.ticker, s.price);
 
   const price = new Map<string, number>();
@@ -122,11 +126,12 @@ export function investedSeries(
 /**
  * Latest known price per ticker — the "current quote" both views join against.
  *
- * A line no quote source covers (an unlisted FCPR, private equity, an exotic UC) falls back to the
- * unit price of its own most recent ledger operation: on a provider statement that price IS the
- * valeur de part of that day, which is the only valuation such a fund has. Tagged `source: 'ledger'`
- * and dated that operation, so a stale one shows as stale instead of passing for a quote. A real
- * snapshot always wins, whatever their dates — the fallback fills a hole, it never competes.
+ * The most recent dated price wins, a stored quote or the unit price of a ledger operation: on a
+ * provider statement that price IS the valeur de part of that day. So a line no quote source covers
+ * (an unlisted FCPR, private equity, an exotic UC) is valued off its last operation, and a quoted
+ * line whose feed stops is taken over by its next operation instead of staying frozen. Same rule as
+ * `valueSeries`, quote first on the same day. A ledger price is tagged `source: 'ledger'` and dated
+ * its operation, so a stale one shows as stale instead of passing for a quote.
  */
 function latestByTicker(snapshots: Snapshot[], transactions: Transaction[] = []): Map<string, Snapshot> {
   const latest = new Map<string, Snapshot>();
@@ -136,7 +141,8 @@ function latestByTicker(snapshots: Snapshot[], transactions: Transaction[] = [])
   }
   const fromLedger = new Map<string, Snapshot>();
   for (const t of transactions) {
-    if (latest.has(t.ticker)) continue; // quoted line — the ledger has nothing to add
+    if (t.unitPrice <= 0) continue; // free units (attribution gratuite) carry no valuation
+    if ((latest.get(t.ticker)?.date ?? '') >= t.at) continue; // the stored quote is as fresh or fresher
     const prev = fromLedger.get(t.ticker);
     if (!prev || t.at >= prev.date) {
       fromLedger.set(t.ticker, { date: t.at, ticker: t.ticker, price: t.unitPrice, currency: 'EUR', source: 'ledger' });
@@ -196,7 +202,7 @@ export interface AccountView extends Account {
   /** Σ value of the account's held lines (null quotes contribute 0). */
   value: number;
   lines: number;
-  /** Net money in: Σ buys − Σ sells over this account's ledger. Never stored — always derived. */
+  /** Net money in: Σ buys − Σ sells over this account's ledger, `internal` rows left out. Never stored — always derived. */
   invested: number;
   /** value − invested, and the same as a % — null while nothing has been invested. */
   pnl: number | null;
@@ -206,10 +212,11 @@ export interface AccountView extends Account {
 /**
  * Per-envelope totals.
  *
- * `invested` is what actually went in, read off the ledger: an arbitrage contributes zero (its sells
- * fund its buys to the cent), a versement is buys only, management fees and withdrawals are sells
- * only. So it sits slightly BELOW the provider's headline "apports" figure — by exactly the fees
- * taken since inception — and this P&L is the one that counts them as the cost they are.
+ * `invested` is what actually went in, read off the ledger (`cashIn`): a versement is buys, a
+ * withdrawal is sells, an arbitrage contributes zero (its sells fund its buys to the cent). Rows
+ * flagged `internal` — management fees taken in units, reinvested coupons — count for nothing, so
+ * `invested` is the provider's own "versements" figure and this P&L (value − versements) bears the
+ * fees as the cost they are. Unflagged, a fee row reads as a withdrawal and flatters the P&L.
  */
 export function accountViews(
   accounts: Account[],
@@ -288,7 +295,8 @@ export function composePortfolioJson(db: RunnerDb): Record<string, unknown> {
         detenu: held,
         quantite: held ? round3(p!.quantity) : null,
         pru: held && p!.pru !== null ? round3(p!.pru) : null,
-        // Pre-collected by the quotes job — the audit agent copies it and only re-fetches gaps.
+        // Pre-collected by the quotes job (or the line's last ledger price) — the audit agent copies it
+        // into its report data and only re-fetches gaps; nothing it collects is stored back.
         quote: snap ? { price: snap.price, currency: snap.currency, as_of: snap.date, source: snap.source } : null,
         // The audit's watchlist memory (thesis / entry condition / review deadline), when the
         // line has one — written via upsert_instrument's `watch_note`.

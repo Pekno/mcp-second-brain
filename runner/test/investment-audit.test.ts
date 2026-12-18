@@ -5,7 +5,6 @@ import path from 'node:path';
 import {
   auditPushBody,
   investmentAuditJob,
-  snapshotsFromData,
   summaryFromReport,
 } from '../src/jobs/investment-audit.js';
 import { loadConfig } from '../src/config.js';
@@ -91,23 +90,6 @@ describe('investment-audit job', () => {
     expect(result.ok).toBe(true);
     expect(result.items).toBe(0);
     expect(result.message).toContain('dormant');
-  });
-});
-
-describe('snapshotsFromData', () => {
-  it('keeps sourced ok quotes, drops indisponible/null/absent prices and bad JSON', () => {
-    const raw = JSON.stringify({
-      quotes: {
-        PSP5: { price: 24.13, currency: 'EUR', source: 'https://finance.yahoo.com/quote/PSP5.PA', status: 'ok' },
-        PCEU: { price: null, status: 'indisponible' },
-        AI: { status: 'ok' }, // no price
-      },
-    });
-    expect(snapshotsFromData(raw, '2026-07-16')).toEqual([
-      { date: '2026-07-16', ticker: 'PSP5', price: 24.13, currency: 'EUR', source: 'https://finance.yahoo.com/quote/PSP5.PA' },
-    ]);
-    expect(snapshotsFromData('{nope', '2026-07-16')).toEqual([]);
-    expect(snapshotsFromData('{}', '2026-07-16')).toEqual([]);
   });
 });
 

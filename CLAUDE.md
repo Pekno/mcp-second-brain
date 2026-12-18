@@ -222,17 +222,24 @@ step needing an external index); add/edit only, deliberately NO delete or settin
 re-validates every write; `external: false` deliberately: same-stack first-party service where the
 ledger originates, so `high` finance topics can route to it). Instruments are filed under **accounts**
 (envelopes: PEA/CTO/AV/PER/…) so each one's value, net invested and P&L are tracked apart. An account
-stores **no apports figure**: net money in is derived (Σ buys − Σ sells over its ledger — an arbitrage
-nets to zero, a versement is buys only, fees/withdrawals are sells only), so it can't go stale, and
-account P&L legitimately differs from the sum of the lines' latent P&L by the fees. `managed`
+stores **no apports figure**: net money in is derived (Σ buys − Σ sells over its ledger — a versement
+is buys, a withdrawal is sells, an arbitrage nets to zero), so it can't go stale. A ledger row where no
+money crossed the envelope (a management fee taken in units, a reinvested coupon, an arbitrage leg) is
+flagged **`internal`**: it moves quantity and PRU but not net money in (`cashIn` in
+[`runner/src/portfolio.ts`](runner/src/portfolio.ts)), so net money in is the provider's "versements"
+figure and account P&L bears the fees — which is why it legitimately differs from the sum of the lines'
+latent P&L. `edit_transaction` keeps the flag when it is omitted. `managed`
 (gestion pilotée) is an **advice** constraint, not a
 data one — the audit must not propose line-by-line arbitrages the user cannot execute — and changes
 nothing in how positions/PRU are derived: replaying a provider's relevé de situation reproduces its
 stated PRM to the cent (asserted in [`runner/test/portfolio.test.ts`](runner/test/portfolio.test.ts));
 `record_transaction` takes a `transactions` array so a statement loads all-or-nothing. Quotes degrade
 in three steps: Yahoo ISIN search → Boursorama (ISIN → Morningstar id → `<id>.F`, scraped, so
-last-resort) → the unit price of the line's own latest ledger row (`source: 'ledger'`), which a real
-snapshot always beats.
+last-resort) → the unit price of the line's own latest ledger row (`source: 'ledger'`). Between a
+stored quote and a ledger row the most recent date wins (the quote on the same day), and a line with no
+`yahoo_symbol` ignores stored quotes altogether (`RunnerDb.snapshots()`). Only the `quotes` job writes
+`snapshots`: the audit's own quotes serve its report and are never stored (stored back under the day's
+date, a copied quote kept a stale price looking fresh).
 Also in scope: the
 **tag-write tier** (Paperless + Immich: create + additively attach tags via `tag_resource`; Obsidian
 note tags), taxonomy with sub-topic

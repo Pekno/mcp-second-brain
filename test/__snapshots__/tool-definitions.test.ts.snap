@@ -837,6 +837,10 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
           "minimum": 0,
           "type": "number",
         },
+        "internal": {
+          "description": "true = no money crossed the envelope (fee taken in units, reinvested coupon, arbitrage leg). Omitted: false on a new row, unchanged on an edit",
+          "type": "boolean",
+        },
         "note": {
           "default": "",
           "description": "Free-form context, e.g. "DCA July"",
@@ -868,6 +872,9 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
               },
               "fees": {
                 "$ref": "#/properties/fees",
+              },
+              "internal": {
+                "$ref": "#/properties/internal",
               },
               "note": {
                 "$ref": "#/properties/note",
@@ -908,7 +915,7 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
     "title": "Record portfolio transaction(s) (runner)",
   },
   {
-    "description": "Rewrite an existing ledger row in place (all fields, not a patch). Requires \`confirm: true\`. Row ids come from get_portfolio \`transactions\`.",
+    "description": "Rewrite an existing ledger row in place (all fields, not a patch — only \`internal\` keeps its value when omitted). Requires \`confirm: true\`. Row ids come from get_portfolio \`transactions\`.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false,
@@ -932,6 +939,10 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
           "description": "Ledger row id to rewrite",
           "exclusiveMinimum": 0,
           "type": "integer",
+        },
+        "internal": {
+          "description": "true = no money crossed the envelope (fee taken in units, reinvested coupon, arbitrage leg). Omitted: false on a new row, unchanged on an edit",
+          "type": "boolean",
         },
         "note": {
           "default": "",

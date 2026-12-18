@@ -40,7 +40,8 @@ CREATE TABLE IF NOT EXISTS transactions (
   quantity    REAL NOT NULL CHECK (quantity > 0),
   unit_price  REAL NOT NULL CHECK (unit_price >= 0),
   fees        REAL NOT NULL DEFAULT 0 CHECK (fees >= 0),
-  note        TEXT NOT NULL DEFAULT ''
+  note        TEXT NOT NULL DEFAULT '',
+  internal    INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS watch_notes (
   ticker           TEXT PRIMARY KEY REFERENCES instruments(ticker) ON DELETE CASCADE,
@@ -117,8 +118,8 @@ const DEFAULT_NEWS_RSS = [
  * purpose: `kind` is a free label, nothing in the code branches on it.
  *
  * Deliberately carries no "apports" field: net money in is Σ buys − Σ sells over the account's own
- * ledger (an arbitrage nets to zero, a versement is buys only, fees and withdrawals are sells only),
- * so storing it would be a hand-maintained duplicate that goes stale at every statement.
+ * ledger, `internal` rows left out (a versement is buys, a withdrawal is sells, an arbitrage nets to
+ * zero), so storing it would be a hand-maintained duplicate that goes stale at every statement.
  *
  * `managed` (gestion pilotée / robo) means the allocation is not yours — it bounds what may be
  * ADVISED (no line-by-line arbitrage: you cannot execute it), not what is computed. Positions and
@@ -157,6 +158,12 @@ export interface Transaction {
   unitPrice: number;
   fees: number;
   note: string;
+  /**
+   * No money crossed the envelope: a management fee taken in units, a reinvested coupon or dividend,
+   * an arbitrage leg. Quantity and PRU still move; net money in does not. Optional — omitted means
+   * false, like the column's SQL default.
+   */
+  internal?: boolean;
 }
 
 /**
@@ -220,6 +227,7 @@ interface TxRow {
   unit_price: number;
   fees: number;
   note: string;
+  internal: number;
 }
 interface WatchNoteRow {
   ticker: string;
@@ -262,6 +270,7 @@ export class RunnerDb {
     };
     addColumns('instruments', { account: `TEXT NOT NULL DEFAULT ''` });
     addColumns('watch_notes', { confidence: `TEXT NOT NULL DEFAULT ''` });
+    addColumns('transactions', { internal: 'INTEGER NOT NULL DEFAULT 0' });
     addColumns('job_runs', {
       ms: 'INTEGER NOT NULL DEFAULT 0',
       calls: 'INTEGER NOT NULL DEFAULT 0',
@@ -336,6 +345,7 @@ export class RunnerDb {
       unitPrice: r.unit_price,
       fees: r.fees,
       note: r.note,
+      internal: r.internal === 1,
     }));
   }
 
@@ -350,10 +360,10 @@ export class RunnerDb {
   addTransaction(t: Omit<Transaction, 'id'>): number {
     const res = this.db
       .prepare(
-        `INSERT INTO transactions (at, ticker, side, quantity, unit_price, fees, note)
-         VALUES (@at, @ticker, @side, @quantity, @unitPrice, @fees, @note)`,
+        `INSERT INTO transactions (at, ticker, side, quantity, unit_price, fees, note, internal)
+         VALUES (@at, @ticker, @side, @quantity, @unitPrice, @fees, @note, @internal)`,
       )
-      .run(t);
+      .run({ ...t, internal: t.internal ? 1 : 0 });
     return Number(res.lastInsertRowid);
   }
 
@@ -361,9 +371,9 @@ export class RunnerDb {
     const res = this.db
       .prepare(
         `UPDATE transactions SET at=@at, ticker=@ticker, side=@side, quantity=@quantity,
-           unit_price=@unitPrice, fees=@fees, note=@note WHERE id=@id`,
+           unit_price=@unitPrice, fees=@fees, note=@note, internal=@internal WHERE id=@id`,
       )
-      .run(t);
+      .run({ ...t, internal: t.internal ? 1 : 0 });
     return res.changes > 0;
   }
 
@@ -394,8 +404,18 @@ export class RunnerDb {
       .run({ ...n, log: JSON.stringify(n.log) });
   }
 
+  /**
+   * Stored quotes of the lines that have a quote symbol. A line without one is valued off its
+   * ledger alone, so a row left behind for it (a symbol since cleared, or one the audit wrote back
+   * when it still stored quotes) never counts — here, for every reader at once.
+   */
   snapshots(): Snapshot[] {
-    return this.db.prepare('SELECT * FROM snapshots ORDER BY date, ticker').all() as Snapshot[];
+    return this.db
+      .prepare(
+        `SELECT s.* FROM snapshots s JOIN instruments i ON i.ticker = s.ticker
+         WHERE i.yahoo_symbol != '' ORDER BY s.date, s.ticker`,
+      )
+      .all() as Snapshot[];
   }
 
   upsertSnapshot(s: Snapshot): void {

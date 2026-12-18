@@ -116,6 +116,13 @@ describe('edit_transaction', () => {
     expect(res.isError).toBeFalsy();
     expect(calls[0]?.url).toBe('http://runner:8766/portfolio/tx/5');
     expect(JSON.parse(calls[0]!.body!)).toMatchObject({ ticker: 'PSP5', note: 'fixed' });
+    // `internal` not given: not sent, so the runner keeps the row's stored flag.
+    expect(JSON.parse(calls[0]!.body!)).not.toHaveProperty('internal');
+  });
+
+  it('sends `internal` when given, so a fee or coupon row can be flagged', async () => {
+    await editTransactionTool(ctx).handler({ id: 5, ...TX_ARGS, internal: true, confirm: true });
+    expect(JSON.parse(calls[0]!.body!)).toMatchObject({ internal: true });
   });
 });
 

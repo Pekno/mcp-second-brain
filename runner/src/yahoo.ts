@@ -1,7 +1,7 @@
 /**
  * Yahoo Finance daily-close lookup — the one Yahoo parse in the runner, shared by the
  * dashboard's /portfolio/price route and the deterministic quotes job. Yahoo sometimes
- * 403s the server IP; callers keep their own fallback (snapshots table / audit agent).
+ * 403s the server IP; callers keep their own fallback (the snapshots table).
  */
 
 export interface YahooClose {

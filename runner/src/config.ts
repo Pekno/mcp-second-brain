@@ -87,7 +87,7 @@ const schema = z.object({
   /**
    * Deterministic Yahoo quote poller (job #4): minutes between fetches, 0 = disabled.
    * On by default — it is free (no Claude) and dormant while no instrument has a
-   * yahoo_symbol; the daily audit agent stays the fallback quote source.
+   * yahoo_symbol. It is the only writer of stored quotes.
    */
   QUOTES_INTERVAL_MINUTES: z.coerce.number().int().nonnegative().default(60),
 });
