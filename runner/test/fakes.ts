@@ -1,14 +1,14 @@
 import type { VaultClient } from '../src/vault.js';
 
-/** A vault that lists `files` per folder and records the binaries a job uploads (notes go through the brain). */
-export function fakeVault(files: Record<string, string[]> = {}) {
+/** A vault that lists `files` per folder, reads `notes` by path, and records the binaries a job uploads (notes go through the brain). */
+export function fakeVault(files: Record<string, string[]> = {}, notes: Record<string, string> = {}) {
   const binaries: string[] = [];
   const vault = {
     async list(folder: string) {
       return files[folder] ?? [];
     },
-    async get() {
-      return '';
+    async get(p: string) {
+      return notes[p] ?? '';
     },
     async putBinary(p: string) {
       binaries.push(p);

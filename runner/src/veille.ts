@@ -198,6 +198,11 @@ export async function openVeille(cfg: RunnerConfig, vault: VaultClient, auth: Cl
       return notePath;
     },
 
+    /** Add `content` at the end of a note already written, through the brain. */
+    async append(notePath: string, content: string): Promise<void> {
+      await brain('append_to_note', { path: notePath, content });
+    },
+
     /** Import `items` one by one; `one` returns the note path. A failed item is left for the next cycle, the others go on. */
     async run<T>(items: T[], keyOf: (item: T) => string, one: (item: T) => Promise<string>): Promise<JobResult> {
       const notes: string[] = [];

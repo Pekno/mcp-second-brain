@@ -28,3 +28,21 @@ export async function cutStill(videoFile: string, outFile: string, exec: Exec = 
     { timeout: 60_000 },
   );
 }
+
+/** Per frame: transparency flattened onto white, then one frame that stands for the first ones. */
+const FLATTEN =
+  "[0:v]format=rgba,scale='trunc(min(960,iw)/2)*2':-2,split[fg][box];" +
+  '[box]drawbox=c=white:t=fill:replace=1[bg];[bg][fg]overlay=format=auto,thumbnail=24';
+
+/**
+ * A still picture (PNG, JPEG, GIF, WebP) as a JPEG at most 960 px wide, for a veille card.
+ * Transparency becomes white, the page a README picture is drawn for; of an animation, a frame
+ * typical of its start, not the often empty first one. Throws when ffmpeg fails.
+ */
+export async function pictureStill(inFile: string, outFile: string, exec: Exec = execFileP): Promise<void> {
+  await exec(
+    'ffmpeg',
+    ['-hide_banner', '-loglevel', 'error', '-y', '-i', inFile, '-filter_complex', FLATTEN, '-frames:v', '1', '-q:v', '4', outFile],
+    { timeout: 60_000 },
+  );
+}
