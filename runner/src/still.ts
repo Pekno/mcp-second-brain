@@ -41,10 +41,14 @@ export async function cutStill(videoFile: string, outFile: string, exec: Exec = 
   await ffmpeg(['-ss', at.toFixed(2), '-i', videoFile, '-vf', 'scale=480:-2', '-frames:v', '1', '-q:v', '4', outFile], exec);
 }
 
-/** Per frame: transparency flattened onto white, then one frame that stands for the first ones. */
+/**
+ * Per frame: transparency flattened onto white, then one frame that stands for the first ones.
+ * The overlay keeps its default format: `format=auto` crashes (segfault, no output) the ffmpeg 5.1
+ * of the image's Debian, on every picture.
+ */
 const FLATTEN =
   "[0:v]format=rgba,scale='trunc(min(960,iw)/2)*2':-2,split[fg][box];" +
-  '[box]drawbox=c=white:t=fill:replace=1[bg];[bg][fg]overlay=format=auto,thumbnail=24';
+  '[box]drawbox=c=white:t=fill:replace=1[bg];[bg][fg]overlay,thumbnail=24';
 
 /**
  * A still picture (PNG, JPEG, GIF, WebP) as a JPEG at most 960 px wide, for a veille card.
