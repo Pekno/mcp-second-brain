@@ -4,8 +4,10 @@ import type {
   HealthStatus,
   Agendable,
   Schedulable,
+  Searchable,
   AgendaEntry,
   AgendaScope,
+  KnowledgeHit,
   NewEvent,
 } from './types.js';
 import type { FetchLike } from './obsidian.js';
@@ -32,6 +34,7 @@ const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const API = 'https://www.googleapis.com/calendar/v3/calendars';
 const DAY = 86_400_000;
 const HORIZON_DAYS = 60;
+const SEARCH_REACH = 365 * DAY;
 
 interface GEvent {
   id?: string;
@@ -43,12 +46,13 @@ interface GEvent {
 }
 
 /**
- * Google Calendar adapter (the owner's own OAuth refresh token): reads events into the agenda and
- * creates one-hour (or all-day) events. No edit, delete, attendees or sync. A calendar is named by
- * its id, or `primary`. The scope granted at consent bounds what it can do: `calendar.events` to
- * read and create, `calendar.events.readonly` to read only (a create then answers 403).
+ * Google Calendar adapter (the owner's own OAuth refresh token): reads events into the agenda, finds
+ * them by text (past ones included) and creates one-hour (or all-day) events. No edit, delete,
+ * attendees or sync. A calendar is named by its id, or `primary`. The scope granted at consent
+ * bounds what it can do: `calendar.events` to read and create, `calendar.events.readonly` to read
+ * only (a create then answers 403).
  */
-export class GcalAdapter implements Agendable, Schedulable {
+export class GcalAdapter implements Searchable, Agendable, Schedulable {
   readonly id = 'gcal';
   readonly external = true;
   readonly routeSchema = gcalRouteSchema;
@@ -103,6 +107,33 @@ export class GcalAdapter implements Agendable, Schedulable {
     return new Date(iso).toLocaleString('sv-SE', { timeZone: this.timeZone });
   }
 
+  /** A calendar's events between two instants, recurring ones expanded, in start order. */
+  private async events(calendar: string, fromMs: number, toMs: number, text?: string): Promise<GEvent[]> {
+    const q = new URLSearchParams({
+      singleEvents: 'true',
+      orderBy: 'startTime',
+      maxResults: '2500',
+      timeMin: new Date(fromMs).toISOString(),
+      timeMax: new Date(toMs).toISOString(),
+      timeZone: this.timeZone,
+      fields: 'items(id,status,summary,htmlLink,start,end)',
+      ...(text ? { q: text } : {}),
+    });
+    const res = await this.request(`${encodeURIComponent(calendar)}/events?${q}`);
+    // Throw, don't skip: the caller shows a warning; a silent skip would read as a free day.
+    if (!res.ok) throw new Error(`Google Calendar '${calendar}' answered HTTP ${res.status}`);
+    return ((await res.json()) as { items?: GEvent[] }).items ?? [];
+  }
+
+  /**
+   * Local start of a live event: a plain `YYYY-MM-DD` when all-day, else `YYYY-MM-DD HH:MM:SS` read
+   * in our zone. Undefined for a cancelled or dateless one.
+   */
+  private startOf(ev: GEvent): string | undefined {
+    if (ev.status === 'cancelled') return undefined;
+    return ev.start?.date ?? (ev.start?.dateTime ? this.wall(ev.start.dateTime) : undefined);
+  }
+
   async healthcheck(): Promise<HealthStatus> {
     try {
       await this.accessToken();
@@ -127,29 +158,20 @@ export class GcalAdapter implements Agendable, Schedulable {
     }
     const today = this.wall(this.now()).slice(0, 10);
     const midnightUtc = Date.parse(`${today}T00:00:00Z`);
-    // Over-fetch half a day either side (zone offsets run -12h..+14h); entries that ended before today drop below.
-    const q = new URLSearchParams({
-      singleEvents: 'true',
-      orderBy: 'startTime',
-      maxResults: '2500',
-      timeMin: new Date(midnightUtc - 14 * 3600e3).toISOString(),
-      timeMax: new Date(midnightUtc + (HORIZON_DAYS + 1) * DAY + 12 * 3600e3).toISOString(),
-      timeZone: this.timeZone,
-      fields: 'items(id,status,summary,htmlLink,start,end)',
-    });
     const entries: AgendaEntry[] = [];
     for (const [calendar, topics] of calTopics) {
-      const res = await this.request(`${encodeURIComponent(calendar)}/events?${q}`);
-      // Throw, don't skip: the collector shows a warning; a silent skip would read as a free day.
-      if (!res.ok) throw new Error(`Google Calendar '${calendar}' answered HTTP ${res.status}`);
-      const { items = [] } = (await res.json()) as { items?: GEvent[] };
+      // Over-fetch half a day either side (zone offsets run -12h..+14h); entries that ended before today drop below.
+      const items = await this.events(
+        calendar,
+        midnightUtc - 14 * 3600e3,
+        midnightUtc + (HORIZON_DAYS + 1) * DAY + 12 * 3600e3,
+      );
       for (const ev of items) {
-        if (ev.status === 'cancelled' || !ev.start) continue;
+        const start = this.startOf(ev);
+        if (!start) continue;
         const text = ev.summary || '(occupé)';
         // All-day events carry plain dates (end exclusive); timed ones an instant, read in our zone.
-        const start = ev.start.date ?? (ev.start.dateTime ? this.wall(ev.start.dateTime) : undefined);
-        if (!start) continue;
-        const allDay = ev.start.date !== undefined;
+        const allDay = ev.start?.date !== undefined;
         const end = allDay ? ev.end?.date : ev.end?.dateTime ? this.wall(ev.end.dateTime) : undefined;
         // over by local midnight (an all-day end of `today`, or a timed end at 00:00:00) = not today's
         if (end !== undefined && end <= (allDay ? today : `${today} 00:00:00`)) continue;
@@ -168,6 +190,48 @@ export class GcalAdapter implements Agendable, Schedulable {
       }
     }
     return entries;
+  }
+
+  // ── Gather tier: search ─────────────────────────────────────────────────────
+  /**
+   * Events Google matches on `query` (title, description, place, guests), from a year back to a year
+   * ahead, nearest to today first: a report written afterwards finds the appointment it is about.
+   * An empty query (the graph drill-down) lists what is coming.
+   *
+   * shortcut: one page (2500 events) per calendar and a fixed one-year reach; pass a range through
+   * `SearchOptions` if older appointments must be found.
+   */
+  async search(query: string, route: unknown, limit: number): Promise<KnowledgeHit[]> {
+    const { calendars } = gcalRouteSchema.parse(route ?? { calendars: [] });
+    const text = query.trim();
+    const nowMs = Date.parse(this.now());
+    const today = Date.parse(`${this.wall(this.now()).slice(0, 10)}T00:00:00Z`);
+    const found: Array<{ away: number; hit: KnowledgeHit }> = [];
+    for (const calendar of calendars) {
+      const items = await this.events(calendar, nowMs - (text ? SEARCH_REACH : 0), nowMs + SEARCH_REACH, text);
+      for (const ev of items) {
+        const start = this.startOf(ev);
+        if (!start) continue;
+        const date = start.slice(0, 10);
+        const time = start.length > 10 ? start.slice(11, 16) : undefined;
+        found.push({
+          away: Math.abs(Date.parse(`${date}T00:00:00Z`) - today),
+          hit: {
+            source: this.id,
+            title: ev.summary || '(occupé)',
+            excerpt: time ? `${date} ${time}` : date,
+            uri: ev.htmlLink ?? '',
+            meta: { calendar, kind: 'event', date, ...(time ? { time } : {}) },
+          },
+        });
+      }
+    }
+    // Array.sort is stable: events of one day keep Google's start order. Google gives no relevance, so
+    // the rank is the score (as Immich does): without one the merge would sink every event last.
+    return found
+      .sort((a, b) => a.away - b.away)
+      .slice(0, limit)
+      .map((f, i) => ({ ...f.hit, score: 1 - i / Math.max(limit, 1) }));
   }
 
   // ── Create tier ─────────────────────────────────────────────────────────────

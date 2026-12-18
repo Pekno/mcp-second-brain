@@ -9,7 +9,7 @@ import { collectAgenda, formatDigest, daysBetween, type AgendaItem } from '../sr
 import { msUntilNext, sendDigest, startScheduler } from '../src/brain/scheduler.js';
 import { getAgenda, createReminder, completeTask } from '../src/mcp/tools/agenda.js';
 import { loadConfig } from '../src/brain/config.js';
-import type { ServerContext } from '../src/brain/context.js';
+import { scopeContext, type ServerContext } from '../src/brain/context.js';
 import type {
   Agendable,
   AgendaEntry,
@@ -683,6 +683,86 @@ describe('create_reminder with a Schedulable source', () => {
     }
     expect(cal.seen).toEqual([]);
     expect(obs.notes.size).toBe(2);
+  });
+});
+
+describe('create_reminder: an appointment taken from a note', () => {
+  function build() {
+    const cal = new FakeCalendar();
+    const obs = new FakeObsidian();
+    const registry = new AdapterRegistry();
+    registry.register(obs);
+    registry.register(cal);
+    const store = new TopicStore(':memory:', registry);
+    const { config } = loadConfig({ DATA_DIR: './data' } as NodeJS.ProcessEnv);
+    const ctx: ServerContext = { config, registry, store, now: () => NOW };
+    const calendar = { cal: { calendars: ['a@x.com'] } };
+    store.createTopic({ slug: 'sante', label: 'Santé', sources: { obsidian: { folder: 'Sante' }, ...calendar } }, NOW);
+    store.createTopic({ slug: 'maison', label: 'Maison', sources: { obsidian: { folder: 'Maison' } } }, NOW);
+    store.createTopic(
+      { slug: 'secret', label: 'S', sensitivity: 'high', sources: { obsidian: { folder: 'Secret', tag: 'domain/secret' }, ...calendar } },
+      NOW,
+    );
+    return { ctx, obs, cal };
+  }
+  const note = (domain: string[], extra = ''): string =>
+    `---\ndomain:\n${domain.map((d) => `  - ${d}\n`).join('')}${extra}---\n\nhistorique`;
+
+  it('creates the event and leaves one linked line in the note, which the vault agenda does not list', async () => {
+    const { ctx, obs, cal } = build();
+    obs.notes.set('Sante/Dents.md', note(['sante']));
+    const args = { text: 'Dentiste', date: '2026-07-15', time: '14:30', note_path: 'Sante/Dents.md', appointment: true };
+    const res = await createReminder(ctx).handler(args);
+    expect(res.structuredContent).toEqual({
+      path: 'Sante/Dents.md',
+      date: '2026-07-15',
+      uri: 'https://g/1',
+      source: 'cal',
+      created: true,
+      attached: true,
+    });
+    expect(cal.seen[0]).toMatchObject({
+      route: { calendars: ['a@x.com'] },
+      event: { text: 'Dentiste', date: '2026-07-15', time: '14:30', description: 'Second Brain · Sante/Dents.md' },
+    });
+    // asked a second time: still one line
+    await createReminder(ctx).handler(args);
+    const body = obs.notes.get('Sante/Dents.md')!;
+    expect(body.split('- 📅 2026-07-15 14:30 Dentiste ([rendez-vous](https://g/1))')).toHaveLength(2);
+    expect(body).not.toContain('- [ ]');
+    const agenda = await getAgenda(ctx).handler({ days: 30 });
+    expect((agenda.structuredContent as { upcoming: AgendaItem[] }).upcoming).toEqual([]);
+  });
+
+  it('never sends a high note to the calendar (its folder, its domain or its route tag): a task line instead', async () => {
+    const { ctx, obs, cal } = build();
+    // each one also names `sante`, which routes the calendar: only the gate keeps it in the vault
+    obs.notes.set('Secret/A.md', note(['sante']));
+    obs.notes.set('Sante/B.md', note(['sante', 'secret']));
+    obs.notes.set('Sante/C.md', note(['sante'], 'tags:\n  - domain/secret/sub\n'));
+    for (const note_path of ['Secret/A.md', 'Sante/B.md', 'Sante/C.md']) {
+      const res = await createReminder(ctx).handler({ text: 'RDV', date: '2026-07-15', note_path, appointment: true });
+      expect(res.structuredContent).toEqual({ path: note_path, date: '2026-07-15', attached: true });
+      expect(obs.notes.get(note_path)).toContain('- [ ] RDV 📅 2026-07-15');
+    }
+    expect(cal.seen).toEqual([]);
+  });
+
+  it('stays a task line when no topic of the note routes a calendar, or the connection is scoped away from it', async () => {
+    const { ctx, obs, cal } = build();
+    obs.notes.set('Maison/Toit.md', note(['maison']));
+    obs.notes.set('Maison/Mur.md', note(['maison', 'sante']));
+    await createReminder(ctx).handler({ text: 'Couvreur', date: '2026-07-15', note_path: 'Maison/Toit.md', appointment: true });
+    // `sante` routes the calendar, but this connection only holds `maison`
+    await createReminder(scopeContext(ctx, ['maison'])).handler({
+      text: 'Maçon',
+      date: '2026-07-16',
+      note_path: 'Maison/Mur.md',
+      appointment: true,
+    });
+    expect(obs.notes.get('Maison/Toit.md')).toContain('- [ ] Couvreur 📅 2026-07-15');
+    expect(obs.notes.get('Maison/Mur.md')).toContain('- [ ] Maçon 📅 2026-07-16');
+    expect(cal.seen).toEqual([]);
   });
 });
 

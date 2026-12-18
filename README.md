@@ -111,6 +111,8 @@ milestone inside one. GitHub contributes its own deadlines (open milestones with
   its origin; `create_reminder` and `complete_task` write and close them through the vault. With a
   Google Calendar routed by a topic, its events join the agenda and a standalone `create_reminder`
   on that topic creates the event there instead of a vault note (one home per item, never both).
+  An appointment taken from a note (`appointment: true`) is created the same way and the note keeps a
+  dated line linking to it; `search_knowledge` finds events by text, past ones included.
 - An in-process scheduler ([`src/brain/scheduler.ts`](src/brain/scheduler.ts)) POSTs a **factual daily digest**
   (no LLM involved) to a self-hosted [ntfy](https://ntfy.sh) topic at `DIGEST_TIME` (default 07:30).
   Timed items also get an individual push at their `HH:MM`, scheduled via ntfy's native delayed
@@ -156,9 +158,11 @@ adding one is in [`docs/adding-an-adapter.md`](docs/adding-an-adapter.md).
 - `get_agenda({ days?, topic? })` — overdue / today / upcoming across the vault (`due:`/`remind:`
   frontmatter, `- [ ] … 📅 date` tasks), GitHub (open milestones) and Google Calendar (events), each
   item citing its source.
-- `create_reminder({ text, date, time?, note_path? | topic? })` — attach a dated task line to the
-  note that holds the context, or create a standalone item: a Google Calendar event when the topic
-  routes a calendar (and is not `high`), otherwise a `due:` note in the topic folder.
+- `create_reminder({ text, date, time?, note_path? | topic?, appointment? })` — attach a dated task
+  line to the note that holds the context, or create a standalone item: a Google Calendar event when
+  the topic routes a calendar (and is not `high`), otherwise a `due:` note in the topic folder. With
+  `note_path` and `appointment: true`, the event is created in the calendar of the note's own topic
+  and the note keeps `- 📅 date text ([rendez-vous](url))` instead of a task line.
 - `complete_task({ note_path, text?, date? })` — surgically check one task box, or mark the whole
   note `status: done`.
 

@@ -329,7 +329,7 @@ services:
 
 GitHub/Paperless write via the brain (use dedicated MCPs); multi-user; auto-tagging of the bookmark inbox (could be a later `process_inbox` tool).
 
-A calendar source (Google Calendar) is in scope as **read + create-only**: its events join the agenda and `create_reminder` can add one; edit, delete, attendees and two-way sync remain non-goals.
+A calendar source (Google Calendar) is in scope as **read + create-only**: its events join the agenda and routed search, and `create_reminder` can add one; edit, delete, attendees and two-way sync remain non-goals.
 
 Semantic search is **in scope behind a flag** (`MEMORY_SEARCH`, default off): the server still makes NO LLM call, but it may run a small local embedding model (CPU, in-process, loaded from a local directory, no network at runtime) to index the vault. The index is an optional search backend of the vault adapter; results are verified against the vault on read.
 
