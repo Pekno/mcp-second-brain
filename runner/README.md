@@ -209,8 +209,15 @@ note is `type: reel`, whatever its source; the `source` URL says where it comes 
   transcript are summarized and kept. yt-dlp is not pinned in the image: YouTube breaks old versions,
   so a failing job usually means "rebuild the image".
 - **`github-stars`** (`GITHUB_STARS_USER`): the account's starred repositories, existing ones
-  included, newest first. Description, facts and README go to Claude; there is no media. A note is
+  included, newest first. Description, facts and README go to Claude. A note is
   named `{star date}_{owner}--{repo}`, which makes the folder (and its trash) the import index.
+  The card's picture is the README's own: an animated demo if one is among its first pictures,
+  else the first picture (usually the logo). Only GitHub's file and upload hosts are fetched, never
+  with the token, and only a real PNG, JPEG, GIF or WebP is handed to ffmpeg, which stores one
+  frame on white as `media/gh-{repo id}.jpg`; the note embeds it. A note imported before that, or
+  whose picture could not be fetched, gets it from a later run (appended through the brain), with
+  the READMEs that run did not spend on new stars; `github-pictures.json` on the state volume lists
+  the repos that need no further try (delete it to try them all again).
   `GITHUB_PAT` (`RUNNER_GITHUB_PAT` in the compose file) is optional: stars are public, the token
   only lifts the API's rate limit of 60 requests an hour per IP.
 

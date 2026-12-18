@@ -10,7 +10,7 @@ vi.mock('../src/claude.js', async (original) => ({
 }));
 
 import { runClaude } from '../src/claude.js';
-import { githubStarsJob } from '../src/jobs/github-stars.js';
+import { githubStarsJob, pictureUrls } from '../src/jobs/github-stars.js';
 import { diagnose } from '../src/alerts.js';
 import { loadConfig } from '../src/config.js';
 import { loadJson, saveJson } from '../src/jobs/types.js';
@@ -20,9 +20,10 @@ import type { VaultClient } from '../src/vault.js';
 const claudeMock = vi.mocked(runClaude);
 const F = 'Bookmarks/Instagram';
 
-const star = (full: string, at = '2026-11-02T10:00:00Z') => ({
+const star = (full: string, at = '2026-11-02T10:00:00Z', id = 7) => ({
   starred_at: at,
   repo: {
+    id,
     full_name: full,
     html_url: `https://github.com/${full}`,
     description: 'A handy tool',
@@ -37,12 +38,21 @@ const star = (full: string, at = '2026-11-02T10:00:00Z') => ({
   },
 });
 
-/** GitHub's API: `pages` of stars, and a README (text) or a status per repo; an unknown repo has no README. */
-function fakeGithub(pages: unknown[][] | number, readmes: Record<string, string | number> = {}) {
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+
+/**
+ * GitHub's API: `pages` of stars, and a README (text) or a status per repo; an unknown repo has no
+ * README. `files` are what its other hosts serve, by address: bytes, or a status.
+ */
+function fakeGithub(pages: unknown[][] | number, readmes: Record<string, string | number> = {}, files: Record<string, Uint8Array | number> = {}) {
   const calls: { url: string; headers: Record<string, string> }[] = [];
   const http = (async (url: string, init?: RequestInit) => {
     calls.push({ url, headers: init?.headers as Record<string, string> });
     const u = new URL(url);
+    if (u.hostname !== 'api.github.com') {
+      const f = files[url] ?? 404;
+      return typeof f === 'number' ? new Response('nope', { status: f }) : new Response(f);
+    }
     if (u.pathname.endsWith('/starred')) {
       if (typeof pages === 'number') return new Response('{"message":"API rate limit exceeded"}', { status: pages });
       return new Response(JSON.stringify(pages[Number(u.searchParams.get('page')) - 1] ?? []));
@@ -55,7 +65,19 @@ function fakeGithub(pages: unknown[][] | number, readmes: Record<string, string 
 
 let stateDir: string;
 
-function jobWith(vault: VaultClient, github: ReturnType<typeof fakeGithub>, brain = fakeBrain(), env: Record<string, string> = {}) {
+/** ffmpeg "writes" the jpeg it is asked for, or fails. */
+function fakeFfmpeg(fail = false) {
+  const runs: string[][] = [];
+  const exec = async (_file: string, args: string[]) => {
+    runs.push(args);
+    if (fail) throw new Error('ffmpeg exploded');
+    await fs.writeFile(args.at(-1)!, 'jpegbytes');
+    return { stdout: '' };
+  };
+  return { exec, runs };
+}
+
+function jobWith(vault: VaultClient, github: ReturnType<typeof fakeGithub>, brain = fakeBrain(), env: Record<string, string> = {}, exec = fakeFfmpeg().exec) {
   const cfg = loadConfig({
     OBSIDIAN_API_URL: 'https://vault.example:27124',
     OBSIDIAN_API_KEY: 'k',
@@ -64,7 +86,7 @@ function jobWith(vault: VaultClient, github: ReturnType<typeof fakeGithub>, brai
     GITHUB_STARS_USER: 'someone',
     ...env,
   } as NodeJS.ProcessEnv);
-  return githubStarsJob(cfg, vault, {} as ClaudeAuth, brain.fetchImpl, github.http);
+  return githubStarsJob(cfg, vault, {} as ClaudeAuth, brain.fetchImpl, github.http, exec);
 }
 
 beforeEach(async () => {
@@ -108,7 +130,8 @@ describe('github-stars', () => {
     expect(await jobWith(vault, github, brain).run()).toMatchObject({ ok: true, items: 0 });
     expect(claudeMock).not.toHaveBeenCalled();
     expect(brain.calls).toEqual([]); // not even the vocabulary: nothing to import
-    expect(github.calls).toHaveLength(1);
+    // One README more, for the picture the note in the folder lacks; the trashed and the unseen ones get none.
+    expect(github.calls.map((c) => new URL(c.url).pathname)).toEqual(['/users/someone/starred', '/repos/a/a/readme']);
   });
 
   it('pages until a short page, imports at most SCAN_AMOUNT a run, and sends the token when there is one', async () => {
@@ -147,6 +170,108 @@ describe('github-stars', () => {
     expect(await jobWith(fakeVault().vault, github, fakeBrain({ createNote: 'fail' })).run()).toMatchObject({ ok: false });
     expect(await loadJson(path.join(stateDir, 'github-stars.json'), [])).toEqual([]);
     expect(await jobWith(fakeVault().vault, github).run()).toMatchObject({ ok: true, items: 1 });
+  });
+
+  const README = [
+    '<img src="https://img.shields.io/badge/license-MIT-blue">',
+    '![CI](https://github.com/Acme/Cool.Tool/actions/workflows/ci.yml/badge.svg)',
+    '![logo](assets/logo-dark.png#gh-dark-mode-only)',
+    '<img alt="demo" src="./assets/demo.gif" width="420">',
+    '![shot](https://github.com/Acme/Cool.Tool/blob/main/docs/shot.png?raw=true)',
+  ].join('\n');
+  const DEMO = 'https://raw.githubusercontent.com/Acme/Cool.Tool/HEAD/assets/demo.gif';
+  const SHOT = 'https://raw.githubusercontent.com/Acme/Cool.Tool/main/docs/shot.png';
+
+  it('reads the pictures of a README in order, from GitHub hosts only, without badges or dark twins', () => {
+    expect(pictureUrls('Acme/Cool.Tool', README)).toEqual([DEMO, SHOT]);
+    // An animated demo goes ahead of the logo above it, when it is among the first five pictures.
+    const six = ['logo.png', 'a.png', 'b.png', 'c.png', 'demo.gif', 'late.gif'].map((f) => `![x](${f})`).join('\n');
+    expect(pictureUrls('o/r', six).map((u) => u.split('/').pop())).toEqual(['demo.gif', 'logo.png', 'a.png', 'b.png', 'c.png']);
+    expect(
+      pictureUrls('o/r', [
+        '![a](/docs/a.png)', // from the repository root
+        '![b](https://user-images.githubusercontent.com/1/b.png)',
+        '<img src="https://github.com/user-attachments/assets/abc-123">',
+        '![c](http://raw.githubusercontent.com/o/r/main/plain-http.png)',
+        '![d](https://raw.githubusercontent.com@evil.example/x.png)',
+        '![e](\\\\evil.example\\x.png)',
+        '![f](//evil.example/x.png)',
+        '![g](data:image/png;base64,AAAA)',
+        '![h](https://192.168.1.1/admin.png)',
+      ].join('\n')),
+    ).toEqual([
+      'https://raw.githubusercontent.com/o/r/HEAD/docs/a.png',
+      'https://user-images.githubusercontent.com/1/b.png',
+      'https://github.com/user-attachments/assets/abc-123',
+      'https://raw.githubusercontent.com/o/r/HEAD/evil.example/x.png', // "//host" is read as a path of the repo, never as a host
+    ]);
+  });
+
+  it('keeps the first usable picture of the README as media/gh-{id}.jpg and embeds it, fetched without the token', async () => {
+    const github = fakeGithub([[star('Acme/Cool.Tool')]], { 'Acme/Cool.Tool': README }, { [DEMO]: new TextEncoder().encode('<html>not a picture</html>'), [SHOT]: PNG });
+    const { vault, binaries } = fakeVault();
+    const brain = fakeBrain();
+    const ffmpeg = fakeFfmpeg();
+    expect(await jobWith(vault, github, brain, { GITHUB_PAT: 'ghp_x' }, ffmpeg.exec).run()).toMatchObject({ ok: true, items: 1 });
+    expect(binaries).toEqual([`${F}/media/gh-7.jpg`]);
+    expect(brain.notes()[0]!.args.body).toContain('## Source\n\nhttps://github.com/Acme/Cool.Tool\n\n![[gh-7.jpg]]\n');
+    expect(ffmpeg.runs).toHaveLength(1); // the page that is no picture never reaches ffmpeg
+    const fetched = github.calls.filter((c) => !c.url.startsWith('https://api.github.com'));
+    expect(fetched.map((c) => c.url)).toEqual([DEMO, SHOT]);
+    expect(fetched.every((c) => c.headers.Authorization === undefined)).toBe(true);
+    expect(await loadJson(path.join(stateDir, 'github-pictures.json'), [])).toEqual(['acme--cool.tool']);
+    expect(await fs.readdir(path.join(stateDir, 'staging'))).toEqual([]); // nothing left behind
+  });
+
+  it('imports the repo without a picture when none can be had, and tries again later only after network trouble', async () => {
+    // ffmpeg refuses the picture: the repo is settled, a later run would meet the same file.
+    const broken = fakeGithub([[star('Acme/Cool.Tool')]], { 'Acme/Cool.Tool': README }, { [SHOT]: PNG });
+    const brain = fakeBrain();
+    expect(await jobWith(fakeVault().vault, broken, brain, {}, fakeFfmpeg(true).exec).run()).toMatchObject({ ok: true, items: 1 });
+    expect(brain.notes()[0]!.args.body).toContain('## Source\n\nhttps://github.com/Acme/Cool.Tool\n');
+    expect(brain.notes()[0]!.args.body).not.toContain('![[');
+    expect(await loadJson(path.join(stateDir, 'github-pictures.json'), [])).toEqual(['acme--cool.tool']);
+
+    // The host is down: imported all the same, and not settled.
+    const down = fakeGithub([[star('b/b', undefined, 8)]], { 'b/b': '![x](x.png)' }, { 'https://raw.githubusercontent.com/b/b/HEAD/x.png': 503 });
+    expect(await jobWith(fakeVault().vault, down).run()).toMatchObject({ ok: true, items: 1 });
+    expect(await loadJson(path.join(stateDir, 'github-pictures.json'), [])).toEqual(['acme--cool.tool']);
+  });
+
+  it('gives an earlier note its picture once: file stored, embed appended through the brain, then never asked again', async () => {
+    const note = `${F}/2026-11-02_acme--cool.tool.md`;
+    const { vault, binaries } = fakeVault({ [F]: ['2026-11-02_acme--cool.tool.md', '2026-11-02_has--one.md'], [`${F}/Corbeille`]: ['2026-11-02_in--trash.md'] }, { [`${F}/2026-11-02_has--one.md`]: 'body\n\n![[gh-9.jpg]]\n' });
+    const stars = [[star('Acme/Cool.Tool'), star('has/one', undefined, 9), star('in/trash', undefined, 10)]];
+    const github = fakeGithub(stars, { 'Acme/Cool.Tool': README }, { [DEMO]: PNG });
+    const brain = fakeBrain();
+    const result = await jobWith(vault, github, brain).run();
+    expect(result).toMatchObject({ ok: true, items: 0, message: '1 picture(s) added to earlier notes' });
+    expect(binaries).toEqual([`${F}/media/gh-7.jpg`]);
+    expect(brain.calls).toEqual([{ name: 'append_to_note', args: { path: note, content: '\n![[gh-7.jpg]]\n' } }]);
+    expect(claudeMock).not.toHaveBeenCalled();
+    // The note that already embeds its picture costs no README; the trashed one is left alone.
+    expect(github.calls.filter((c) => c.url.endsWith('/readme')).map((c) => c.url)).toEqual(['https://api.github.com/repos/Acme/Cool.Tool/readme']);
+    expect(await loadJson(path.join(stateDir, 'github-pictures.json'), [])).toEqual(['acme--cool.tool', 'has--one']);
+
+    const again = fakeGithub(stars, { 'Acme/Cool.Tool': README }, { [DEMO]: PNG });
+    expect(await jobWith(vault, again, fakeBrain()).run()).toMatchObject({ ok: true, items: 0 });
+    expect(again.calls).toHaveLength(1); // the listing alone
+  });
+
+  it('spends on earlier notes only the READMEs the new stars left, and stops at the first refusal', async () => {
+    const files = { [F]: ['2026-11-02_o--a.md', '2026-11-02_o--b.md'] };
+    const stars = [[star('n/new', undefined, 1), star('o/a', undefined, 2), star('o/b', undefined, 3)]];
+    // SCAN_AMOUNT 2, one new star: one README is left for the earlier notes.
+    const one = fakeGithub(stars);
+    await jobWith(fakeVault(files).vault, one, fakeBrain(), { SCAN_AMOUNT: '2' }).run();
+    expect(one.calls.filter((c) => c.url.endsWith('/readme')).map((c) => new URL(c.url).pathname)).toEqual(['/repos/n/new/readme', '/repos/o/a/readme']);
+
+    await fs.rm(path.join(stateDir, 'github-pictures.json'), { force: true });
+    await fs.rm(path.join(stateDir, 'github-stars.json'), { force: true });
+    const limited = fakeGithub([[star('o/a', undefined, 2), star('o/b', undefined, 3)]], { 'o/a': 403 });
+    expect(await jobWith(fakeVault(files).vault, limited).run()).toMatchObject({ ok: true, items: 0 });
+    expect(limited.calls.filter((c) => c.url.endsWith('/readme'))).toHaveLength(1); // o/b waits for a later run
+    expect(await loadJson(path.join(stateDir, 'github-pictures.json'), [])).toEqual([]);
   });
 
   it('fails before listing anything when no BRAIN_MCP is configured', async () => {
