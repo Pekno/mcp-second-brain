@@ -256,18 +256,6 @@ export function periodChange(s: PfSeries): { from: string; to: string; dValue: n
   return { from: a.date, to: b.date, dValue, dDeposits, dGain: dValue - dDeposits };
 }
 
-/** Held, valued lines grouped by `bucket` ("" = no group), heaviest first. */
-export function allocation(positions: PfPosition[]): Array<{ bucket: string; value: number; weight: number }> {
-  const by = new Map<string, number>();
-  for (const p of positions) {
-    const v = lineStats(p).value;
-    if (p.detenu && v !== null) by.set(p.bucket, (by.get(p.bucket) ?? 0) + v);
-  }
-  const total = [...by.values()].reduce((n, v) => n + v, 0);
-  if (!(total > 0)) return [];
-  return [...by].map(([bucket, value]) => ({ bucket, value, weight: (value / total) * 100 })).sort((a, b) => b.value - a.value);
-}
-
 /** `profile.reference_allocation` as { bucket: share in % } when it is an object of numbers within 0..1; else {}. */
 export function referenceAllocation(profile: unknown): Record<string, number> {
   const r = profile && typeof profile === 'object' ? (profile as Record<string, unknown>).reference_allocation : null;
