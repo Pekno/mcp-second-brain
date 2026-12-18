@@ -5,10 +5,10 @@ import { Loading } from '../Loading';
 import { Card, Stagger, Title } from '../motion-kit';
 import { ValueChart } from '../PortfolioChart';
 import { AccountForm, InstrumentForm, SettingsForm, TxForm } from '../PortfolioForms';
-import { P, portfolioTotals, readJson, today, type PfAccount, type PfJson, type PfTx, type PfView } from '../portfolio-kit';
+import { P, portfolioTotals, readJson, referenceAllocation, today, type PfAccount, type PfJson, type PfTx, type PfView } from '../portfolio-kit';
 import { Dialog } from '../runner-kit';
 import { AccountCards } from '../portfolio/Accounts';
-import { Allocation, Audit, Ledger, Pistes } from '../portfolio/Extras';
+import { Audit, Ledger, Pistes } from '../portfolio/Extras';
 import { Headline } from '../portfolio/Headline';
 import { Positions, type GroupBy, type Sort } from '../portfolio/Positions';
 import { DETAILS, Section, Summary } from '../portfolio/ui';
@@ -63,12 +63,9 @@ function Body({ pf, view, day, refresh }: { pf: PfJson; view: PfView; day: strin
             </span>
           }
         >
-          <Positions positions={pf.positions} accounts={pf.accounts} instruments={view.instruments} now={day} sort={sort} by={by} onEdit={editInstr} />
+          <Positions positions={pf.positions} accounts={pf.accounts} instruments={view.instruments} now={day} sort={sort} by={by} reference={referenceAllocation(view.settings.profile)} onEdit={editInstr} />
         </Section>
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">{/* grid-cols-1: minmax(0,1fr), so the pistes rail scrolls instead of widening the page */}
-          <Pistes instruments={view.instruments} positions={pf.positions} now={day} onEdit={editInstr} />
-          <Allocation positions={pf.positions} profile={view.settings.profile} />
-        </div>
+        <Pistes instruments={view.instruments} positions={pf.positions} now={day} onEdit={editInstr} />
         <Ledger txs={pf.transactions} onEdit={(tx) => setDlg({ kind: 'tx', tx })} />
         <Card className="p-6">
           <details className={DETAILS}>

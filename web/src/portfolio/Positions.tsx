@@ -16,6 +16,15 @@ const SORTS: Record<Sort, (a: Row, b: Row) => number> = {
 const th = 'px-2 py-2 text-left text-xs font-medium text-muted';
 const num = 'px-2 py-2 text-right tabular-nums';
 
+/** Share of the portfolio, in figures and as a bar; `mark` draws the profile's reference for a group. */
+const Weight = ({ value, mark }: { value: number | null; mark?: number }) =>
+  value === null ? <span className="text-muted">—</span> : (
+    <div className="ml-auto w-20">
+      <div className="text-right text-xs tabular-nums">{share(value)}</div>
+      <Bar value={value} mark={mark} />
+    </div>
+  );
+
 function Price({ p, now }: { p: PfPosition; now: string }) {
   const st = quoteState(p.quote, now);
   if (!p.quote) return <Badge tone="text-warn">sans cours</Badge>;
@@ -49,14 +58,7 @@ function Line({ r, tag, weight, now, onEdit }: { r: Row; tag: string; weight: nu
             </div>
           </div>
         </td>
-        <td className="px-2 py-2">
-          {weight === null ? <span className="text-muted">—</span> : (
-            <div className="ml-auto w-20">
-              <div className="text-right text-xs tabular-nums">{share(weight)}</div>
-              <Bar value={weight} />
-            </div>
-          )}
-        </td>
+        <td className="px-2 py-2"><Weight value={weight} /></td>
         <td className={`${num} whitespace-nowrap`}>{r.value !== null ? eur(r.value) : '—'}</td>
         <td className={num}><Pnl pnl={r.pnl} pct={r.pct} /></td>
         <td className={num}><Price p={p} now={now} /></td>
@@ -78,27 +80,31 @@ function Line({ r, tag, weight, now, onEdit }: { r: Row; tag: string; weight: nu
 }
 
 /**
- * Held lines in sections, largest first: by account (then "Sans compte") or by group (the Répartition card, with its lines).
+ * Held lines in sections, largest first: by account (then "Sans compte") or by group. A section header carries its share of the
+ * portfolio (by group: against `reference`, the profile's optional target share in %), so the table is also the allocation view.
  * Each row carries the other dimension as a label, so both are always readable. Closed lines are folded away.
  */
-export function Positions({ positions, accounts, instruments, now, sort, by, onEdit }: { positions: PfPosition[]; accounts: PfAccount[]; instruments: PfInstrument[]; now: string; sort: Sort; by: GroupBy; onEdit: (t: string) => void }) {
+export function Positions({ positions, accounts, instruments, now, sort, by, reference, onEdit }: { positions: PfPosition[]; accounts: PfAccount[]; instruments: PfInstrument[]; now: string; sort: Sort; by: GroupBy; reference: Record<string, number>; onEdit: (t: string) => void }) {
   if (positions.length === 0) return <Empty>Aucun instrument. Ajoutez-en un avec « + Instrument », puis enregistrez vos achats d’ouverture.</Empty>;
   const rows: Row[] = positions.filter((p) => p.detenu).map((p) => ({ p, ...lineStats(p) }));
   const total = rows.reduce((n, r) => n + (r.value ?? 0), 0); // lines shown, so weights add up to 100 %
   const sum = (rs: Row[]) => rs.reduce((n, r) => n + (r.value ?? 0), 0);
   const accountLabel = new Map(accounts.map((a) => [a.id, a.label]));
-  const section = (key: string, label: string, rs: Row[], total = sum(rs)) => ({ key, label, total, rows: rs });
+  const section = (key: string, label: string, rs: Row[], total = sum(rs), mark?: number) => ({ key, label, total, mark, rows: rs });
   const groups = (by === 'account'
     ? [
         ...[...accounts].sort((a, b) => b.value - a.value).map((a) => section(a.id, a.label, rows.filter((r) => r.p.account === a.id), a.value)),
         section('', 'Sans compte', rows.filter((r) => !accountLabel.has(r.p.account))),
       ]
-    : [...new Set(rows.map((r) => r.p.bucket))].map((b) => section(b, b || 'Sans groupe', rows.filter((r) => r.p.bucket === b))).sort((a, b) => b.total - a.total)
+    : [...new Set(rows.map((r) => r.p.bucket))].map((b) => section(b, b || 'Sans groupe', rows.filter((r) => r.p.bucket === b), undefined, Object.hasOwn(reference, b) ? reference[b] : undefined)).sort((a, b) => b.total - a.total)
   ).filter((g) => g.rows.length > 0);
   const heldTickers = new Set(rows.map((r) => r.p.ticker));
   const closed = instruments.filter((i) => !heldTickers.has(i.ticker) && i.watch !== 1);
   return (
     <>
+      {by === 'bucket' && rows.length > 0 && rows.every((r) => !r.p.bucket) && (
+        <p className="mb-3 text-sm text-muted">Aucun instrument n’a de groupe. Donnez-en un à chacun (Monde, US, Europe, Obligations…) avec « Modifier » pour voir ici le poids de chaque groupe.</p>
+      )}
       {groups.length === 0 ? <Empty>Aucune ligne détenue pour l’instant.</Empty> : (
         <div className="relative overflow-x-auto">
           <table className="w-full text-sm">
@@ -106,9 +112,10 @@ export function Positions({ positions, accounts, instruments, now, sort, by, onE
             {groups.map((g) => (
               <tbody key={g.key} className="divide-y divide-border">
                 <tr className="bg-surface-2">
-                  <th colSpan={2} scope="colgroup" className="px-2 py-1.5 text-left text-xs font-normal">
-                    <span className="font-medium">{g.label}</span> <span className="text-muted">· {g.rows.length} ligne{g.rows.length > 1 ? 's' : ''}</span>
+                  <th scope="colgroup" className="px-2 py-1.5 text-left text-xs font-normal">
+                    <span className="font-medium">{g.label}</span> <span className="text-muted">· {g.rows.length} ligne{g.rows.length > 1 ? 's' : ''}{g.mark !== undefined && ` · repère ${share(g.mark)}`}</span>
                   </th>
+                  <td className="px-2 py-1.5"><Weight value={total > 0 ? (sum(g.rows) / total) * 100 : null} mark={g.mark} /></td>{/* its lines over all lines: the sum of the bars below, whatever the account's own value */}
                   <td className="px-2 py-1.5 text-right text-xs tabular-nums text-muted">{eur(g.total)}</td>
                   <td colSpan={3} />
                 </tr>

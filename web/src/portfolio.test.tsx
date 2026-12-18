@@ -4,7 +4,7 @@ import { PortfolioScreen } from './screens/Portfolio';
 import { CountUp } from './motion-kit';
 import { Bar } from './portfolio/ui';
 import {
-  allocation, clipSeries, niceTicks, pct, share, signedEur, signedEur0, parseNum, periodChange, plainNum, portfolioTotals, quoteState, rangeStart, totalSeries,
+  clipSeries, niceTicks, pct, share, signedEur, signedEur0, parseNum, periodChange, plainNum, portfolioTotals, quoteState, rangeStart, totalSeries,
   type PfJson, type PfSeries, type PfView,
 } from './portfolio-kit';
 import type { Me } from './api';
@@ -139,9 +139,6 @@ describe('chart helpers', () => {
     expect(t.points).toEqual([pt('2026-01-01', 100), pt('2026-01-02', 150), pt('2026-01-03', 170)]);
     expect(t.invested).toEqual([pt('2026-01-01', 90), pt('2026-01-02', 130), pt('2026-01-03', 130)]);
   });
-  it('allocation has no rows (no NaN) when every valued line is worth 0', () => {
-    expect(allocation(pf.positions.map((p) => (p.quote ? { ...p, quote: { ...p.quote, price: 0 } } : p)))).toEqual([]);
-  });
   it('"Cours au" ignores ledger-priced lines', () => {
     const only = pf.positions.map((p) => (p.ticker === 'AI' ? { ...p, quote: { ...p.quote!, source: 'ledger', as_of: '2026-07-16' } } : p));
     expect(portfolioTotals({ ...pf, positions: only }, [], NOW).asOf).toBeNull();
@@ -268,10 +265,13 @@ describe('Portfolio screen', () => {
     stub(withPf({ positions: [...pf.positions, stray] }));
     const { container } = renderScreen();
     await screen.findByText('Hors compte');
-    const w = [...container.querySelectorAll('tbody tr td:nth-child(2) .text-right')].map((e) => parseFloat(e.textContent!.replace(',', '.')));
-    expect(w).toHaveLength(3);
-    expect(w.reduce((a, b) => a + b, 0)).toBeGreaterThan(99.5);
-    expect(w.reduce((a, b) => a + b, 0)).toBeLessThan(100.5);
+    // Line weights, then the section headers' shares: each set covers the whole portfolio.
+    for (const rows of ['tbody tr:not(.bg-surface-2)', 'tbody tr.bg-surface-2']) {
+      const w = [...container.querySelectorAll(`${rows} td:nth-child(2) .text-right`)].map((e) => parseFloat(e.textContent!.replace(',', '.')));
+      expect(w).toHaveLength(3);
+      expect(w.reduce((a, b) => a + b, 0)).toBeGreaterThan(99.5);
+      expect(w.reduce((a, b) => a + b, 0)).toBeLessThan(100.5);
+    }
   });
 
   it('share keeps one decimal; a value that rounds to zero prints without a sign', () => {
@@ -291,6 +291,7 @@ describe('Portfolio screen', () => {
     const pea = [...container.querySelectorAll('th[scope="colgroup"]')].find((h) => /PEA/.test(h.textContent!))!;
     expect(pea.parentElement!.textContent).toMatch(/1\s000,00\s€/); // lines are worth 728 €
     expect(pea.parentElement!.textContent).not.toMatch(/728,00/);
+    expect(pea.parentElement!.textContent).toMatch(/40,9\s%/); // the share is its lines' weight (728 of 1778), like the bars below it
   });
 
   it('CountUp under reduced motion renders the formatted final value', () => {
@@ -447,14 +448,27 @@ describe('Portfolio screen', () => {
     expect(late.className).toMatch(/text-warn/);
   });
 
-  it('allocation by group, with an optional reference from the profile', async () => {
+  const byGroup = async () => {
+    fireEvent.change(await screen.findByLabelText('Regrouper les lignes'), { target: { value: 'bucket' } });
+    return [...document.querySelector('table')!.querySelectorAll('tbody > tr:first-child')].map((tr) => tr.textContent!); // first table = positions
+  };
+
+  it('by group, each section header carries its share and the profile’s reference; there is no separate allocation card', async () => {
     stub(withView({ settings: { ...view.settings, profile: { reference_allocation: { Europe: 0.4, Bad: 5 } } } }));
+    const { container } = renderScreen();
+    const heads = await byGroup();
+    // 1050 € of FCPR (no group) outweighs the 728 € of Air Liquide.
+    expect(heads).toEqual([expect.stringMatching(/^Sans groupe · 1 ligne59,1\s%1\s050,00\s€/), expect.stringMatching(/^Europe · 1 ligne · repère 40,0\s%40,9\s%728,00\s€/)]);
+    expect(container.querySelector('table')!.textContent).not.toMatch(/repère 500/); // a share outside 0..1 is not a reference
+    expect(screen.queryByRole('heading', { name: 'Répartition par groupe' })).toBeNull();
+  });
+
+  it('section shares stay readable when every line is worth 0 (no NaN)', async () => {
+    stub(withPf({ positions: pf.positions.map((p) => (p.quote ? { ...p, quote: { ...p.quote, price: 0 } } : p)) }));
     renderScreen();
-    const card = (await screen.findByRole('heading', { name: 'Répartition par groupe' })).closest('section')!;
-    expect(card.textContent).toMatch(/Sans groupe.*Europe/); // 1050 € of FCPR outweighs the 728 € of Air Liquide
-    expect(card.textContent).toMatch(/Europe\s*repère 40,0 %/);
-    expect(card.textContent).not.toMatch(/repère 500/);
-    expect(card.textContent).not.toMatch(/Sans groupe\s*repère/);
+    const heads = await byGroup();
+    expect(heads.join(' ')).not.toMatch(/NaN/);
+    expect(heads[0]).toMatch(/—/);
   });
 
   it('the audit heads the page: line 1 is the next best action (bold lead as title), the rest is folded', async () => {
@@ -529,12 +543,13 @@ describe('Portfolio screen', () => {
     expect(screen.queryByText(/L’audit tranche avant le/)).toBeNull();
   });
 
-  it('allocation with no group anywhere explains itself instead of one 100 % bar', async () => {
-    stub({ ...withPf({ positions: pf.positions.map((p) => ({ ...p, bucket: '' })) }) });
+  it('by group with no group anywhere, the table says how to get one', async () => {
+    stub(withPf({ positions: pf.positions.map((p) => ({ ...p, bucket: '' })) }));
     renderScreen();
-    const card = (await screen.findByRole('heading', { name: 'Répartition par groupe' })).closest('section')!;
-    expect(card.textContent).toMatch(/Aucun instrument n’a de groupe/);
-    expect(card.textContent).not.toMatch(/Sans groupe/);
+    expect(screen.queryByText(/Aucun instrument n’a de groupe/)).toBeNull(); // not in the default, by-account view
+    const heads = await byGroup();
+    expect(screen.getByText(/Aucun instrument n’a de groupe/)).toBeTruthy();
+    expect(heads).toEqual([expect.stringMatching(/^Sans groupe · 2 lignes100,0\s%/)]);
   });
 
   it('a row carries its group; "Regrouper : groupe" re-sections the table by group and the row then carries its account', async () => {
@@ -545,11 +560,11 @@ describe('Portfolio screen', () => {
     const heads = () => [...table.querySelectorAll('tbody > tr:first-child')].map((tr) => tr.textContent!);
     const air = () => within(table).getByText('Air Liquide').closest('tr')!.textContent!;
     // By account (default), largest first.
-    expect(heads()).toEqual([expect.stringMatching(/^Assurance vie · 1 ligne1\s050,00\s€/), expect.stringMatching(/^PEA principal · 1 ligne728,00\s€/)]);
+    expect(heads()).toEqual([expect.stringMatching(/^Assurance vie · 1 ligne59,1\s%1\s050,00\s€/), expect.stringMatching(/^PEA principal · 1 ligne40,9\s%728,00\s€/)]);
     expect(air()).toMatch(/AI · cœur · Europe/);
     fireEvent.change(screen.getByLabelText('Regrouper les lignes'), { target: { value: 'bucket' } });
     // By group: the Répartition card's groups and subtotals, with their lines; nothing is hidden.
-    expect(heads()).toEqual([expect.stringMatching(/^Sans groupe · 1 ligne1\s050,00\s€/), expect.stringMatching(/^Europe · 1 ligne728,00\s€/)]);
+    expect(heads()).toEqual([expect.stringMatching(/^Sans groupe · 1 ligne59,1\s%1\s050,00\s€/), expect.stringMatching(/^Europe · 1 ligne40,9\s%728,00\s€/)]);
     expect(air()).toMatch(/AI · cœur · PEA principal/);
     expect(within(table).getByText('Private Equity Fund').closest('tr')!.textContent).toMatch(/FCPR · Assurance vie/);
   });

@@ -1,12 +1,9 @@
 import { useRef, useState, type UIEvent } from 'react';
 import { Card } from '../motion-kit';
-import {
-  agoText, allocation, daysBetween, eur, longDate, pct, qty, referenceAllocation, share,
-  type PfInstrument, type PfPosition, type PfTx, type PfView,
-} from '../portfolio-kit';
+import { agoText, daysBetween, eur, longDate, pct, qty, type PfInstrument, type PfPosition, type PfTx, type PfView } from '../portfolio-kit';
 import { Icon, type IconName } from '../icons';
 import { renderInline } from '../inline-md';
-import { Badge, Bar, DETAILS, EditButton, Empty, Section, Summary, ghostBtn } from './ui';
+import { Badge, DETAILS, EditButton, Empty, Section, Summary, ghostBtn } from './ui';
 
 const STATUS: Record<string, string> = { watching: 'en suivi' };
 /** The audit's read of the thesis. Icon and words carry it, colour only reinforces. */
@@ -62,8 +59,12 @@ export function Pistes({ instruments, positions, now, onEdit }: { instruments: P
                   <EditButton label={`Modifier l’instrument ${i.ticker}`} onClick={() => onEdit(i.ticker)} />
                 </div>
                 {conf && <p className={`inline-flex items-center gap-1.5 rounded-full border border-current/30 px-2.5 py-0.5 text-xs font-medium ${conf.tone}`}><Icon name={conf.icon} size={14} />{conf.label}</p>}
+                <div className="space-y-1.5 lg:grid lg:grid-cols-2 lg:gap-x-8 lg:space-y-0">{/* the card spans the page on a wide screen: why on the left, when and how much on the right */}
+                <div className="space-y-1.5">
                 {n?.thesis && <p><span className="text-muted">Thèse :</span> {n.thesis}</p>}
                 {n?.entry_condition && <p><span className="text-muted">Entrée :</span> {n.entry_condition}</p>}
+                </div>
+                <div className="space-y-1.5">
                 {n?.review_by && (
                   <p><span className="text-muted">L’audit tranche avant le</span> {longDate(n.review_by)} · <Countdown date={n.review_by} now={now} watching={n.status === 'watching'} /></p>
                 )}
@@ -79,6 +80,8 @@ export function Pistes({ instruments, positions, now, onEdit }: { instruments: P
                     <ul className="mt-1 space-y-0.5">{n.log.map((l, k) => <li key={k}><span className="text-muted">{longDate(l.date)}</span> · {l.note}</li>)}</ul>
                   </details>
                 )}
+                </div>
+                </div>
               </li>
             );
           })}
@@ -104,33 +107,6 @@ export function Pistes({ instruments, positions, now, onEdit }: { instruments: P
           </details>
         )}
         </>
-      )}
-    </Section>
-  );
-}
-
-export function Allocation({ positions, profile }: { positions: PfPosition[]; profile: unknown }) {
-  const rows = allocation(positions);
-  const ref = referenceAllocation(profile);
-  return (
-    <Section title="Répartition par groupe" meta="lignes détenues et valorisées">
-      {rows.length === 0 ? <Empty>Aucune ligne valorisée.</Empty> : rows.every((r) => !r.bucket) ? (
-        <Empty>Aucun instrument n’a de groupe. Donnez-en un à chacun (Monde, US, Europe, Obligations…) avec « Modifier » pour voir ici le poids de chaque groupe.</Empty>
-      ) : (
-        <ul className="space-y-3">
-          {rows.map((r) => {
-            const mark = ref[r.bucket];
-            return (
-              <li key={r.bucket} className="text-sm">
-                <div className="flex flex-wrap justify-between gap-x-3">
-                  <span className="font-medium">{r.bucket || 'Sans groupe'}{mark !== undefined && <span className="ml-2 text-xs font-normal text-muted">repère {share(mark)}</span>}</span>
-                  <span className="tabular-nums text-muted">{share(r.weight)} · {eur(r.value)}</span>
-                </div>
-                <div className="mt-1"><Bar value={r.weight} mark={mark} /></div>
-              </li>
-            );
-          })}
-        </ul>
       )}
     </Section>
   );
