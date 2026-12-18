@@ -94,6 +94,47 @@ describe('veille screen', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
+  it('a YouTube card shows its own poster, and each origin names its own link', async () => {
+    stub([
+      card({ path: 'F/yt.md', title: 'Vidéo', source: 'https://www.youtube.com/watch?v=abc', media: { video: null, still: 'F/media/yt-abc.jpg' } }),
+      card({ path: 'F/gh.md', title: 'Dépôt', source: 'https://github.com/o/r', media: null }),
+      card({ path: 'F/ig.md', title: 'Reel' }),
+    ]);
+    render(<VeilleScreen />);
+    const linkOf = async (title: string) => {
+      fireEvent.click(await screen.findByRole('button', { name: title }));
+      const dialog = await screen.findByRole('dialog');
+      const link = dialog.querySelector('a')!;
+      const out = { dialog, text: link.textContent, href: link.getAttribute('href'), video: dialog.querySelector('video'), img: dialog.querySelector('img') };
+      fireEvent.keyDown(window, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      return out;
+    };
+    const yt = await linkOf('Vidéo');
+    expect(yt).toMatchObject({ text: 'Ouvrir sur YouTube', href: 'https://www.youtube.com/watch?v=abc', video: null });
+    expect(yt.img?.getAttribute('src')).toBe('/ui/media/F/media/yt-abc.jpg');
+    expect(yt.img?.className).toContain('object-contain');
+    expect(await linkOf('Dépôt')).toMatchObject({ text: 'Ouvrir sur GitHub', video: null, img: null });
+    const ig = await linkOf('Reel');
+    expect(ig.text).toBe('Ouvrir le reel');
+    expect(ig.video).not.toBeNull();
+  });
+
+  it('plays a YouTube video in place, asking YouTube for nothing until play is pressed', async () => {
+    const id = 'abcDEF_-123';
+    stub([card({ title: 'Vidéo', source: `https://www.youtube.com/watch?v=${id}&t=10`, media: { video: null, still: 'F/media/yt.jpg' } })]);
+    render(<VeilleScreen />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Vidéo' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.querySelector('iframe')).toBeNull();
+    expect(dialog.querySelector('img')?.getAttribute('src')).toBe('/ui/media/F/media/yt.jpg');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Lire la vidéo' }));
+    const frame = dialog.querySelector('iframe')!;
+    expect(frame.getAttribute('src')).toBe(`https://www.youtube-nocookie.com/embed/${id}?autoplay=1`);
+    expect(frame.getAttribute('referrerpolicy')).toBe('strict-origin-when-cross-origin');
+    expect(within(dialog).getByText('Ouvrir sur YouTube')).toBeTruthy(); // the way out when a video refuses to be embedded
+  });
+
   it('remembers what was read across mounts', async () => {
     stub([card()]);
     const first = render(<VeilleScreen />);
@@ -128,7 +169,7 @@ describe('veille screen', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Titre A' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Mettre à la corbeille' }));
     expect(posts).toEqual([]); // nothing before the confirmation
-    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Mettre ce reel à la corbeille ?' })).getByRole('button', { name: 'Mettre à la corbeille' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Mettre cette note à la corbeille ?' })).getByRole('button', { name: 'Mettre à la corbeille' }));
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]).toMatchObject({ url: '/ui/api/veille/trash', body: JSON.stringify({ path: 'Bookmarks/Instagram/2026-12-01_a.md', confirm: true }) });
     expect(posts[0]!.headers['X-SB-Action']).toBe('1');
@@ -159,9 +200,9 @@ describe('veille screen', () => {
     await waitFor(() => screen.getByText('Titre A'));
     fireEvent.click(screen.getByRole('button', { name: 'Titre A' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Mettre à la corbeille' }));
-    await screen.findByRole('dialog', { name: 'Mettre ce reel à la corbeille ?' });
+    await screen.findByRole('dialog', { name: 'Mettre cette note à la corbeille ?' });
     fireEvent.keyDown(window, { key: 'Escape' });
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Mettre ce reel à la corbeille ?' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Mettre cette note à la corbeille ?' })).toBeNull());
     expect(screen.getByRole('dialog', { name: 'Titre A' })).toBeTruthy();
   });
 

@@ -3,7 +3,8 @@
 Scheduled LLM-enrichment jobs for the second brain, plus the auth/status dashboard.
 Job #1: **Instagram bookmark summarizer** — saved reels → transcribed → summarized →
 notes in the vault, written through the brain's `create_note` (in the topic's folder, + the
-mp4 in `media/`, embedded and playable in Obsidian). Job #2: **daily briefing** (below).
+mp4 in `media/`, embedded and playable in Obsidian); a YouTube playlist and starred GitHub
+repositories feed the same folder ("Other veille sources" below). Job #2: **daily briefing** (below).
 Job #3: **investment audit** — the [claude-pea](https://github.com/Pekno/claude-pea) daily
 portfolio audit moved in-house, reports delivered to the vault, ledger on `/portfolio`.
 
@@ -191,14 +192,38 @@ uploads it. One file at a time, at most 60 per run (press again for the rest), i
 New reels get their still at import time (a failed still never fails the reel); this job backfills
 the reels imported before. The veille view of the web dashboard shows the stills.
 
-## Adding a source (YouTube, …)
+## Other veille sources: YouTube and GitHub stars
 
-The job framework is generic (`src/jobs/types.ts`: id + cadence + `run()`):
+Two more jobs feed the same topic and folder as the reels, so their notes show on the Veille screen
+and get the same trash, related topics and `veille-link` backfill. Each exists only when its key is
+set, runs on the reels' cadence and imports at most `SCAN_AMOUNT` (30) items per run. Every veille
+note is `type: reel`, whatever its source; the `source` URL says where it comes from.
 
-1. New fetcher (a `yt_fetch.py` with yt-dlp, or pure TS if the source has a sane API)
-   emitting the same `{pk, code, caption, author, taken_at, file}` contract.
-2. New job file reusing `transcribe.ts`, `claude.ts`, `note.ts`, `vault.ts` as-is.
-3. `register()` it in `src/index.ts`; `create_topic bookmarks/youtube`. No server changes.
+- **`youtube-bookmarks`** (`YOUTUBE_PLAYLIST`, a URL or an id): the videos and shorts of one playlist,
+  public or unlisted, read with yt-dlp, so there is no sign-in (Watch Later and Liked videos cannot
+  be read that way: save into a playlist of your own). The video stays on YouTube; the note keeps its
+  thumbnail (`media/yt-{id}.jpg`, the import index, as the mp4 is for reels), a link and the
+  transcript. The transcript is YouTube's own captions (written ones in the video's language, else
+  the automatic ones); a video without any goes through whisper when it lasts 10 minutes or less,
+  and is otherwise summarized from its title and description. Only the first 30,000 characters of a
+  transcript are summarized and kept. yt-dlp is not pinned in the image: YouTube breaks old versions,
+  so a failing job usually means "rebuild the image".
+- **`github-stars`** (`GITHUB_STARS_USER`): the account's starred repositories, existing ones
+  included, newest first. Description, facts and README go to Claude; there is no media. A note is
+  named `{star date}_{owner}--{repo}`, which makes the folder (and its trash) the import index.
+  `GITHUB_PAT` (`RUNNER_GITHUB_PAT` in the compose file) is optional: stars are public, the token
+  only lifts the API's rate limit of 60 requests an hour per IP.
+
+## Adding a source
+
+The job framework is generic (`src/jobs/types.ts`: id + cadence + `run()`), and `src/veille.ts`
+holds what every veille import shares (prompt format, summary check, `create_note`, the run loop):
+
+1. A fetcher for the source (a CLI behind `execFile` like `youtube.ts`, or plain `fetch`).
+2. A job file that calls `openVeille`, gives `summarize` its text (a head prompt in `prompts/`,
+   the shared `summarize-format.md` follows it) and `write` its note. Pick an import index that
+   lives in the vault and survives the trash.
+3. `register()` it in `src/index.ts` behind its env key. No server changes.
 
 ## Dev
 

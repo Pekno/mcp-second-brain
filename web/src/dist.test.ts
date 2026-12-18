@@ -9,6 +9,8 @@ const DIST = join(process.cwd(), 'dist');
 const ALLOWED = [
   /^http:\/\/www\.w3\.org\/(1998\/Math\/MathML|1999\/xlink|2000\/svg|XML\/1998\/namespace)$/,
   /^https:\/\/react\.dev\/errors\/?$/,
+  // The one address that IS fetched, and only when play is pressed on a YouTube card (the CSP's frame-src).
+  /^https:\/\/www\.youtube-nocookie\.com\/embed\//,
 ];
 
 function files(dir: string): string[] {

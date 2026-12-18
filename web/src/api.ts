@@ -92,7 +92,8 @@ export interface VeilleCard {
   source: string | null;
   code: string | null;
   captionOnly: boolean;
-  media: { video: string; still: string } | null;
+  /** `video` is null for a video kept elsewhere (YouTube): a poster alone */
+  media: { video: string | null; still: string } | null;
   /** trash only */
   trashedAt?: string;
 }

@@ -19,6 +19,16 @@ const schema = z.object({
   JITTER_MINUTES: z.coerce.number().int().nonnegative().default(60),
   SCAN_AMOUNT: z.coerce.number().int().positive().default(30),
   SCAN_MAX_PAGES: z.coerce.number().int().positive().default(40),
+  /**
+   * YouTube playlist (URL or id, public or unlisted) whose videos and shorts feed the veille
+   * (job `youtube-bookmarks`). Empty = job not scheduled.
+   */
+  YOUTUBE_PLAYLIST: z.string().default(''),
+  YTDLP_BIN: z.string().default('yt-dlp'),
+  /** GitHub account whose starred repositories feed the veille (job `github-stars`). Empty = job not scheduled. */
+  GITHUB_STARS_USER: z.string().regex(/^[A-Za-z0-9-]*$/).default(''),
+  /** Optional GitHub token, no permission needed: 5,000 API requests an hour instead of 60 per IP. */
+  GITHUB_PAT: z.string().default(''),
   DASHBOARD_PORT: z.coerce.number().int().positive().default(8766),
   /**
    * Credential-accepting endpoints (IG password, Claude code) refuse plain HTTP unless this

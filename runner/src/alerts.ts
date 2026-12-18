@@ -45,6 +45,14 @@ const DIAGNOSES: Array<[RegExp, string]> = [
     'Instagram is rate-limiting the account — wait a few hours; no reconnect needed.',
   ],
   [
+    /YouTube (playlist listing|video lookup|audio download) failed/i,
+    'YouTube fetch failed: check YOUTUBE_PLAYLIST is public or unlisted; if YouTube changed again, rebuild the runner image to get a newer yt-dlp.',
+  ],
+  [
+    /GitHub .* failed \((403|429)\)/i,
+    'GitHub is rate-limiting the runner: set GITHUB_PAT (read-only) on it, or wait an hour.',
+  ],
+  [
     /client_credentials|OIDC discovery failed|OIDC metadata|access_denied|invalid_client|unauthorized_client/i,
     "Brain /mcp token refused: check the runner's IdP client (BRAIN_MCP_CLIENT_ID/SECRET, its grant, access to BRAIN_MCP_RESOURCE).",
   ],

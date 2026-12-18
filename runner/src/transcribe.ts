@@ -56,6 +56,15 @@ async function getContext(modelFile: string): Promise<WhisperContext> {
   return context;
 }
 
+// Two jobs can transcribe at once (reels, YouTube) and share the one context, and the model
+// download behind it: one file at a time.
+let whisperQueue: Promise<unknown> = Promise.resolve();
+function oneAtATime<T>(fn: () => Promise<T>): Promise<T> {
+  const next = whisperQueue.then(fn);
+  whisperQueue = next.catch(() => {});
+  return next;
+}
+
 /** Runs a binary, rejecting on a non-zero exit. Injectable so tests need no ffmpeg. */
 export type Exec = (file: string, args: string[], opts: { timeout: number }) => Promise<{ stdout: string }>;
 
@@ -93,9 +102,10 @@ export async function transcribeVideo(
     { timeout: 120_000 },
   );
   try {
-    const ctx = await getContext(await ensureModel(modelsDir, model));
-    const { promise } = ctx.transcribeFile(wav, { language: 'auto', temperature: 0 });
-    const res = await promise;
+    const res = await oneAtATime(async () => {
+      const ctx = await getContext(await ensureModel(modelsDir, model));
+      return ctx.transcribeFile(wav, { language: 'auto', temperature: 0 }).promise;
+    });
     const text = res.result ?? res.segments?.map((s) => s.text).join('') ?? '';
     return text.trim();
   } finally {

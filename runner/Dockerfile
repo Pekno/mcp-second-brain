@@ -26,9 +26,12 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg python3 python3-venv gosu \
     && rm -rf /var/lib/apt/lists/* \
     && python3 -m venv /opt/venv \
-    && /opt/venv/bin/pip install --no-cache-dir 'instagrapi>=2.8,<3' requests \
+    && /opt/venv/bin/pip install --no-cache-dir 'instagrapi>=2.8,<3' requests 'yt-dlp[default]' \
     && npm install -g @anthropic-ai/claude-code@2.1.326
 ENV PYTHON_BIN=/opt/venv/bin/python
+# yt-dlp (the YouTube veille job) is NOT pinned, unlike the rest: YouTube breaks old versions, so
+# each image build takes the latest. It runs its JavaScript on this image's own node.
+ENV YTDLP_BIN=/opt/venv/bin/yt-dlp
 COPY package.json ./
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
