@@ -480,7 +480,7 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
     "title": "Delete topic",
   },
   {
-    "description": "The headline tool. Resolves a topic (or infers it) to its sources, fans out to the vault, Paperless and GitHub in parallel, and returns ranked, cited hits. A down source degrades gracefully; \`routed_to\` shows what was queried. Searching a parent topic also sweeps its sub-topics (e.g. \`projects\` includes \`projects/side-app\`); each is still sensitivity-gated.",
+    "description": "The headline tool. Resolves a topic (or infers it) to its sources, fans out to the vault, Paperless, GitHub and Google Calendar (events from a year back to a year ahead) in parallel, and returns ranked, cited hits. A down source degrades gracefully; \`routed_to\` shows what was queried. Searching a parent topic also sweeps its sub-topics (e.g. \`projects\` includes \`projects/side-app\`); each is still sensitivity-gated.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false,
@@ -725,11 +725,15 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
     "title": "Get agenda",
   },
   {
-    "description": "Create a dated reminder or appointment. Pass \`note_path\` to attach it to an existing note as a task line in the vault (\`- [ ] text 📅 date\`) — the reminder inherits that note's context. Without \`note_path\`, pass \`topic\`: a standalone item is an appointment (e.g. a dentist visit), created in Google Calendar when the topic routes one, otherwise as a reminder note with \`due:\` frontmatter in the topic's folder; the result says where it landed (\`source\` for a calendar event, \`path\` for a vault note). Add \`time\` (HH:MM) for an individual push notification at that moment on the day itself (vault reminders), on top of the morning digest; a calendar event is one hour long and Google notifies it.",
+    "description": "Create a dated reminder or appointment. Pass \`note_path\` to attach it to an existing note as a task line in the vault (\`- [ ] text 📅 date\`) — the reminder inherits that note's context. Add \`appointment: true\` when that item is an appointment (a visit, a meeting) rather than a to-do: the event is created in the Google Calendar routed by the note's own topic (\`domain\`) and the note keeps one dated line linking to it (\`- 📅 date text ([rendez-vous](url))\`); it stays a task line when no calendar may take it (none routed, or a \`high\` note). To link a note to an event that already exists, append that same line with \`append_to_note\`, taking the \`uri\` from \`get_agenda\` or \`search_knowledge\`. Without \`note_path\`, pass \`topic\`: a standalone item is an appointment (e.g. a dentist visit), created in Google Calendar when the topic routes one, otherwise as a reminder note with \`due:\` frontmatter in the topic's folder; the result says where it landed (\`source\` for a calendar event, \`path\` for a vault note). Add \`time\` (HH:MM) for an individual push notification at that moment on the day itself (vault reminders), on top of the morning digest; a calendar event is one hour long and Google notifies it.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false,
       "properties": {
+        "appointment": {
+          "description": "With \`note_path\`: create a calendar event and link it from the note, instead of a task line",
+          "type": "boolean",
+        },
         "date": {
           "description": "Due date, YYYY-MM-DD",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$",

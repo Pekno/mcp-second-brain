@@ -2,7 +2,8 @@ import type { ServerContext } from './context.js';
 import { isExternalAdapter, isReadable, isSearchable, type KnowledgeHit } from './adapters/types.js';
 import { BrainError, guardPath, guardReadPath, externalBlocked, isHigh, redact } from './gates.js';
 import { isSafeVaultPath, normalizeVaultPath } from './security.js';
-import { vaultPathInScope, vaultNoteLinked } from './routing/scope.js';
+import { vaultPathInScope, vaultNoteLinked, highTopics, highExclusions } from './routing/scope.js';
+import { noteDomains, noteTags, domainLinkBlocked } from './adapters/obsidian.js';
 import { buildFrontmatter, noteOutline, noteSection, serializeNote, validateDomain } from './conventions.js';
 import { normalizeTag } from './tags.js';
 import { hintVaultWrite } from './memory/sync.js';
@@ -324,7 +325,7 @@ export async function agendaDigest(ctx: ServerContext) {
 
 export async function createReminder(
   ctx: ServerContext,
-  args: { text: string; date: string; time?: string; note_path?: string; topic?: string },
+  args: { text: string; date: string; time?: string; note_path?: string; topic?: string; appointment?: boolean },
 ) {
   const { write } = obsidian(ctx);
   const { text, date } = args;
@@ -335,6 +336,10 @@ export async function createReminder(
     const path = guardPath(ctx, args.note_path);
     if (!(await write.exists(path))) {
       throw new BrainError('not_found', `Note not found: ${path} — omit note_path to create a standalone reminder`);
+    }
+    if (args.appointment) {
+      const made = await noteAppointment(ctx, path, text, date, args.time);
+      if (made) return made;
     }
     await write.appendNote(path, taskLine);
     hintVaultWrite(ctx, path);
@@ -380,6 +385,42 @@ export async function createReminder(
   const note = await write.createNote(path, serializeNote(fm, ''));
   hintVaultWrite(ctx, path);
   return { path: note.path, date, attached: false };
+}
+
+/**
+ * An appointment taken from a note: the event goes to the calendar routed by one of the note's own
+ * topics (`domain`), and the note keeps one dated line linking to it. The line has no checkbox, so
+ * the vault agenda does not list the appointment a second time: the calendar stays its one home.
+ * Undefined when no calendar may take it (no topic of the note routes one, or the note is `high`).
+ */
+async function noteAppointment(ctx: ServerContext, path: string, text: string, date: string, time?: string) {
+  const { read, write } = obsidian(ctx);
+  const { frontmatter, body } = await read.readNote(path);
+  const domains = noteDomains(frontmatter);
+  // Invariant #3: `high` by any of its marks (a high topic's folder, route tag, or slug in `domain`).
+  const high = domainLinkBlocked(highExclusions(highTopics(ctx), () => false), path, noteTags(frontmatter), domains);
+  for (const cal of ctx.registry.schedulable()) {
+    if (high && isExternalAdapter(cal)) continue;
+    for (const slug of domains) {
+      const route = ctx.store.getTopic(slug)?.sources[cal.id];
+      if (route === undefined) continue;
+      const made = await cal.createEvent(route, {
+        text: redact(text),
+        date,
+        time,
+        description: redact(`Second Brain · ${path}`),
+      });
+      if (!made) continue;
+      const line = `- 📅 ${time ? `${date} ${time}` : date} ${text}${made.uri ? ` ([rendez-vous](${made.uri}))` : ''}`;
+      // asked twice, the event is the same one: the note keeps a single line
+      if (!body.includes(line)) {
+        await write.appendNote(path, `\n${line}\n`);
+        hintVaultWrite(ctx, path);
+      }
+      return { path, date, uri: made.uri, source: cal.id, created: made.created, attached: true };
+    }
+  }
+  return undefined;
 }
 
 /** Unchecked task line, split so the box can be flipped in place. */

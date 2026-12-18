@@ -36,7 +36,13 @@ export const createReminder: ToolFactory = (ctx: ServerContext): ToolDef => ({
     description:
       'Create a dated reminder or appointment. Pass `note_path` to attach it to an existing note ' +
       'as a task line in the vault (`- [ ] text 📅 date`) — the reminder inherits that note\'s ' +
-      'context. Without `note_path`, pass `topic`: a standalone item is an appointment (e.g. a ' +
+      'context. Add `appointment: true` when that item is an appointment (a visit, a meeting) ' +
+      'rather than a to-do: the event is created in the Google Calendar routed by the note\'s own ' +
+      'topic (`domain`) and the note keeps one dated line linking to it ' +
+      '(`- 📅 date text ([rendez-vous](url))`); it stays a task line when no calendar may take it ' +
+      '(none routed, or a `high` note). To link a note to an event that already exists, append that ' +
+      'same line with `append_to_note`, taking the `uri` from `get_agenda` or `search_knowledge`. ' +
+      'Without `note_path`, pass `topic`: a standalone item is an appointment (e.g. a ' +
       'dentist visit), created in Google Calendar when the topic routes one, otherwise as a ' +
       'reminder note with `due:` frontmatter in the topic\'s folder; the result says where it ' +
       'landed (`source` for a calendar event, `path` for a vault note). Add `time` (HH:MM) for ' +
@@ -47,6 +53,10 @@ export const createReminder: ToolFactory = (ctx: ServerContext): ToolDef => ({
       date: DATE.describe('Due date, YYYY-MM-DD'),
       time: TIME.optional().describe('Optional HH:MM (local) — a vault reminder gets a timed push that day; a calendar event starts then'),
       note_path: z.string().optional().describe('Existing note to attach the reminder to'),
+      appointment: z
+        .boolean()
+        .optional()
+        .describe('With `note_path`: create a calendar event and link it from the note, instead of a task line'),
       topic: z.string().optional().describe('Topic slug for a standalone reminder note'),
     },
   },
@@ -58,6 +68,7 @@ export const createReminder: ToolFactory = (ctx: ServerContext): ToolDef => ({
           date: String(args.date),
           time: args.time ? String(args.time) : undefined,
           note_path: args.note_path ? String(args.note_path) : undefined,
+          appointment: args.appointment === true,
           topic: args.topic !== undefined ? String(args.topic) : undefined,
         }),
       ),

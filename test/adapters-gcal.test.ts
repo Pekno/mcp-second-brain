@@ -141,6 +141,72 @@ describe('GcalAdapter.agenda', () => {
   });
 });
 
+describe('GcalAdapter.search', () => {
+  it('asks Google for the text a year back and ahead, and returns the nearest events first', async () => {
+    const { adapter, eventCalls } = setup(() =>
+      json({
+        items: [
+          { summary: 'Dentiste', htmlLink: 'https://g/old', start: { dateTime: '2026-01-12T09:00:00+01:00' } },
+          { summary: 'Dentiste annulé', status: 'cancelled', htmlLink: 'https://g/x', start: { date: '2026-07-06' } },
+          { summary: 'Dentiste contrôle', htmlLink: 'https://g/last', start: { dateTime: '2026-07-02T12:30:00Z' } },
+          { htmlLink: 'https://g/next', start: { date: '2026-07-20' }, end: { date: '2026-07-21' } },
+        ],
+      }),
+    );
+    const hits = await adapter.search(' dentiste ', { calendars: ['a@x.com'] }, 2);
+
+    const url = new URL(eventCalls()[0]!.url);
+    expect(url.pathname).toBe('/calendar/v3/calendars/a%40x.com/events');
+    expect(url.searchParams.get('q')).toBe('dentiste');
+    expect(url.searchParams.get('singleEvents')).toBe('true');
+    expect(url.searchParams.get('timeMin')).toBe('2025-07-06T12:00:00.000Z');
+    expect(url.searchParams.get('timeMax')).toBe('2027-07-06T12:00:00.000Z');
+    // the past visit of four days ago comes before the one in two weeks; January falls off the limit
+    expect(hits).toEqual([
+      {
+        source: 'gcal',
+        title: 'Dentiste contrôle',
+        excerpt: '2026-07-02 14:30',
+        uri: 'https://g/last',
+        meta: { calendar: 'a@x.com', kind: 'event', date: '2026-07-02', time: '14:30' },
+        score: 1,
+      },
+      {
+        source: 'gcal',
+        title: '(occupé)',
+        excerpt: '2026-07-20',
+        uri: 'https://g/next',
+        meta: { calendar: 'a@x.com', kind: 'event', date: '2026-07-20' },
+        score: 0.5,
+      },
+    ]);
+  });
+
+  it('lists what is coming for an empty query (the drill-down), over every routed calendar', async () => {
+    const { adapter, eventCalls } = setup((c) =>
+      json({
+        items: c.url.includes('b%40x.com')
+          ? [{ summary: 'B', htmlLink: 'https://g/b', start: { date: '2026-07-07' } }]
+          : [{ summary: 'A', htmlLink: 'https://g/a', start: { date: '2026-07-09' } }],
+      }),
+    );
+    const hits = await adapter.search('', { calendars: ['a@x.com', 'b@x.com'] }, 10);
+    const first = new URL(eventCalls()[0]!.url).searchParams;
+    expect(first.has('q')).toBe(false);
+    expect(first.get('timeMin')).toBe(NOW);
+    expect(hits.map((h) => h.title)).toEqual(['B', 'A']);
+  });
+
+  it('sends nothing without a calendar, and rejects when one answers non-OK so the search can warn', async () => {
+    const { adapter, calls } = setup(() => new Response('', { status: 403 }));
+    expect(await adapter.search('x', { calendars: [] }, 5)).toEqual([]);
+    expect(calls).toHaveLength(0);
+    await expect(adapter.search('x', { calendars: ['a@x.com'] }, 5)).rejects.toThrow(
+      "Google Calendar 'a@x.com' answered HTTP 403",
+    );
+  });
+});
+
 describe('GcalAdapter.createEvent', () => {
   const created = () => json({ htmlLink: 'https://g/new' }, 200);
 
