@@ -78,6 +78,20 @@ describe('veillePage', () => {
     expect(json).not.toContain('Transcript');
   });
 
+  it('a YouTube video shows its embedded poster without a video; a repository has no media and no caption badge', async () => {
+    const note = (source: string, rest: string) => `---\ntype: reel\ntags: []\nsource: ${source}\nauthor: bob\nsaved: 2026-12-01\n---\n# T\n\n**A line**\n\n## Ideas & actions\n- do it\n\n## Source\n\n${rest}`;
+    const { ctx } = setup({
+      [`${FOLDER}/2026-12-03_video.md`]: note('https://www.youtube.com/watch?v=abc', '![[yt-abc_-123.jpg]]\n\nhttps://www.youtube.com/watch?v=abc\n\n## Transcript\n\nspoken\n'),
+      [`${FOLDER}/2026-12-02_silent.md`]: note('https://www.youtube.com/watch?v=def', '![[yt-def.jpg]]\n\n## Transcript\n\n(no speech detected)\n'),
+      [`${FOLDER}/2026-12-01_o--r.md`]: note('https://github.com/o/r', 'https://github.com/o/r\n'),
+    });
+    const [video, silent, repo] = (await veillePage(ctx)).cards;
+    expect(video!.media).toEqual({ video: null, still: `${FOLDER}/media/yt-abc_-123.jpg` });
+    expect(video!.captionOnly).toBe(false);
+    expect(silent!.captionOnly).toBe(true);
+    expect(repo).toMatchObject({ media: null, captionOnly: false, source: 'https://github.com/o/r' });
+  });
+
   it('pages with a cursor and filters by category', async () => {
     const notes: Record<string, string> = {};
     for (let i = 1; i <= 5; i++) notes[`${FOLDER}/2026-12-0${i}_n${i}.md`] = reel({ title: `N${i}`, code: `c${i}`, source: `https://i/${i}`, category: i % 2 ? 'finance' : 'home' });

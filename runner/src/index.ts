@@ -10,6 +10,8 @@ import { buildDashboard } from './dashboard.js';
 import { loadJson } from './jobs/types.js';
 import type { JobStatus } from './jobs/types.js';
 import { instagramBookmarksJob } from './jobs/instagram-bookmarks.js';
+import { youtubeBookmarksJob } from './jobs/youtube-bookmarks.js';
+import { githubStarsJob } from './jobs/github-stars.js';
 import { reelStillsJob } from './jobs/reel-stills.js';
 import { dailyBriefingJob } from './jobs/daily-briefing.js';
 import { investmentAuditJob } from './jobs/investment-audit.js';
@@ -34,6 +36,9 @@ db.importLegacyStatus(await loadJson<Record<string, JobStatus>>(path.join(cfg.ST
 const scheduler = new JobScheduler(db, { url: cfg.NTFY_URL, token: cfg.NTFY_TOKEN, dashboardUrl: dashboardUrl(cfg) });
 
 scheduler.register(instagramBookmarksJob(cfg, vault, auth));
+// The other veille sources exist only when configured (a playlist, a GitHub account).
+if (cfg.YOUTUBE_PLAYLIST) scheduler.register(youtubeBookmarksJob(cfg, vault, auth));
+if (cfg.GITHUB_STARS_USER) scheduler.register(githubStarsJob(cfg, vault, auth));
 // Manual only (writes posters into the vault): never armed, runs when pressed on the dashboard.
 scheduler.register(reelStillsJob(cfg, vault));
 // Jobs #2/#3 exist only when scheduled — set their HH:MM env to enable.

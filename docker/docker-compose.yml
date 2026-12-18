@@ -114,6 +114,14 @@ services:
       WHISPER_MODEL: ${WHISPER_MODEL:-small} # `base` if the NAS CPU struggles
       INTERVAL_MINUTES: "240"
       JITTER_MINUTES: "60"
+      # Other veille sources, each a job that exists only when its key is set. Their notes land in
+      # the same folder as the reels. YOUTUBE_PLAYLIST: a public or unlisted playlist (URL or id).
+      # GITHUB_STARS_USER: the account whose starred repos are imported (existing stars included,
+      # 30 per run). The token is optional: stars are public, it only lifts GitHub's rate limit.
+      # It has its own variable on purpose, so the brain's GITHUB_PAT is not handed to the runner.
+      YOUTUBE_PLAYLIST: ${YOUTUBE_PLAYLIST:-}
+      GITHUB_STARS_USER: ${GITHUB_STARS_USER:-}
+      GITHUB_PAT: ${RUNNER_GITHUB_PAT:-}
       # Credential endpoints refuse plain HTTP unless this is true. Behind NPM/TLS the
       # proxy forwards x-forwarded-proto=https, so leave it unset; set it only for
       # first-boot setup while brain-web is still plain-HTTP LAN, then unset it.

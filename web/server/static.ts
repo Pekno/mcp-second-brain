@@ -57,10 +57,14 @@ export async function serveAsset(webDist: string, rawName: string, res: ServerRe
   res.end(body);
 }
 
-/** Headers for the app shell (index.html). The CSP is report-only for now (browser console, no report endpoint). */
+/**
+ * Headers for the app shell (index.html). The CSP is report-only for now (browser console, no report endpoint).
+ * Everything is `'self'` but one frame: YouTube's no-cookie player, which the Veille screen loads when play is pressed.
+ */
 export const APP_CSP =
   "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self'; " +
-  "font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'";
+  "font-src 'self'; connect-src 'self'; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; " +
+  "frame-ancestors 'none'; form-action 'self'";
 export const APP_HEADERS = {
   'Content-Security-Policy-Report-Only': APP_CSP,
   'X-Content-Type-Options': 'nosniff',

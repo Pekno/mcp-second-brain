@@ -145,14 +145,30 @@ export interface ReelBody {
   transcript: string;
 }
 
-/** The note body `create_note` receives: H1, summary, mp4 embed, transcript. */
-export function reelBody(reel: ReelBody): string {
+export interface VeilleBody {
+  /** H1; empty string means none. */
+  title: string;
+  /** Summary body (Tags/Category sections already stripped). */
+  body: string;
+  /** What goes under "## Source": an embed, a link, or both. */
+  source: string;
+  /** Left out for a source with nothing to transcribe (a repository): no Transcript section at all. */
+  transcript?: string;
+}
+
+/** The note body `create_note` receives, for any veille source: H1, summary, source, transcript. */
+export function veilleBody(n: VeilleBody): string {
   return (
-    (reel.title ? `# ${reel.title}\n\n` : '') +
-    `${reel.body}\n\n` +
-    `## Source\n\n![[${reel.code}.mp4]]\n\n` +
-    `## Transcript\n\n${reel.transcript || '(no speech detected)'}\n`
+    (n.title ? `# ${n.title}\n\n` : '') +
+    `${n.body}\n\n` +
+    `## Source\n\n${n.source}\n` +
+    (n.transcript === undefined ? '' : `\n## Transcript\n\n${n.transcript || '(no speech detected)'}\n`)
   );
+}
+
+/** A reel's note body: H1, summary, mp4 embed, transcript. */
+export function reelBody(reel: ReelBody): string {
+  return veilleBody({ title: reel.title, body: reel.body, source: `![[${reel.code}.mp4]]`, transcript: reel.transcript });
 }
 
 /** Note basename: `{date}_{slug}` or `{date}_{code}` when there is no title. */

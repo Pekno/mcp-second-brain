@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { folderTags, frontmatterTags, noteBasename, parseSummary, reelBody, slugify, splitTags, topTags } from '../src/note.js';
+import { folderTags, frontmatterTags, noteBasename, parseSummary, reelBody, slugify, splitTags, topTags, veilleBody } from '../src/note.js';
 import { normalizeTag } from '../src/shared/tags.js';
 
 describe('normalizeTag (parity with src/tags.ts)', () => {
@@ -71,6 +71,13 @@ describe('reelBody', () => {
     const md = reelBody({ ...reel, title: '', transcript: '' });
     expect(md).not.toContain('# Automate');
     expect(md).toContain('(no speech detected)');
+  });
+});
+
+describe('veilleBody', () => {
+  it('puts a link or an embed under Source, and has no Transcript section when there is nothing to transcribe', () => {
+    expect(veilleBody({ title: 'o/r', body: '**A repo.**', source: 'https://github.com/o/r' })).toBe('# o/r\n\n**A repo.**\n\n## Source\n\nhttps://github.com/o/r\n');
+    expect(veilleBody({ title: '', body: 'b', source: '![[yt-x.jpg]]', transcript: '' })).toBe('b\n\n## Source\n\n![[yt-x.jpg]]\n\n## Transcript\n\n(no speech detected)\n');
   });
 });
 

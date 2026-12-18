@@ -7,11 +7,12 @@ import { obsidian } from './core.js';
 import { hintVaultWrite } from './memory/sync.js';
 
 /**
- * The veille (saved reels) view: cards built from the notes of the reel-bookmarks topic. Read-only.
+ * The veille view: cards built from the notes of the bookmarks topic — saved reels, YouTube videos
+ * and starred GitHub repositories, all `type: reel` and told apart by their `source` URL. Read-only.
  * Never returns a transcript or a raw body — only the summary parts a card needs.
  */
 
-/** Mirrors the runner's `BOOKMARKS_TOPIC` (runner/src/jobs/instagram-bookmarks.ts): the runner is a separate package, so it can't be imported. */
+/** Mirrors the runner's `BOOKMARKS_TOPIC` (runner/src/veille.ts): the runner is a separate package, so it can't be imported. */
 export const VEILLE_TOPIC = 'projects/bookmarked-instagram-ideas';
 
 export const VEILLE_CATEGORIES = ['ai-agents', 'dev-tools', 'self-hosting', 'web-design', 'finance', 'home', 'other'] as const;
@@ -41,12 +42,13 @@ export interface VeilleCard {
   categorySource: 'frontmatter' | 'tags';
   author: string;
   saved: string;
-  /** reel URL, only when http(s) */
+  /** the item's URL (reel, video, repository), only when http(s) */
   source: string | null;
   code: string | null;
   /** true when the note had no speech to transcribe: the summary comes from the caption */
   captionOnly: boolean;
-  media: { video: string; still: string } | null;
+  /** `video` is null for a video kept elsewhere (YouTube): the note embeds its poster alone */
+  media: { video: string | null; still: string } | null;
   /** trash only: when the reel was moved to the trash (frontmatter `trashed_at`) */
   trashedAt?: string;
 }
@@ -86,9 +88,12 @@ function parseCard(path: string, fm: Record<string, unknown>, body: string): Par
   const fileName = path.slice(path.lastIndexOf('/') + 1);
   const title = /^#\s+(.+?)\s*$/m.exec(body)?.[1] ?? fileName.replace(/\.md$/, '');
   const description = /^\*\*(.+)\*\*\s*$/m.exec(body)?.[1] ?? '';
-  const code = /!\[\[([\w-]+)\.mp4/.exec(body)?.[1] ?? null;
-  const transcript = (noteSection(body, 'Transcript') ?? '').split('\n').slice(1).join('\n').trim();
-  const captionOnly = transcript === '' || /^\(no speech detected\)$/i.test(transcript);
+  const video = /!\[\[([\w-]+)\.mp4/.exec(body)?.[1] ?? null;
+  const code = video ?? /!\[\[([\w-]+)\.jpg/.exec(body)?.[1] ?? null;
+  const section = noteSection(body, 'Transcript');
+  const transcript = (section ?? '').split('\n').slice(1).join('\n').trim();
+  // No Transcript section at all (a repository): there was nothing to transcribe, so nothing is missing.
+  const captionOnly = section !== null && (transcript === '' || /^\(no speech detected\)$/i.test(transcript));
   const tags = (Array.isArray(fm.tags) ? fm.tags : []).map(String).filter(Boolean);
   const fmCategory = strOf(fm.category);
   const fromTags = tags.map((t) => TAG_CATEGORY[t.toLowerCase().replace(/^#/, '')]).find(Boolean);
@@ -110,7 +115,7 @@ function parseCard(path: string, fm: Record<string, unknown>, body: string): Par
     code,
     captionOnly,
     trashedAt: redact(strOf(fm.trashed_at)) || undefined,
-    media: code ? { video: `${folder}/media/${code}.mp4`, still: `${folder}/media/${code}.jpg` } : null,
+    media: code ? { video: video && `${folder}/media/${video}.mp4`, still: `${folder}/media/${code}.jpg` } : null,
   };
 }
 

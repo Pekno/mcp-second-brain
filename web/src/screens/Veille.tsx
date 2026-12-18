@@ -39,6 +39,22 @@ function useTint() {
   return (c: VeilleCategory) => ({ '--c': categoryColor(topics, c) }) as CSSProperties;
 }
 
+/** Where a card comes from, read off its source URL; anything else is a reel. */
+const ORIGINS = [
+  { host: /(^|\.)youtube\.com$/, open: 'Ouvrir sur YouTube', repo: false, youtube: true },
+  { host: /(^|\.)github\.com$/, open: 'Ouvrir sur GitHub', repo: true, youtube: false },
+];
+function origin(card: VeilleCard) {
+  const url = card.source ? new URL(safeHttpUrl(card.source) ?? 'about:blank') : null;
+  const found = ORIGINS.find((o) => o.host.test(url?.hostname ?? ''));
+  const id = (found?.youtube && url?.searchParams.get('v')) || '';
+  // youtubeId: the video of a watch URL, when it can be played in place
+  return { open: found?.open ?? 'Ouvrir le reel', repo: found?.repo ?? false, youtubeId: /^[\w-]{11}$/.test(id) ? id : null };
+}
+
+/** The one outside address the app frames (`frame-src` in the web server's CSP): YouTube's no-cookie player. */
+const YOUTUBE_EMBED = 'https://www.youtube-nocookie.com/embed/';
+
 const SEEN_KEY = 'veille-seen';
 /** Read marks live in this browser only (no server write). */
 export const loadSeen = (): Set<string> => {
@@ -70,16 +86,20 @@ function Picture({ card, className = '' }: { card: VeilleCard; className?: strin
     // No still (or it failed to load): a coloured band carrying the category.
     return (
       <div className={`cat-band flex flex-col items-center justify-center gap-3 ${className}`} style={tint(card.category)} data-testid="fallback-band">
-        <svg viewBox="0 0 24 24" className="h-10 w-10 opacity-70" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
-          <rect x="3" y="5" width="18" height="14" rx="3" />
-          <path d="m10 9.5 5 2.5-5 2.5z" fill="currentColor" />
-        </svg>
+        {origin(card).repo ? (
+          <Icon name="folderGit" size={40} className="opacity-70" />
+        ) : (
+          <svg viewBox="0 0 24 24" className="h-10 w-10 opacity-70" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
+            <rect x="3" y="5" width="18" height="14" rx="3" />
+            <path d="m10 9.5 5 2.5-5 2.5z" fill="currentColor" />
+          </svg>
+        )}
         <span className="rounded-full bg-surface/90 px-3 py-1 text-xs font-medium">{cat.label}</span>
       </div>
     );
   }
   return (
-    <div className={`relative overflow-hidden ${loaded ? '' : 'skeleton'} ${className}`}>
+    <div className={`relative overflow-hidden ${loaded ? '' : 'skeleton'} ${card.media.video ? '' : 'bg-black'} ${className}`}>
       {/* here, not in Tile: the fallback band already draws its own play mark */}
       <span aria-hidden className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center opacity-0 transition-opacity duration-300 group-hover:opacity-100 group-focus-visible:opacity-100 motion-reduce:transition-none">
         <span className="flex h-12 w-12 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-sm">
@@ -96,9 +116,40 @@ function Picture({ card, className = '' }: { card: VeilleCard; className?: strin
         loading="lazy"
         onLoad={() => setLoaded(true)}
         onError={() => setBroken(true)}
-        className={`h-full w-full object-cover transition-[opacity,scale] duration-500 ease-out motion-reduce:transition-none motion-safe:group-hover:scale-105 motion-safe:group-focus-visible:scale-105 ${loaded ? 'opacity-100' : 'opacity-0'}`}
+        // a poster alone is a 16:9 thumbnail carrying its title: shown whole, never cropped to the 9:16 tile
+        className={`h-full w-full ${card.media.video ? 'object-cover' : 'object-contain'} transition-[opacity,scale] duration-500 ease-out motion-reduce:transition-none motion-safe:group-hover:scale-105 motion-safe:group-focus-visible:scale-105 ${loaded ? 'opacity-100' : 'opacity-0'}`}
       />
     </div>
+  );
+}
+
+/** A YouTube video played in place. Nothing is asked of YouTube until play is pressed: the poster is the vault's own. */
+function YouTubePlayer({ card, id }: { card: VeilleCard; id: string }) {
+  const [playing, setPlaying] = useState(false);
+  if (!playing) {
+    return (
+      <button type="button" onClick={() => setPlaying(true)} aria-label="Lire la vidéo" className="relative block aspect-video w-full">
+        <Picture card={card} className="h-full w-full" />
+        {card.media && (
+          <span aria-hidden className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
+            <span className="flex h-16 w-16 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm">
+              <Icon name="play" size={28} />
+            </span>
+          </span>
+        )}
+      </button>
+    );
+  }
+  return (
+    <iframe
+      src={`${YOUTUBE_EMBED}${id}?autoplay=1`}
+      title={card.title}
+      allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
+      allowFullScreen
+      // YouTube refuses to play without a referrer, and the app's own policy sends none to other sites: the origin alone goes out.
+      referrerPolicy="strict-origin-when-cross-origin"
+      className="aspect-video w-full"
+    />
   );
 }
 
@@ -156,6 +207,7 @@ function Bullets({ title, items }: { title: string; items: string[] }) {
 
 function Detail({ card, layoutId, onClose, footer, locked }: { card: VeilleCard; layoutId?: string; onClose: () => void; footer?: ReactNode; locked?: boolean }) {
   const url = card.source ? safeHttpUrl(card.source) : null;
+  const { youtubeId, open } = origin(card);
   const tint = useTint();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !locked && onClose(); // a Confirm on top takes the Escape
@@ -177,11 +229,12 @@ function Detail({ card, layoutId, onClose, footer, locked }: { card: VeilleCard;
         aria-label={card.title}
         // The row is capped at the box (minmax(0,1fr)), else it grows to the text and the text column never scrolls;
         // stacked on a phone, the video fills the screen, so the whole dialog scrolls there instead.
-        className="glass-card grid max-h-[92vh] w-full max-w-5xl overflow-y-auto md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] md:grid-rows-[minmax(0,1fr)] md:overflow-hidden"
+        // A YouTube video is 16:9: its player sits on top at every width, the text under it.
+        className={`glass-card grid max-h-[92vh] w-full overflow-y-auto ${youtubeId ? 'max-w-3xl' : 'max-w-5xl md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] md:grid-rows-[minmax(0,1fr)] md:overflow-hidden'}`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-center bg-black">
-          {card.media ? (
+          {card.media?.video ? (
             <video
               controls
               preload="metadata"
@@ -190,6 +243,8 @@ function Detail({ card, layoutId, onClose, footer, locked }: { card: VeilleCard;
               className="max-h-[92vh] w-full"
               style={{ aspectRatio: '9 / 16' }}
             />
+          ) : youtubeId ? (
+            <YouTubePlayer card={card} id={youtubeId} />
           ) : (
             <Picture card={card} className="h-full min-h-60 w-full" />
           )}
@@ -216,7 +271,7 @@ function Detail({ card, layoutId, onClose, footer, locked }: { card: VeilleCard;
           </div>
           {url && (
             <a href={url} target="_blank" rel="noopener noreferrer" className="mt-5 inline-flex items-center gap-1.5 text-sm text-muted underline transition-colors hover:text-accent">
-              Ouvrir le reel
+              {open}
               <Icon name="arrowUpRight" size={14} />
             </a>
           )}
@@ -395,7 +450,7 @@ export function VeilleScreen({ canTrash = false }: { canTrash?: boolean }) {
       {!loading && !error && !cursor && cards.length === 0 && (
         <p className="glass-card flex flex-col items-center gap-3 p-10 text-center text-muted">
           <Icon name={trashView ? 'trash' : 'inbox'} size={28} className="opacity-70" />
-          {trashView ? 'La corbeille est vide.' : 'Aucun reel à afficher.'}
+          {trashView ? 'La corbeille est vide.' : 'Rien à afficher.'}
         </p>
       )}
       {loading && cards.length === 0 && (
@@ -447,9 +502,9 @@ export function VeilleScreen({ canTrash = false }: { canTrash?: boolean }) {
         )}
       </AnimatePresence>
       {confirming && current && (
-        <Confirm title="Mettre ce reel à la corbeille ?" confirmLabel="Mettre à la corbeille" onCancel={() => setConfirming(false)} onConfirm={() => void move(current, 'trash')}>
+        <Confirm title="Mettre cette note à la corbeille ?" confirmLabel="Mettre à la corbeille" onCancel={() => setConfirming(false)} onConfirm={() => void move(current, 'trash')}>
           <p className="text-sm text-muted">
-            La note passe dans la corbeille. La vidéo et l’image sont conservées et le reel ne sera pas réimporté. Vous pourrez le restaurer depuis l’onglet Corbeille.
+            La note passe dans la corbeille. Sa vidéo et son image sont conservées et elle ne sera pas réimportée. Vous pourrez la restaurer depuis l’onglet Corbeille.
           </p>
         </Confirm>
       )}

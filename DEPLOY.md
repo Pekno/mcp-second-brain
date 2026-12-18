@@ -284,6 +284,12 @@ the repo.
    (within 7 days). A topic search then also returns those reels, and persona-review can add a rule to cite
    them. With `MEMORY_SEARCH` on, the next nightly reconcile re-indexes every note once to pick up `domain`.
 
+7. **More veille sources** (optional): set `YOUTUBE_PLAYLIST` (a public or unlisted playlist you save
+   videos and shorts into) and/or `GITHUB_STARS_USER` (the account whose starred repositories to
+   import) on the runner. Each adds a job on the Jobs screen; notes land next to the reels and show on
+   the Veille screen. The first GitHub runs work through the existing stars, 30 per run. A stack whose
+   compose was pasted into Portainer needs the new runner keys added by hand.
+
 **Persistence:** `topics.db` lives in the `./data:/data` volume (the compose sets `DATA_DIR=/data` to
 match the mount). Back it up with the rest of the stack's volumes. The container's entrypoint chowns
 that mount to the unprivileged `node` user (UID 1000) on start, then drops privileges — so a
