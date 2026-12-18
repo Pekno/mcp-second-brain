@@ -12,7 +12,6 @@ import type { JobStatus } from './jobs/types.js';
 import { instagramBookmarksJob } from './jobs/instagram-bookmarks.js';
 import { youtubeBookmarksJob } from './jobs/youtube-bookmarks.js';
 import { githubStarsJob } from './jobs/github-stars.js';
-import { reelStillsJob } from './jobs/reel-stills.js';
 import { dailyBriefingJob } from './jobs/daily-briefing.js';
 import { investmentAuditJob } from './jobs/investment-audit.js';
 import { quotesJob } from './jobs/quotes.js';
@@ -39,8 +38,6 @@ scheduler.register(instagramBookmarksJob(cfg, vault, auth));
 // The other veille sources exist only when configured (a playlist, a GitHub account).
 if (cfg.YOUTUBE_PLAYLIST) scheduler.register(youtubeBookmarksJob(cfg, vault, auth));
 if (cfg.GITHUB_STARS_USER) scheduler.register(githubStarsJob(cfg, vault, auth));
-// Manual only (writes posters into the vault): never armed, runs when pressed on the dashboard.
-scheduler.register(reelStillsJob(cfg, vault));
 // Jobs #2/#3 exist only when scheduled — set their HH:MM env to enable.
 if (cfg.BRIEFING_TIME) scheduler.register(dailyBriefingJob(cfg, auth));
 if (cfg.INVEST_TIME) scheduler.register(investmentAuditJob(cfg, vault, auth, db));

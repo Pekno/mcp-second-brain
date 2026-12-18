@@ -182,15 +182,16 @@ the container IP the run fails (alert after 3 in a row) and prices keep their la
 poller is the only writer of `snapshots`: the audit's own quotes serve its report and are not
 stored.
 
-## Job #5: reel stills (manual only)
+## Reel posters
 
-`reel-stills` is **never scheduled**: it runs only when you press it on the Jobs screen, because it
-writes new files into the vault. For every `media/{code}.mp4` without a `media/{code}.jpg` it
-downloads the video, cuts one 480 px-wide still a third of the way in (ffmpeg/ffprobe), and
-uploads it. One file at a time, at most 60 per run (press again for the rest), idempotent
-(existing jpgs are skipped; codes that failed once are remembered in `STATE_DIR/stills-failed.json` and skipped on later runs, delete the file to retry), per-file failures are reported as job items without stopping the run.
-New reels get their still at import time (a failed still never fails the reel); this job backfills
-the reels imported before. The veille view of the web dashboard shows the stills.
+A reel gets its poster at import: one 480 px-wide still cut a third of the way into the video
+(ffmpeg/ffprobe), stored as `media/{code}.jpg`; a failed still never fails the reel. The veille
+view of the web app shows it. A reel that has none (imported before posters existed, or whose
+still failed) gets it from a later run of `instagram-bookmarks`: before fetching, the job cuts the
+poster of every `media/{code}.mp4` without a `media/{code}.jpg`, at most 20 a run, and says so in
+the run's message. That needs no Instagram session. A video ffmpeg cannot read is remembered in
+`STATE_DIR/stills-failed.json` and skipped from then on (delete the file to try again); a vault
+refusal ends the pass and records nothing.
 
 ## Other veille sources: YouTube and GitHub stars
 
@@ -216,8 +217,11 @@ note is `type: reel`, whatever its source; the `source` URL says where it comes 
   with the token, and only a real PNG, JPEG, GIF or WebP is handed to ffmpeg, which stores one
   frame on white as `media/gh-{repo id}.jpg`; the note embeds it. A note imported before that, or
   whose picture could not be fetched, gets it from a later run (appended through the brain), with
-  the READMEs that run did not spend on new stars; `github-pictures.json` on the state volume lists
-  the repos that need no further try (delete it to try them all again).
+  the READMEs that run did not spend on new stars; `github-pictures-done.json` on the state volume lists
+  the repos that need no further try (delete it to try them all again). While notes are waiting,
+  the run's message says what that pass did: pictures added, repos whose README has none to offer,
+  how many are left, and the last error. A repo in trouble (a refused request, a picture ffmpeg
+  will not convert) is never recorded as having none: it is asked again on a later run.
   `GITHUB_PAT` (`RUNNER_GITHUB_PAT` in the compose file) is optional: stars are public, the token
   only lifts the API's rate limit of 60 requests an hour per IP.
 

@@ -26,7 +26,7 @@ import type { RunnerConfig } from '../config.js';
  * Picture: the first real picture of the README (its logo or its demo) is kept as
  * `media/gh-{repo id}.jpg` and embedded in the note, which is what gives the card its image. A
  * note written before that gets its picture from a later run, with what is left of the run's
- * SCAN_AMOUNT READMEs; github-pictures.json lists the repos that need no further try.
+ * SCAN_AMOUNT READMEs; github-pictures-done.json lists the repos that need no further try.
  */
 
 const API = 'https://api.github.com';
@@ -42,6 +42,11 @@ const PICTURE_HOSTS = new Set(['raw.githubusercontent.com', 'user-images.githubu
 const PICTURE_TRIES = 3;
 const PICTURE_SCAN = 5;
 const PICTURE_MAX_BYTES = 25 * 1024 * 1024;
+/** Failures in a row that end a run's pass over earlier notes: a rate limit or a vault that is down fails them all. */
+const PICTURE_FAILURES_MAX = 3;
+
+/** The README has real pictures and ffmpeg converted none: a fault to fix, not a repo without a picture. */
+class NotConverted extends Error {}
 /** Markdown `![alt](url)` and HTML `<img src>`. */
 const IMAGE_REF = /!\[[^\]]*\]\(\s*<?([^\s)>]+)|<img\b[^>]*?\ssrc\s*=\s*["']([^"']+)["']/gi;
 
@@ -128,7 +133,7 @@ export function githubStarsJob(
   exec?: Exec,
 ): Job {
   const doneFile = path.join(cfg.STATE_DIR, 'github-stars.json');
-  const settledFile = path.join(cfg.STATE_DIR, 'github-pictures.json');
+  const settledFile = path.join(cfg.STATE_DIR, 'github-pictures-done.json');
   const stagingDir = path.join(cfg.STATE_DIR, 'staging');
   const mediaFolder = `${cfg.VAULT_FOLDER}/media`;
 
@@ -168,13 +173,14 @@ export function githubStarsJob(
 
   /**
    * The README's first usable picture, stored as `media/gh-{repo id}.jpg`: returns that file name,
-   * or null when the README offers none. Throws on network or vault trouble, which a later run
-   * may not meet.
+   * or null when the README offers none. Throws on network or vault trouble, and when ffmpeg
+   * refuses every real picture: none of these says the repo has no picture, so a later run asks again.
    */
   async function picture(r: Star['repo'], text: string): Promise<string | null> {
     const name = `gh-${r.id}.jpg`;
     const src = path.join(stagingDir, `gh-${r.id}.src`);
     const out = path.join(stagingDir, name);
+    let refused = '';
     for (const url of pictureUrls(r.full_name, text).slice(0, PICTURE_TRIES)) {
       const bytes = await download(url);
       if (!bytes) continue;
@@ -185,6 +191,7 @@ export function githubStarsJob(
         await pictureStill(src, out, exec);
         jpeg = await fs.readFile(out);
       } catch (e) {
+        refused = (e as Error).message.trim().split('\n').pop() ?? '';
         log.warn('picture not converted, trying the next one', { repo: r.full_name, url, error: (e as Error).message });
         continue;
       } finally {
@@ -193,6 +200,7 @@ export function githubStarsJob(
       await vault.putBinary(`${mediaFolder}/${name}`, jpeg);
       return name;
     }
+    if (refused) throw new NotConverted(`ffmpeg converted none of the README's pictures: ${refused.slice(0, 200)}`);
     return null;
   }
 
@@ -271,9 +279,14 @@ export function githubStarsJob(
       });
 
       // Notes written without a picture, with the READMEs this run has not spent on new stars.
-      const older = listed.filter((s) => live.has(slugOf(s)) && !settled.has(slugOf(s))).slice(0, cfg.SCAN_AMOUNT - fresh.length);
+      const waiting = listed.filter((s) => live.has(slugOf(s)) && !settled.has(slugOf(s)));
       let added = 0;
-      for (const s of older) {
+      let without = 0;
+      let left = waiting.length;
+      let failures = 0; // in a row
+      let lastError = '';
+      for (const s of waiting.slice(0, cfg.SCAN_AMOUNT - fresh.length)) {
+        if (failures >= PICTURE_FAILURES_MAX) break;
         const notePath = live.get(slugOf(s))!;
         try {
           // The note itself says whether it has one: the state file can be lost, the embed cannot be doubled.
@@ -282,18 +295,30 @@ export function githubStarsJob(
             if (file) {
               await veille.append(notePath, `\n![[${file}]]\n`);
               added++;
+            } else {
+              without++;
             }
           }
           await settle(s);
+          left--;
+          failures = 0;
         } catch (e) {
-          // One failure ends the pass: a rate limit or a vault that is down would fail the rest too.
-          log.warn('pictures for earlier notes stopped, the rest waits for a later run', { repo: s.repo.full_name, error: (e as Error).message });
-          break;
+          // This repo waits for a later run and the pass goes on: one repo in trouble must not hold back the others.
+          if (!(e instanceof NotConverted)) failures++; // a picture ffmpeg refuses says nothing of the next repo
+          lastError = (e as Error).message;
+          log.warn('no picture for an earlier note this time', { repo: s.repo.full_name, error: lastError });
         }
       }
-      if (added > 0) log.info('pictures added to earlier notes', { count: added });
-      // A failed run keeps its message as it is: alerts compare it from one run to the next.
-      return added > 0 && result.ok ? { ...result, message: `${added} picture(s) added to earlier notes` } : result;
+      // Nothing to say once every note is settled. A failed run keeps its message as it is: alerts
+      // compare it from one run to the next.
+      if (waiting.length === 0 || !result.ok) return result;
+      const report = [
+        `pictures: ${added} added`,
+        without > 0 && `${without} repo(s) without a usable one`,
+        left > 0 && `${left} left for later runs`,
+      ].filter(Boolean).join(', ');
+      log.info('pictures for earlier notes', { added, without, left, ...(lastError && { lastError }) });
+      return { ...result, message: lastError ? `${report} — last error: ${lastError}` : report };
     },
   };
 }

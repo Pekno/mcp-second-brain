@@ -219,23 +219,38 @@ describe('github-stars', () => {
     const fetched = github.calls.filter((c) => !c.url.startsWith('https://api.github.com'));
     expect(fetched.map((c) => c.url)).toEqual([DEMO, SHOT]);
     expect(fetched.every((c) => c.headers.Authorization === undefined)).toBe(true);
-    expect(await loadJson(path.join(stateDir, 'github-pictures.json'), [])).toEqual(['acme--cool.tool']);
+    expect(await loadJson(path.join(stateDir, 'github-pictures-done.json'), [])).toEqual(['acme--cool.tool']);
     expect(await fs.readdir(path.join(stateDir, 'staging'))).toEqual([]); // nothing left behind
   });
 
-  it('imports the repo without a picture when none can be had, and tries again later only after network trouble', async () => {
-    // ffmpeg refuses the picture: the repo is settled, a later run would meet the same file.
-    const broken = fakeGithub([[star('Acme/Cool.Tool')]], { 'Acme/Cool.Tool': README }, { [SHOT]: PNG });
+  it('imports the repo without a picture when none can be had, and settles it only when the README truly offers none', async () => {
+    // Nothing at these addresses is a picture: the repo is settled, a later run would find the same.
+    const none = fakeGithub([[star('Acme/Cool.Tool')]], { 'Acme/Cool.Tool': README }, { [SHOT]: new TextEncoder().encode('<svg/>') });
     const brain = fakeBrain();
-    expect(await jobWith(fakeVault().vault, broken, brain, {}, fakeFfmpeg(true).exec).run()).toMatchObject({ ok: true, items: 1 });
+    expect(await jobWith(fakeVault().vault, none, brain).run()).toMatchObject({ ok: true, items: 1 });
     expect(brain.notes()[0]!.args.body).toContain('## Source\n\nhttps://github.com/Acme/Cool.Tool\n');
     expect(brain.notes()[0]!.args.body).not.toContain('![[');
-    expect(await loadJson(path.join(stateDir, 'github-pictures.json'), [])).toEqual(['acme--cool.tool']);
+    expect(await loadJson(path.join(stateDir, 'github-pictures-done.json'), [])).toEqual(['acme--cool.tool']);
 
-    // The host is down: imported all the same, and not settled.
+    // ffmpeg refuses a real picture, or the host is down: imported all the same, and asked again later.
+    const refused = fakeGithub([[star('c/c', undefined, 9)]], { 'c/c': '![x](x.png)' }, { 'https://raw.githubusercontent.com/c/c/HEAD/x.png': PNG });
+    expect(await jobWith(fakeVault().vault, refused, fakeBrain(), {}, fakeFfmpeg(true).exec).run()).toMatchObject({ ok: true, items: 1 });
     const down = fakeGithub([[star('b/b', undefined, 8)]], { 'b/b': '![x](x.png)' }, { 'https://raw.githubusercontent.com/b/b/HEAD/x.png': 503 });
     expect(await jobWith(fakeVault().vault, down).run()).toMatchObject({ ok: true, items: 1 });
-    expect(await loadJson(path.join(stateDir, 'github-pictures.json'), [])).toEqual(['acme--cool.tool']);
+    expect(await loadJson(path.join(stateDir, 'github-pictures-done.json'), [])).toEqual(['acme--cool.tool']);
+  });
+
+  it('a converter that refuses every picture is reported, stops nothing, and leaves no repo marked as having none', async () => {
+    const four = ['a', 'b', 'c', 'd'];
+    const github = fakeGithub(
+      [four.map((r, i) => star(`o/${r}`, undefined, i + 2))],
+      Object.fromEntries(four.map((r) => [`o/${r}`, '![x](x.png)'])),
+      Object.fromEntries(four.map((r) => [`https://raw.githubusercontent.com/o/${r}/HEAD/x.png`, PNG])),
+    );
+    const result = await jobWith(fakeVault({ [F]: four.map((r) => `2026-11-02_o--${r}.md`) }).vault, github, fakeBrain(), {}, fakeFfmpeg(true).exec).run();
+    expect(result.message).toBe("pictures: 0 added, 4 left for later runs — last error: ffmpeg converted none of the README's pictures: ffmpeg exploded");
+    expect(github.calls.filter((c) => c.url.endsWith('/readme'))).toHaveLength(4); // not a reason to stop: the next repo may convert
+    expect(await loadJson(path.join(stateDir, 'github-pictures-done.json'), [])).toEqual([]);
   });
 
   it('gives an earlier note its picture once: file stored, embed appended through the brain, then never asked again', async () => {
@@ -245,20 +260,22 @@ describe('github-stars', () => {
     const github = fakeGithub(stars, { 'Acme/Cool.Tool': README }, { [DEMO]: PNG });
     const brain = fakeBrain();
     const result = await jobWith(vault, github, brain).run();
-    expect(result).toMatchObject({ ok: true, items: 0, message: '1 picture(s) added to earlier notes' });
+    expect(result).toMatchObject({ ok: true, items: 0, message: 'pictures: 1 added' });
     expect(binaries).toEqual([`${F}/media/gh-7.jpg`]);
     expect(brain.calls).toEqual([{ name: 'append_to_note', args: { path: note, content: '\n![[gh-7.jpg]]\n' } }]);
     expect(claudeMock).not.toHaveBeenCalled();
     // The note that already embeds its picture costs no README; the trashed one is left alone.
     expect(github.calls.filter((c) => c.url.endsWith('/readme')).map((c) => c.url)).toEqual(['https://api.github.com/repos/Acme/Cool.Tool/readme']);
-    expect(await loadJson(path.join(stateDir, 'github-pictures.json'), [])).toEqual(['acme--cool.tool', 'has--one']);
+    expect(await loadJson(path.join(stateDir, 'github-pictures-done.json'), [])).toEqual(['acme--cool.tool', 'has--one']);
 
     const again = fakeGithub(stars, { 'Acme/Cool.Tool': README }, { [DEMO]: PNG });
-    expect(await jobWith(vault, again, fakeBrain()).run()).toMatchObject({ ok: true, items: 0 });
+    const quiet = await jobWith(vault, again, fakeBrain()).run();
+    expect(quiet).toMatchObject({ ok: true, items: 0 });
+    expect(quiet.message).toBeUndefined(); // every note settled: nothing to say
     expect(again.calls).toHaveLength(1); // the listing alone
   });
 
-  it('spends on earlier notes only the READMEs the new stars left, and stops at the first refusal', async () => {
+  it('spends on earlier notes only the READMEs the new stars left; a repo in trouble waits without holding back the others', async () => {
     const files = { [F]: ['2026-11-02_o--a.md', '2026-11-02_o--b.md'] };
     const stars = [[star('n/new', undefined, 1), star('o/a', undefined, 2), star('o/b', undefined, 3)]];
     // SCAN_AMOUNT 2, one new star: one README is left for the earlier notes.
@@ -266,12 +283,21 @@ describe('github-stars', () => {
     await jobWith(fakeVault(files).vault, one, fakeBrain(), { SCAN_AMOUNT: '2' }).run();
     expect(one.calls.filter((c) => c.url.endsWith('/readme')).map((c) => new URL(c.url).pathname)).toEqual(['/repos/n/new/readme', '/repos/o/a/readme']);
 
-    await fs.rm(path.join(stateDir, 'github-pictures.json'), { force: true });
+    await fs.rm(path.join(stateDir, 'github-pictures-done.json'), { force: true });
     await fs.rm(path.join(stateDir, 'github-stars.json'), { force: true });
-    const limited = fakeGithub([[star('o/a', undefined, 2), star('o/b', undefined, 3)]], { 'o/a': 403 });
-    expect(await jobWith(fakeVault(files).vault, limited).run()).toMatchObject({ ok: true, items: 0 });
-    expect(limited.calls.filter((c) => c.url.endsWith('/readme'))).toHaveLength(1); // o/b waits for a later run
-    expect(await loadJson(path.join(stateDir, 'github-pictures.json'), [])).toEqual([]);
+    const oneDown = fakeGithub([[star('o/a', undefined, 2), star('o/b', undefined, 3)]], { 'o/a': 500 });
+    const result = await jobWith(fakeVault(files).vault, oneDown).run();
+    expect(result).toMatchObject({ ok: true, items: 0 });
+    expect(result.message).toMatch(/^pictures: 0 added, 1 repo\(s\) without a usable one, 1 left for later runs — last error: GitHub README failed \(500\)/);
+    expect(await loadJson(path.join(stateDir, 'github-pictures-done.json'), [])).toEqual(['o--b']); // o/a is asked again next run
+
+    // Three refusals in a row (a rate limit) end the pass: the fourth repo is not even asked.
+    await fs.rm(path.join(stateDir, 'github-pictures-done.json'), { force: true });
+    const four = ['a', 'b', 'c', 'd'];
+    const limited = fakeGithub([four.map((r, i) => star(`o/${r}`, undefined, i + 2))], Object.fromEntries(four.map((r) => [`o/${r}`, 403])));
+    const stopped = await jobWith(fakeVault({ [F]: four.map((r) => `2026-11-02_o--${r}.md`) }).vault, limited).run();
+    expect(limited.calls.filter((c) => c.url.endsWith('/readme'))).toHaveLength(3);
+    expect(stopped.message).toMatch(/^pictures: 0 added, 4 left for later runs — last error: GitHub README failed \(403\)/);
   });
 
   it('fails before listing anything when no BRAIN_MCP is configured', async () => {
