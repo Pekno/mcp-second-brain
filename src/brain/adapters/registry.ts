@@ -8,6 +8,8 @@ import {
   type Relatable,
   type Agendable,
   type MediaReadable,
+  type Schedulable,
+  isSchedulable,
   isSearchable,
   isReadable,
   isWritable,
@@ -53,6 +55,11 @@ export class AdapterRegistry {
   /** Every adapter with a time dimension. The agenda collector fans out over this. */
   agendable(): Agendable[] {
     return this.all().filter(isAgendable);
+  }
+
+  /** Every adapter that can create a calendar event. */
+  schedulable(): Schedulable[] {
+    return this.all().filter(isSchedulable);
   }
 
   readable(id: string): Readable | undefined {

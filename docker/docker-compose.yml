@@ -44,6 +44,9 @@ services:
       IMMICH_API_URL: ${IMMICH_API_URL:-}
       IMMICH_API_KEY: ${IMMICH_API_KEY:-}
       IMMICH_PUBLIC_URL: ${IMMICH_PUBLIC_URL:-}
+      GCAL_CLIENT_ID: ${GCAL_CLIENT_ID:-}
+      GCAL_CLIENT_SECRET: ${GCAL_CLIENT_SECRET:-}
+      GCAL_REFRESH_TOKEN: ${GCAL_REFRESH_TOKEN:-}
       # Daily ntfy digest (scheduler is a no-op when NTFY_URL is empty). DIGEST_TIME is
       # container-LOCAL time — TZ below keeps 07:30 meaning 07:30 at home, not UTC.
       NTFY_URL: ${NTFY_URL:-}

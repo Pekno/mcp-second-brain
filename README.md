@@ -108,7 +108,9 @@ whole note a deadline; an unchecked Obsidian-Tasks line `- [ ] paint the room �
 milestone inside one. GitHub contributes its own deadlines (open milestones with a due date).
 
 - `get_agenda` returns overdue / today / upcoming across every time-aware source, each item citing
-  its origin; `create_reminder` and `complete_task` write and close them through the vault.
+  its origin; `create_reminder` and `complete_task` write and close them through the vault. With a
+  Google Calendar routed by a topic, its events join the agenda and a standalone `create_reminder`
+  on that topic creates the event there instead of a vault note (one home per item, never both).
 - An in-process scheduler ([`src/brain/scheduler.ts`](src/brain/scheduler.ts)) POSTs a **factual daily digest**
   (no LLM involved) to a self-hosted [ntfy](https://ntfy.sh) topic at `DIGEST_TIME` (default 07:30).
   Timed items also get an individual push at their `HH:MM`, scheduled via ntfy's native delayed
@@ -152,9 +154,11 @@ adding one is in [`docs/adding-an-adapter.md`](docs/adding-an-adapter.md).
 
 **Agenda (time dimension)**
 - `get_agenda({ days?, topic? })` — overdue / today / upcoming across the vault (`due:`/`remind:`
-  frontmatter, `- [ ] … 📅 date` tasks) and GitHub (open milestones), each item citing its source.
+  frontmatter, `- [ ] … 📅 date` tasks), GitHub (open milestones) and Google Calendar (events), each
+  item citing its source.
 - `create_reminder({ text, date, time?, note_path? | topic? })` — attach a dated task line to the
-  note that holds the context, or create a standalone `due:` note in the topic folder.
+  note that holds the context, or create a standalone item: a Google Calendar event when the topic
+  routes a calendar (and is not `high`), otherwise a `due:` note in the topic folder.
 - `complete_task({ note_path, text?, date? })` — surgically check one task box, or mark the whole
   note `status: done`.
 
@@ -234,6 +238,7 @@ into `DATA_DIR/topics.db`; each topic's source slices are pruned to the adapters
 | Paperless | `PAPERLESS_URL`, `PAPERLESS_TOKEN`, `PAPERLESS_PUBLIC_URL` |
 | GitHub | `GITHUB_PAT`, `GITHUB_OWNER`, `LOCAL_REPOS_ROOT` |
 | Immich | `IMMICH_API_URL`, `IMMICH_API_KEY`, `IMMICH_PUBLIC_URL` |
+| Google Calendar | `GCAL_CLIENT_ID`, `GCAL_CLIENT_SECRET`, `GCAL_REFRESH_TOKEN` (your own OAuth client + a refresh token granted once; the scope chosen at consent — `calendar.events` or `calendar.events.readonly` — bounds what the brain can do) |
 | Daily digest | `NTFY_URL` (full ntfy topic URL; unset = scheduler off), `NTFY_TOKEN`, `DIGEST_TIME` (default `07:30`, container-local), `DIGEST_SUMMARY` (default: off when `BRIEFING_TIME` is set, on otherwise; off = timed reminders only) |
 | Topic scope | `TOPIC_SCOPE` (stdio managed connection — comma-separated topic slugs). http needs no key: access rides the token (`mcp:access[:<root>]` OAuth scope, or a `topic_scope` claim) |
 | Storage | `DATA_DIR` (holds `topics.db`), `VAULT_PRIVATE_PREFIX` |

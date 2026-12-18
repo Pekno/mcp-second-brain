@@ -159,7 +159,7 @@ export interface AgendaEntry {
   title: string;
   /** the actionable text (task text, milestone name, or the note title for frontmatter items) */
   text: string;
-  kind: 'due' | 'remind' | 'task' | 'review' | 'milestone';
+  kind: 'due' | 'remind' | 'task' | 'review' | 'milestone' | 'event';
   /** YYYY-MM-DD */
   date: string;
   /** optional HH:MM, local time — the digest scheduler turns it into a delayed per-item push */
@@ -174,7 +174,8 @@ export interface AgendaEntry {
 /**
  * Capability: the **time dimension** of the gather tier — surface this source's dated items
  * (deadlines, reminders, milestones) in its OWN native terms: the vault via `due:`/`remind:`
- * frontmatter + `- [ ] … 📅 date` task lines, GitHub via open milestones with `due_on`. Read-only
+ * frontmatter + `- [ ] … 📅 date` task lines, GitHub via open milestones with `due_on`, Google
+ * Calendar via its events. Read-only
  * and fan-out-shaped like `Searchable`; a source with no time dimension (Immich) simply does NOT
  * implement it — the agenda degrades to "no items from that source" rather than special-casing.
  *
@@ -184,6 +185,26 @@ export interface AgendaEntry {
  */
 export interface Agendable extends Adapter {
   agenda(scopes: AgendaScope[]): Promise<AgendaEntry[]>;
+}
+
+/** A dated event to create in a source that owns appointments. */
+export interface NewEvent {
+  text: string;
+  /** YYYY-MM-DD */
+  date: string;
+  /** HH:MM local; absent = all-day */
+  time?: string;
+  /** shown in the event body: the link back to where it came from */
+  description?: string;
+}
+
+export interface Schedulable extends Adapter {
+  /**
+   * Create one event where `route` (`topic.sources[id]`) points. `undefined` when the route names
+   * no place to write, so the caller keeps the item elsewhere. Same (text, date, time) twice
+   * returns the first event with `created: false`.
+   */
+  createEvent(route: unknown, event: NewEvent): Promise<{ uri: string; created: boolean } | undefined>;
 }
 
 /**
@@ -218,5 +239,7 @@ export const isRelatable = (a: Adapter): a is Relatable =>
   typeof (a as Relatable).relations === 'function';
 export const isAgendable = (a: Adapter): a is Agendable =>
   typeof (a as Agendable).agenda === 'function';
+export const isSchedulable = (a: Adapter): a is Schedulable =>
+  typeof (a as Schedulable).createEvent === 'function';
 export const isMediaReadable = (a: Adapter): a is MediaReadable =>
   typeof (a as MediaReadable).readMedia === 'function';

@@ -11,6 +11,7 @@ const KIND: Record<AgendaItem['kind'], { label: string; icon: IconName; cls: str
   task: { label: 'tâche', icon: 'listTodo', cls: 'text-muted' },
   review: { label: 'revue', icon: 'eye', cls: 'text-accent-2' },
   milestone: { label: 'jalon', icon: 'flag', cls: 'text-warn' },
+  event: { label: 'rendez-vous', icon: 'calendar', cls: 'text-accent' },
 };
 
 // Dates are calendar days (YYYY-MM-DD): do the arithmetic at noon UTC so no time zone or DST shifts the day.

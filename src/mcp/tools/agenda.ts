@@ -12,8 +12,9 @@ export const getAgenda: ToolFactory = (ctx: ServerContext): ToolDef => ({
   config: {
     title: 'Get agenda',
     description:
-      'Deadlines and reminders across every time-aware source: vault notes (frontmatter `due:` / ' +
-      '`remind:`, unchecked `- [ ] text 📅 YYYY-MM-DD` task lines) and GitHub open milestones. ' +
+      'Deadlines, reminders and appointments across every time-aware source: vault notes (frontmatter `due:` / ' +
+      '`remind:`, unchecked `- [ ] text 📅 YYYY-MM-DD` task lines), GitHub open milestones and ' +
+      'Google Calendar events. ' +
       'Returns overdue / due_today / upcoming within `days`, each item citing its source ' +
       '(note path or URL). Pass `topic` to narrow to one topic and its sub-topics. ' +
       'Use `create_reminder` to add one and `complete_task` to close one.',
@@ -33,16 +34,18 @@ export const createReminder: ToolFactory = (ctx: ServerContext): ToolDef => ({
   config: {
     title: 'Create reminder',
     description:
-      'Create a dated reminder in the vault. Pass `note_path` to attach it to an existing note ' +
-      'as a task line (`- [ ] text 📅 date`) — the reminder inherits that note\'s context ' +
-      '(e.g. a dentist appointment on the note holding the dentist documents). Without ' +
-      '`note_path`, pass `topic`: a standalone reminder note is created in the topic\'s folder ' +
-      'with `due:` frontmatter. Add `time` (HH:MM) for an individual push notification at that ' +
-      'moment on the day itself, on top of the morning digest.',
+      'Create a dated reminder or appointment. Pass `note_path` to attach it to an existing note ' +
+      'as a task line in the vault (`- [ ] text 📅 date`) — the reminder inherits that note\'s ' +
+      'context. Without `note_path`, pass `topic`: a standalone item is an appointment (e.g. a ' +
+      'dentist visit), created in Google Calendar when the topic routes one, otherwise as a ' +
+      'reminder note with `due:` frontmatter in the topic\'s folder; the result says where it ' +
+      'landed (`source` for a calendar event, `path` for a vault note). Add `time` (HH:MM) for ' +
+      'an individual push notification at that moment on the day itself (vault reminders), on ' +
+      'top of the morning digest; a calendar event is one hour long and Google notifies it.',
     inputSchema: {
       text: z.string().describe('What to be reminded of'),
       date: DATE.describe('Due date, YYYY-MM-DD'),
-      time: TIME.optional().describe('Optional HH:MM (local) — triggers a timed push that day'),
+      time: TIME.optional().describe('Optional HH:MM (local) — a vault reminder gets a timed push that day; a calendar event starts then'),
       note_path: z.string().optional().describe('Existing note to attach the reminder to'),
       topic: z.string().optional().describe('Topic slug for a standalone reminder note'),
     },

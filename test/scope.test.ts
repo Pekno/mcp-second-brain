@@ -15,6 +15,7 @@ import { PaperlessAdapter } from '../src/brain/adapters/paperless.js';
 import { getNote } from '../src/mcp/tools/notes.js';
 import { searchDocumentsTool, getDocumentTool, getRelatedTool } from '../src/mcp/tools/search.js';
 import { tagResourceTool } from '../src/mcp/tools/resources.js';
+import { createReminder } from '../src/mcp/tools/agenda.js';
 import type {
   KnowledgeHit,
   NoteContent,
@@ -25,6 +26,7 @@ import type {
   Readable,
   Writable,
   Agendable,
+  Schedulable,
 } from '../src/brain/adapters/types.js';
 import type { FetchLike } from '../src/brain/adapters/obsidian.js';
 
@@ -328,6 +330,24 @@ describe('tool containment on a scoped connection', () => {
     expect(scoped.items.map((i) => i.uri)).toEqual(['Work/a.md']);
     const unscoped = await collectAgenda(ctx, '2026-06-13', 7);
     expect(unscoped.items).toHaveLength(3);
+  });
+
+  it('create_reminder: an out-of-scope topic is unknown_topic and the calendar is never called', async () => {
+    const { ctx } = buildCtx();
+    let called = false;
+    const cal: Schedulable & { routeSchema: unknown } = {
+      id: 'cal',
+      external: true,
+      routeSchema: z.object({}).passthrough(),
+      healthcheck: async () => ({ ok: true }),
+      createEvent: async () => ((called = true), { uri: 'u', created: true }),
+    };
+    ctx.registry.register(cal);
+    ctx.store.updateTopic('personal', { sources: { cal: {} } }, NOW);
+    const res = await createReminder(scopeContext(ctx, ['work'])).handler({ text: 'x', date: '2026-06-20', topic: 'personal' });
+    expect(res.isError).toBe(true);
+    expect(res.structuredContent).toMatchObject({ code: 'unknown_topic' });
+    expect(called).toBe(false);
   });
 
   it('a similar neighbour outside the scope is dropped from relations', async () => {

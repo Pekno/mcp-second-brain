@@ -34,9 +34,9 @@ This is the project's headline design constraint. **Adding a new source must tou
 adapter file plus one `register()` line.** Do not undo this.
 
 - Capabilities are interfaces in [`src/brain/adapters/types.ts`](src/brain/adapters/types.ts): `Searchable`,
-  `Readable`, `Writable`, `Taggable`, `Relatable`, `Agendable`. An adapter implements whichever it
-  supports. They form three write tiers: **gather** (`Searchable`/`Readable`/`Relatable`/`Agendable` — all read-only) · **tag-write**
-  (`Taggable` = `ensureTag` + additive `tagResource`) · **full write** (`Writable`, vault only). An
+  `Readable`, `Writable`, `Taggable`, `Relatable`, `Agendable`, `Schedulable`. An adapter implements whichever it
+  supports. They form four write tiers: **gather** (`Searchable`/`Readable`/`Relatable`/`Agendable` — all read-only) · **tag-write**
+  (`Taggable` = `ensureTag` + additive `tagResource`) · **event-create** (`Schedulable` = `createEvent`, add-only) · **full write** (`Writable`, vault only). An
   adapter's allowed mutations are exactly the capabilities it implements — e.g. Paperless is gather +
   tag-write, so there is no code path for it to edit or delete a document. `Relatable` is the
   relationship-traversal slice of gather: `relations(ref)` returns resources related to one (vault
@@ -53,7 +53,7 @@ adapter file plus one `register()` line.** Do not undo this.
   `{topic, route}` scopes of the topics that route it — an adapter may ignore them (the vault
   self-declares topics via `domain` frontmatter) or consume them (GitHub's `route.repos`); topics
   whose `effectiveSensitivity` is `high` are never passed as scopes to an external adapter. A source
-  with no time dimension (Paperless, Immich) simply doesn't implement it.
+  with no time dimension (Paperless, Immich) simply doesn't implement it. `Schedulable` is the **create-only** counterpart for a source that owns appointments (Google Calendar, via the owner's own OAuth refresh token): `createEvent(route, event)` adds one dated event where the topic's own route points (`sources.gcal.calendars[0]`), idempotent through a deterministic event id, `undefined` when the route names no calendar. It is reached only through `create_reminder` (standalone call, no `note_path`): the home of a dated item is the calendar when the topic routes one, otherwise a vault reminder note — one home per item, never mirrored; a `high` topic (own or inherited) falls back to the vault, never to an external calendar (invariant #3). Calendar events also feed the agenda as `kind: 'event'` (no delayed ntfy push: Google notifies its own).
 - Code branches on **capability**, via the structural guards (`isSearchable`, `isWritable`, …) and
   the registry's typed accessors (`registry.searchable()`, `registry.writable('obsidian')`, …).
   **Never** `switch` on an adapter `id` or `instanceof` a concrete adapter in routing/taxonomy logic.
@@ -175,7 +175,7 @@ These are tested in [`test/security.test.ts`](test/security.test.ts) and
 
 1. `_Private/`, `..`, absolute paths, and null bytes are rejected on every path.
 2. Secrets are redacted from any outbound content.
-3. `high`-sensitivity topics never reach an external source (Paperless/GitHub) — for reads
+3. `high`-sensitivity topics never reach an external source (Paperless/GitHub/Google Calendar, event creation included) — for reads
    (`search_knowledge`) and tag-writes (`tag_resource`); the gate keys off each adapter's `external`
    flag (`isExternalAdapter`, fail-safe: unset ⇒ external). Sensitivity is **inherited down the
    sub-topic lineage**: every gate uses `store.effectiveSensitivity(slug)` (ancestor-max, derived at
@@ -244,10 +244,10 @@ Also in scope: the
 **tag-write tier** (Paperless + Immich: create + additively attach tags via `tag_resource`; Obsidian
 note tags), taxonomy with sub-topic
 hierarchy, routed search, per-topic (layered) personas, conventions, security, the **agenda tier**
-(`Agendable` capability on Obsidian + GitHub, tools `get_agenda`/`create_reminder`/`complete_task`,
+(`Agendable` capability on Obsidian + GitHub + Google Calendar, tools `get_agenda`/`create_reminder`/`complete_task`,
 the `daily_briefing` prompt, and an in-process daily **ntfy digest** — [`src/brain/scheduler.ts`](src/brain/scheduler.ts),
 no-op unless `NTFY_URL` is set), the **http transport**
-([`src/http.ts`](src/http.ts)) and the **web UI container** (`web/`, `/ui`). Out of scope (use dedicated
+([`src/http.ts`](src/http.ts)) and the **web UI container** (`web/`, `/ui`). Also in scope: **Google Calendar** (read into the agenda + create-only events through `create_reminder`; env `GCAL_CLIENT_ID`/`GCAL_CLIENT_SECRET`/`GCAL_REFRESH_TOKEN`, the owner's own OAuth, where the scope granted at consent bounds what the adapter can do; edit, delete, attendees and sync stay out). Out of scope (use dedicated
 MCPs alongside, or a later milestone): broader GitHub / Paperless **write** (content edit, delete,
 metadata beyond tags), multi-user, recurring reminders / CalDAV sync,
 LLM calls from the server (the digest is factual formatting; agentic enrichment lives in external
