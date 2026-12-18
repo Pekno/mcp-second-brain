@@ -20,6 +20,57 @@ function Countdown({ date, now, watching }: { date: string; now: string; watchin
   return <span className={watching ? 'font-medium text-warn' : ''}>en retard de {-d} j</span>;
 }
 
+/** Past this, a thesis or an entry condition may run over the 4 lines a card shows. */
+// shortcut: judged on length, so a text that fits its 4 lines anyway still gets a toggle that changes nothing; measure the paragraphs if that becomes a nuisance.
+const CLAMP_AT = 120;
+
+/** One piste. The short facts come first (they are what one scans from card to card); the two texts sit side by side on a wide screen, cut to 4 lines until opened. */
+function PisteCard({ i, p, now, solo, onEdit }: { i: PfInstrument; p: PfPosition | undefined; now: string; solo: boolean; onEdit: (t: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const n = p?.watch_note ?? null;
+  const price = p?.quote?.price ?? null;
+  const perf = price !== null && n?.intro_price ? (price / n.intro_price - 1) * 100 : null;
+  const conf = n?.confidence && Object.hasOwn(CONFIDENCE, n.confidence) ? CONFIDENCE[n.confidence] : undefined;
+  const long = (n?.thesis.length ?? 0) > CLAMP_AT || (n?.entry_condition.length ?? 0) > CLAMP_AT;
+  const clamp = open ? '' : 'line-clamp-4';
+  return (
+    <li className={`${solo ? 'basis-full' : 'basis-[88%]'} shrink-0 snap-start space-y-2 rounded-xl border border-transparent bg-surface-2 p-4 text-sm transition-[border-color] duration-200 ease-out hover:border-accent/40`}>
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <p className="font-medium">{i.name}</p>
+          <p className="text-xs text-muted"><span className="font-mono">{i.ticker}</span>{n?.status && <> · <Badge>{Object.hasOwn(STATUS, n.status) ? STATUS[n.status] : n.status}</Badge></>}</p>
+        </div>
+        <EditButton label={`Modifier l’instrument ${i.ticker}`} onClick={() => onEdit(i.ticker)} />
+      </div>
+      {conf && <p className={`inline-flex items-center gap-1.5 rounded-full border border-current/30 px-2.5 py-0.5 text-xs font-medium ${conf.tone}`}><Icon name={conf.icon} size={14} />{conf.label}</p>}
+      <div className="flex flex-wrap gap-x-6 gap-y-1">
+        {price !== null && (
+          <p className="tabular-nums">
+            {eur(price)}
+            {perf !== null && n?.intro_price != null && <span className="text-muted"> · {pct(perf)} depuis l’introduction ({eur(n.intro_price)})</span>}
+          </p>
+        )}
+        {n?.review_by && (
+          <p><span className="text-muted">L’audit tranche avant le</span> {longDate(n.review_by)} · <Countdown date={n.review_by} now={now} watching={n.status === 'watching'} /></p>
+        )}
+      </div>
+      {(n?.thesis || n?.entry_condition) && (
+        <div className="grid gap-x-8 gap-y-1.5 lg:grid-cols-2">
+          {n.thesis && <p className={clamp}><span className="text-muted">Thèse :</span> {n.thesis}</p>}
+          {n.entry_condition && <p className={clamp}><span className="text-muted">Entrée :</span> {n.entry_condition}</p>}
+        </div>
+      )}
+      {long && <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="btn inline-flex items-center gap-1 text-accent hover:underline"><Icon name="chevronRight" size={14} className={`transition-transform duration-200 ease-out motion-reduce:transition-none ${open ? '-rotate-90' : 'rotate-90'}`} />{open ? 'Réduire' : 'Lire la suite'}</button>}
+      {n && n.log.length > 0 && (
+        <details className={`${DETAILS} text-xs`}>
+          <Summary>Journal ({n.log.length})</Summary>
+          <ul className="mt-1 space-y-0.5">{n.log.map((l, k) => <li key={k}><span className="text-muted">{longDate(l.date)}</span> · {l.note}</li>)}</ul>
+        </details>
+      )}
+    </li>
+  );
+}
+
 export function Pistes({ instruments, positions, now, onEdit }: { instruments: PfInstrument[]; positions: PfPosition[]; now: string; onEdit: (t: string) => void }) {
   const pos = new Map(positions.map((p) => [p.ticker, p]));
   const watched = instruments.filter((i) => i.watch === 1);
@@ -42,49 +93,8 @@ export function Pistes({ instruments, positions, now, onEdit }: { instruments: P
       {watched.length === 0 ? <Empty>Aucune piste. Cochez « Liste de suivi » sur un instrument pour en suivre une.</Empty> : (
         <>
         {active.length === 0 && <Empty>Aucune piste active.</Empty>}
-        <ul ref={rail} onScroll={onScroll} className="flex snap-x snap-mandatory gap-3 overflow-x-auto scroll-smooth [scrollbar-width:none] motion-reduce:scroll-auto">
-          {active.map((i) => {
-            const p = pos.get(i.ticker);
-            const n = p?.watch_note ?? null;
-            const price = p?.quote?.price ?? null;
-            const perf = price !== null && n?.intro_price ? (price / n.intro_price - 1) * 100 : null;
-            const conf = n?.confidence && Object.hasOwn(CONFIDENCE, n.confidence) ? CONFIDENCE[n.confidence] : undefined;
-            return (
-              <li key={i.ticker} className={`${last > 0 ? 'basis-[88%]' : 'basis-full'} shrink-0 snap-start space-y-1.5 rounded-xl border border-transparent bg-surface-2 p-4 text-sm transition-[border-color] duration-200 ease-out hover:border-accent/40`}>
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <p className="font-medium">{i.name}</p>
-                    <p className="text-xs text-muted"><span className="font-mono">{i.ticker}</span>{n?.status && <> · <Badge>{Object.hasOwn(STATUS, n.status) ? STATUS[n.status] : n.status}</Badge></>}</p>
-                  </div>
-                  <EditButton label={`Modifier l’instrument ${i.ticker}`} onClick={() => onEdit(i.ticker)} />
-                </div>
-                {conf && <p className={`inline-flex items-center gap-1.5 rounded-full border border-current/30 px-2.5 py-0.5 text-xs font-medium ${conf.tone}`}><Icon name={conf.icon} size={14} />{conf.label}</p>}
-                <div className="space-y-1.5 lg:grid lg:grid-cols-2 lg:gap-x-8 lg:space-y-0">{/* the card spans the page on a wide screen: why on the left, when and how much on the right */}
-                <div className="space-y-1.5">
-                {n?.thesis && <p><span className="text-muted">Thèse :</span> {n.thesis}</p>}
-                {n?.entry_condition && <p><span className="text-muted">Entrée :</span> {n.entry_condition}</p>}
-                </div>
-                <div className="space-y-1.5">
-                {n?.review_by && (
-                  <p><span className="text-muted">L’audit tranche avant le</span> {longDate(n.review_by)} · <Countdown date={n.review_by} now={now} watching={n.status === 'watching'} /></p>
-                )}
-                {price !== null && (
-                  <p className="tabular-nums">
-                    {eur(price)}
-                    {perf !== null && n?.intro_price != null && <span className="text-muted"> · {pct(perf)} depuis l’introduction ({eur(n.intro_price)})</span>}
-                  </p>
-                )}
-                {n && n.log.length > 0 && (
-                  <details className={`${DETAILS} text-xs`}>
-                    <Summary>Journal ({n.log.length})</Summary>
-                    <ul className="mt-1 space-y-0.5">{n.log.map((l, k) => <li key={k}><span className="text-muted">{longDate(l.date)}</span> · {l.note}</li>)}</ul>
-                  </details>
-                )}
-                </div>
-                </div>
-              </li>
-            );
-          })}
+        <ul ref={rail} onScroll={onScroll} className="flex snap-x snap-mandatory items-start gap-3 overflow-x-auto scroll-smooth [scrollbar-width:none] motion-reduce:scroll-auto">{/* items-start: a card opened by its reader must not stretch the others into empty boxes */}
+          {active.map((i) => <PisteCard key={i.ticker} i={i} p={pos.get(i.ticker)} now={now} solo={last === 0} onEdit={onEdit} />)}
         </ul>
         {last > 0 && (
           <div className="mt-3 flex items-center justify-center gap-3 text-sm text-muted">
