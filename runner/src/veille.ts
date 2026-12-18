@@ -55,7 +55,8 @@ export function fillSummaryPrompt(
 
 /** A source's own head (what the item is, its text) followed by the output format all sources share. */
 export async function loadSummaryPrompt(head: string): Promise<string> {
-  const read = (name: string): Promise<string> => fs.readFile(path.resolve('prompts', name), 'utf8');
+  // A Windows checkout gives these files CRLF; the prompt is LF either way.
+  const read = async (name: string): Promise<string> => (await fs.readFile(path.resolve('prompts', name), 'utf8')).replace(/\r\n/g, '\n');
   return `${(await read(head)).trimEnd()}\n\n${await read('summarize-format.md')}`;
 }
 

@@ -152,10 +152,16 @@ describe('parseSummary', () => {
     expect(out.problems).toEqual([
       'the first line is not a bold one-line description',
       'the "## Ideas & actions" section is missing',
-      'it contains wikilink brackets',
       'it has 2 usable tag(s), 3 to 6 are needed',
       'the category "misc" is not one of ai-agents, dev-tools, self-hosting, web-design, finance, home, other',
     ]);
+  });
+
+  it('spaces out double brackets instead of rejecting, so the body can never link or embed', () => {
+    const out = parseSummary('**Turns [[wikilinks]] into links.**\n\n## Ideas & actions\n\n- embed ![[x.mp4]] and [[[deep]]]\n\n## Category\n\nhome\n\n## Tags\n\n#a #b #c');
+    expect(out.problems).toEqual([]);
+    expect(out.body).toContain('**Turns [ [wikilinks] ] into links.**');
+    expect(out.body).toContain('![ [x.mp4] ] and [ [ [deep] ] ]');
   });
 
   it('counts tags after dropping the extra new ones', () => {
