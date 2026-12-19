@@ -1,6 +1,7 @@
 import { promises as fs, createWriteStream } from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
+import { AsyncResource } from 'node:async_hooks';
 import { promisify } from 'node:util';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -99,12 +100,29 @@ export async function transcribeVideo(
   await exec(
     'ffmpeg',
     ['-hide_banner', '-loglevel', 'error', '-y', '-i', videoPath, '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', wav],
-    { timeout: 120_000 },
+    { timeout: 600_000 }, // hours of audio when whisper replaces a long video's captions
   );
   try {
+    const file = path.basename(videoPath);
+    // 16 kHz mono 16-bit: 32,000 bytes a second.
+    const minutes = Math.round((await fs.stat(wav)).size / 32_000 / 6) / 10;
     const res = await oneAtATime(async () => {
       const ctx = await getContext(await ensureModel(modelsDir, model));
-      return ctx.transcribeFile(wav, { language: 'auto', temperature: 0 }).promise;
+      // Logged once whisper really starts (another job's file may be ahead), then every 10 %: a long
+      // video takes many minutes, and these lines are what the Jobs screen shows of a running job.
+      log.info('whisper started', { file, minutes });
+      const started = Date.now();
+      let shown = 0;
+      // Bound to this run: the addon calls back from its own thread, outside the job's log capture.
+      const onProgress = AsyncResource.bind((progress: number) => {
+        const step = Math.floor(progress / 10) * 10;
+        if (step <= shown || step >= 100) return;
+        shown = step;
+        log.info('whisper running', { file, done: `${step} %`, minutes });
+      });
+      const out = await ctx.transcribeFile(wav, { language: 'auto', temperature: 0, onProgress }).promise;
+      log.info('whisper done', { file, minutes, seconds: Math.round((Date.now() - started) / 1000) });
+      return out;
     });
     const text = res.result ?? res.segments?.map((s) => s.text).join('') ?? '';
     return text.trim();

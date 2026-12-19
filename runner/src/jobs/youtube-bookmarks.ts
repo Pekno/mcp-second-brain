@@ -26,7 +26,7 @@ import type { RunnerConfig } from '../config.js';
  */
 
 const DESCRIPTION_MAX = 5_000;
-/** Without captions, whisper transcribes the audio — only up to this length, the NAS CPU is slow. */
+/** A video that lists no captions goes through whisper only up to this length: the NAS CPU is slow. */
 const WHISPER_MAX_SECONDS = 600;
 /** A video without speech is looked at up to this length: a short (YouTube allows them three minutes), or a video as short as one. */
 const LOOK_MAX_SECONDS = 180;
@@ -44,9 +44,16 @@ export function youtubeBookmarksJob(
   const stagingDir = path.join(cfg.STATE_DIR, 'staging');
   const mediaFolder = `${cfg.VAULT_FOLDER}/media`;
 
-  /** YouTube's captions, else whisper on a short video, else '' (the summary then comes from title and description). */
+  /**
+   * YouTube's captions, else whisper on a short video, else '' (the summary then comes from title
+   * and description). Captions YouTube lists but does not serve (it answers 429 for hours after too
+   * many requests) are not a silent video: whisper replaces them whatever the length, so a refusal
+   * that lasts never locks long videos out, and if the audio is refused too the video fails and the
+   * next run asks again, instead of a note written without its words.
+   */
   async function transcriptOf(id: string, video: Video): Promise<string> {
     const url = captionUrl(video);
+    let unread: string | undefined;
     if (url) {
       try {
         const res = await http(url);
@@ -54,22 +61,26 @@ export function youtubeBookmarksJob(
         const text = captionText(await res.json());
         if (text) return text;
       } catch (e) {
-        log.warn('captions unreadable, trying whisper', { id, error: (e as Error).message });
+        unread = (e as Error).message;
+        log.warn('captions unreadable, trying whisper', { id, error: unread });
       }
     }
-    if (!video.duration || video.duration > WHISPER_MAX_SECONDS) return '';
-    // Best effort: the audio is what YouTube refuses first (bot checks, restricted videos), and a
-    // video that can never be heard must still be imported, not retried forever.
-    let audio: string | undefined;
-    try {
-      audio = await downloadAudio(cfg, id, stagingDir, exec);
-      return await transcribeVideo(audio, stagingDir, cfg.MODELS_DIR, cfg.WHISPER_MODEL);
-    } catch (e) {
-      log.warn('no transcript, summary from title and description', { id, error: (e as Error).message });
-      return '';
-    } finally {
-      if (audio) await fs.unlink(audio).catch(() => {});
+    // shortcut: a long video is transcribed in one go inside its run (about its own length of NAS CPU); cut the audio in parts kept across runs if one video takes a NAS hours or restarts keep losing it.
+    if (video.duration && (video.duration <= WHISPER_MAX_SECONDS || unread)) {
+      // Best effort: the audio is what YouTube refuses first (bot checks, restricted videos), and a
+      // video that lists no captions and can never be heard must still be imported, not retried forever.
+      let audio: string | undefined;
+      try {
+        audio = await downloadAudio(cfg, id, stagingDir, exec);
+        return await transcribeVideo(audio, stagingDir, cfg.MODELS_DIR, cfg.WHISPER_MODEL);
+      } catch (e) {
+        log.warn('no whisper transcript', { id, error: (e as Error).message });
+      } finally {
+        if (audio) await fs.unlink(audio).catch(() => {});
+      }
     }
+    if (unread) throw new Error(`YouTube lists captions but did not serve them (${unread}), and whisper could not replace them`);
+    return '';
   }
 
   /**
@@ -106,6 +117,7 @@ export function youtubeBookmarksJob(
     const video = await videoInfo(cfg, id, exec);
     // The title becomes the note's H1: it must not open a wikilink.
     const title = (video.title ?? '').replace(/\[\[|\]\]/g, '').trim();
+    log.info('video found', { id, title, minutes: Math.round((video.duration ?? 0) / 6) / 10 });
     const transcript = await transcriptOf(id, video);
     const onscreen = await onScreen(id, video, transcript, veille);
     const summary = await veille.summarize(template, {

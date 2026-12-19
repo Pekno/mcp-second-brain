@@ -173,10 +173,38 @@ describe('youtube-bookmarks', () => {
     expect(brain2.notes()[0]!.args.body).toContain('## Transcript\n\n(no speech detected)');
   });
 
-  it('an unreadable caption file falls back to whisper, and refused downloads still import the video', async () => {
-    const yt = fakeYtdlp([A], { ...captioned, duration: 45 }, { failDownload: true });
+  it('an unreadable caption file falls back to whisper, whatever the length of the video', async () => {
+    for (const duration of [45, 2500]) {
+      const yt = fakeYtdlp([A], { ...captioned, duration });
+      const brain = fakeBrain();
+      expect(await jobWith(fakeVault().vault, yt, fakeHttp(), brain).run()).toMatchObject({ ok: true, items: 1 }); // the caption URL answers 404
+      expect(yt.audio()).toHaveLength(1);
+      expect(brain.notes()[0]!.args.body).toContain('## Transcript\n\nwhispered words');
+    }
+  });
+
+  it('captions YouTube does not serve and audio it refuses fail the video, which the next run imports with its words', async () => {
+    const { vault, binaries } = fakeVault();
     const brain = fakeBrain();
-    const result = await jobWith(fakeVault().vault, yt, fakeHttp(), brain).run(); // the caption URL answers 404
+    for (const video of [{ ...captioned, duration: 2500 }, { ...captioned, duration: 45 }]) {
+      // Long or short, the audio is refused too: nothing replaces the captions.
+      const yt = fakeYtdlp([A], video, { failDownload: true });
+      const refused = await jobWith(vault, yt, fakeHttp(), brain).run(); // the caption URL answers 404
+      expect(refused).toMatchObject({ ok: false, items: 0 });
+      expect(refused.message).toContain('YouTube lists captions but did not serve them (HTTP 404)');
+      expect(yt.video()).toEqual([]); // not taken for a video without speech
+    }
+    expect(brain.notes()).toEqual([]);
+    expect(binaries).toEqual([]); // no thumbnail: the video is not marked imported
+
+    expect(await jobWith(vault, fakeYtdlp([A], { ...captioned, duration: 2500 }), fakeHttp(captions), brain).run()).toMatchObject({ ok: true, items: 1 });
+    expect(brain.notes()[0]!.args.body).toContain('## Transcript\n\nspoken');
+  });
+
+  it('refused downloads still import a video that lists no captions', async () => {
+    const yt = fakeYtdlp([A], { duration: 45 }, { failDownload: true });
+    const brain = fakeBrain();
+    const result = await jobWith(fakeVault().vault, yt, fakeHttp(), brain).run();
     expect(yt.audio()).toHaveLength(1);
     expect(yt.video()).toHaveLength(1); // nothing heard in a short: its picture was asked for, and refused too
     expect(result).toMatchObject({ ok: true, items: 1 });

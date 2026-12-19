@@ -72,7 +72,8 @@ export function buildDashboard(
   // IG session health is checked on demand (it spawns python + a network call), cached for display.
   let igStatus: { ok: boolean; username?: string; checkedAt?: string } = { ok: false };
 
-  // Read-only overview for the brain's Status page. Never carries a token, credential or URL.
+  // Read-only overview for the web app's Status and Jobs screens. Never carries a token or credential;
+  // `activity` is the last line a running job logged (see ./log.ts for what a line may hold).
   app.get('/status.json', async (_req: Request, res: Response) => {
     const now = Date.now();
     // UTC day start 29 days back: the totals and the 30-day chart cover the same 30 days.
@@ -83,6 +84,7 @@ export function buildDashboard(
         id: j.id,
         description: j.description,
         running: j.running,
+        activity: j.activity?.slice(0, 300) ?? null,
         manual: j.manual,
         schedule: j.atTime ? `chaque jour à ${j.atTime}` : `toutes les ${j.intervalMinutes} min`,
         nextRunAt: j.nextRunAt ?? null,
@@ -220,6 +222,13 @@ export function buildDashboard(
   });
 
   // --- Jobs --------------------------------------------------------------------------
+  // The log of a job's current run, or of its last one since the runner started. Read-only.
+  app.get('/jobs/:id/log.json', (req: Request, res: Response) => {
+    const kept = scheduler.runLog(req.params.id ?? '');
+    if (!kept) return void res.status(404).json({ error: 'not found' });
+    res.json(kept);
+  });
+
   app.post('/jobs/:id/run', async (req: Request, res: Response) => {
     const started = await scheduler.trigger(req.params.id ?? '');
     res.status(started ? 202 : 409).json({ started });

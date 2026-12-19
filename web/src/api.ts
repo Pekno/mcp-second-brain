@@ -190,6 +190,8 @@ export interface RunnerStatus {
     id: string;
     description: string;
     running: boolean;
+    /** The last line a running job logged; absent from an older runner. */
+    activity?: string | null;
     manual: boolean;
     schedule: string;
     nextRunAt: string | null;
@@ -201,6 +203,13 @@ export interface RunnerStatus {
   instagram: { ok: boolean; username: string | null; checkedAt: string | null };
   spend30: Record<string, RunnerSpend>;
   daily: Array<{ day: string; runs: number; ms: number; tokensIn: number; tokensOut: number; costUsd: number }>;
+}
+
+/** `/ui/runner/jobs/<id>/log.json` — the lines of a job's current run, or of its last one since the runner started. */
+export interface RunnerLog {
+  running: boolean;
+  startedAt: string | null;
+  lines: Array<{ ts: string; level: 'info' | 'warn' | 'error'; msg: string; detail: string }>;
 }
 
 /** `/ui/runner/runs.json` — latest job runs (never a credential). */

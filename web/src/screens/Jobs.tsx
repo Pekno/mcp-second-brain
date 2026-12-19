@@ -4,7 +4,8 @@ import { Loading } from '../Loading';
 import { Stagger, Title } from '../motion-kit';
 import { Confirm } from '../runner-kit';
 import { KpiRow, Todo } from '../jobs/Attention';
-import { JobCard, PairCard } from '../jobs/JobCard';
+import { JobCard, PairCard, type CardProps } from '../jobs/JobCard';
+import { LogViewer } from '../jobs/Log';
 import { dryWarning, jobMeta, latestRun, sections, type Item } from '../jobs/model';
 import { DryRunsCard, DryViewer, OpenDryContext, type DryRef } from '../jobs/DryRuns';
 import { RunsCard } from '../jobs/Runs';
@@ -21,7 +22,7 @@ async function getJson<T>(path: string): Promise<T> {
 
 const jump = (id: string) => document.getElementById(id)?.scrollIntoView?.({ block: 'start' });
 
-function Section({ title, items, status, runs, ...p }: { title: string; items: Item[]; status: RunnerStatus; runs: RunnerRun[] | null; busy: string | null; error: { id: string; message: string } | null; now: number; onRun: (id: string) => void }) {
+function Section({ title, items, status, runs, ...p }: CardProps & { title: string; items: Item[]; status: RunnerStatus; runs: RunnerRun[] | null }) {
   if (!items.length) return null;
   return (
     <section className="space-y-3">
@@ -48,6 +49,7 @@ export function JobsScreen({ me = null, meFailed = false, pollMs = 3000, clock =
   const [jobError, setJobError] = useState<{ id: string; message: string } | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [viewing, setViewing] = useState<DryRef | null>(null);
+  const [logId, setLogId] = useState<string | null>(null);
   // Relative times tick about once a minute, whatever the polling does.
   const [now, setNow] = useState(clock);
   const clockRef = useRef(clock);
@@ -149,7 +151,8 @@ export function JobsScreen({ me = null, meFailed = false, pollMs = 3000, clock =
   const confirmTitle = confirmJob ? jobMeta(confirmJob).title : confirmId;
   const confirmDry = status?.jobs.find((j) => `${j.id}-apply` === confirmId);
   const confirmWarn = confirmDry ? dryWarning(confirmDry, now) : null;
-  const cardProps = { busy: starting, error: jobError, now, onRun: request };
+  const cardProps = { busy: starting, error: jobError, now, onRun: request, onLog: setLogId };
+  const logJob = status?.jobs.find((j) => j.id === logId);
 
   if (me && !wanted) return (
     <div className="space-y-6">
@@ -184,6 +187,7 @@ export function JobsScreen({ me = null, meFailed = false, pollMs = 3000, clock =
       {status && openAcct === 'claude' && <ClaudeDialog claude={status.claude} onChange={() => void refresh()} onClose={() => closeAcct('claude')} />}
       {status && openAcct === 'instagram' && <InstagramDialog ig={status.instagram} onChange={() => void refresh()} onClose={() => closeAcct('instagram')} />}
       {viewing && <DryViewer file={viewing} onClose={() => setViewing(null)} />}
+      {logJob && <LogViewer job={logJob} pollMs={pollMs} onClose={() => setLogId(null)} />}
       {confirmId && (
         <Confirm title={`Lancer ${confirmTitle} ?`} confirmLabel="Lancer" onCancel={() => setConfirmId(null)} onConfirm={() => void run(confirmId)}>
           Ce job écrit dans le coffre les propositions issues de l’essai à blanc que vous avez relu. Les notes concernées seront créées ou modifiées.
