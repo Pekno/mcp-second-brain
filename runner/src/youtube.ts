@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 import type { RunnerConfig } from './config.js';
+import { log } from './log.js';
 import type { Exec } from './transcribe.js';
 
 /**
@@ -16,15 +17,35 @@ const execFileP = promisify(execFile);
 const run: Exec = (file, args, opts) => execFileP(file, args, { ...opts, maxBuffer: 64 * 1024 * 1024, encoding: 'utf8' });
 
 /** `--js-runtimes node`: yt-dlp needs a JavaScript runtime for YouTube and only looks for deno by default. */
-const COMMON = ['--no-warnings', '--js-runtimes', 'node'];
+const JS = ['--js-runtimes', 'node'];
+const COMMON = ['--no-warnings', ...JS];
 
 type Cfg = Pick<RunnerConfig, 'YTDLP_BIN'>;
 
-/** execFile's message is the whole command line plus all of stderr; the cause is yt-dlp's last line. */
+/**
+ * execFile's message is the whole command line plus all of stderr; the cause is yt-dlp's own
+ * `ERROR:` lines (a verbose run prints a Python traceback after them), else its last lines.
+ */
 function failure(what: string, e: unknown): Error {
   const err = e as { stderr?: string; killed?: boolean; message: string };
-  const tail = (err.stderr ?? '').split('\n').map((l) => l.trim()).filter(Boolean).slice(-2).join(' | ');
+  const lines = (err.stderr ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
+  const errors = lines.filter((l) => l.startsWith('ERROR:'));
+  const tail = (errors.length ? errors : lines).slice(-2).join(' | ');
   return new Error(`YouTube ${what} failed${err.killed ? ' (timed out)' : ''}: ${(tail || err.message).slice(0, 500)}`);
+}
+
+/**
+ * What a verbose yt-dlp run wrote before it failed (its version, the JavaScript runtime, the
+ * clients it asked, the format it picked), fit for the job's log: "HTTP Error 403" alone does not
+ * say why. Its own lines only (no traceback), and neither a signed URL's query (it holds the
+ * caller's address) nor a proxy's password.
+ */
+function said(e: unknown): string[] {
+  return ((e as { stderr?: string }).stderr ?? '')
+    .split('\n')
+    .filter((l) => /^(\[|WARNING:)/.test(l))
+    .slice(-60)
+    .map((l) => l.trim().replace(/\?[^\s"']+/g, '?…').replace(/\/\/[^\s/@]+@/g, '//…@').slice(0, 300));
 }
 
 export const videoUrl = (id: string): string => `https://www.youtube.com/watch?v=${id}`;
@@ -96,13 +117,15 @@ async function download(cfg: Cfg, id: string, what: string, select: string[], ou
   try {
     const { stdout } = await exec(
       cfg.YTDLP_BIN,
-      [...COMMON, '--quiet', '--no-playlist', ...select, '-o', output, '--print', 'after_move:filepath', videoUrl(id)],
+      // Verbose (its lines go to stderr, `--print` keeps stdout for the file): read only when the download fails.
+      [...JS, '--verbose', '--no-progress', '--no-playlist', ...select, '-o', output, '--print', 'after_move:filepath', videoUrl(id)],
       { timeout: 10 * 60_000 },
     );
     const file = stdout.trim().split('\n').pop()?.trim();
     if (!file) throw new Error('yt-dlp printed no file');
     return file;
   } catch (e) {
+    for (const line of said(e)) log.info('yt-dlp', { line });
     throw failure(`${what} download`, e);
   }
 }

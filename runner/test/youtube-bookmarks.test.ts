@@ -13,7 +13,8 @@ vi.mock('../src/claude.js', async (original) => ({
 import { runClaude } from '../src/claude.js';
 import { transcribeVideo } from '../src/transcribe.js';
 import { youtubeBookmarksJob } from '../src/jobs/youtube-bookmarks.js';
-import { captionText, captionUrl, listPlaylist } from '../src/youtube.js';
+import { captionText, captionUrl, downloadAudio, listPlaylist } from '../src/youtube.js';
+import { captureLog, type RunLine } from '../src/log.js';
 import { splitParts } from '../src/veille.js';
 import { diagnose } from '../src/alerts.js';
 import { loadConfig } from '../src/config.js';
@@ -103,6 +104,31 @@ describe('yt-dlp seam', () => {
     expect(diagnose(await run.then(() => '', (e: Error) => e.message))).toMatch(/YOUTUBE_PLAYLIST/);
   });
 
+  it("a refused download says yt-dlp's ERROR line, and the run log gets what yt-dlp did, without the signed URL", async () => {
+    const stderr = [
+      '[debug] yt-dlp version stable@2026.12.12 (pip)',
+      '[debug] Proxy map: {"all": "http://me:secret@proxy.example:8080"}',
+      `[info] ${A}: Downloading 1 format(s): 251`,
+      '[debug] Invoking http downloader on "https://rr2.googlevideo.com/videoplayback?expire=1&ip=203.0.113.7&sig=abc"',
+      'ERROR: unable to download video data: HTTP Error 403: Forbidden',
+      'Traceback (most recent call last):',
+      '  File "yt_dlp/YoutubeDL.py", line 1, in wrapper',
+      'yt_dlp.networking.exceptions.HTTPError: HTTP Error 403: Forbidden',
+    ].join('\n');
+    const lines: RunLine[] = [];
+    const exec = async () => {
+      throw Object.assign(new Error('Command failed: yt-dlp …'), { stderr });
+    };
+    const run = captureLog(lines, () => downloadAudio({ YTDLP_BIN: 'yt-dlp' }, A, '/tmp', exec));
+    await expect(run).rejects.toMatchObject({ message: 'YouTube audio download failed: ERROR: unable to download video data: HTTP Error 403: Forbidden' });
+    expect(lines.map((l) => `${l.msg} ${l.detail}`)).toEqual([
+      'yt-dlp line=[debug] yt-dlp version stable@2026.12.12 (pip)',
+      'yt-dlp line=[debug] Proxy map: {"all": "http://…@proxy.example:8080"}',
+      `yt-dlp line=[info] ${A}: Downloading 1 format(s): 251`,
+      'yt-dlp line=[debug] Invoking http downloader on "https://rr2.googlevideo.com/videoplayback?…"',
+    ]);
+  });
+
   it('picks written subtitles in the video language, then the original automatic ones, never a translation', () => {
     const auto = { fr: json3('https://c/auto-fr'), 'en-orig': json3('https://c/auto-orig'), en: json3('https://c/auto-en') };
     expect(captionUrl({ language: 'en', subtitles: { en: json3('https://c/sub-en') }, automatic_captions: auto })).toBe('https://c/sub-en');
@@ -162,7 +188,7 @@ describe('youtube-bookmarks', () => {
     const brain = fakeBrain();
     await jobWith(fakeVault().vault, short, fakeHttp(), brain).run();
     expect(short.audio()).toHaveLength(1);
-    expect(whisperMock).toHaveBeenCalledWith('/state/staging/yt-x.webm', path.join(stateDir, 'staging'), '/models', 'small');
+    expect(whisperMock).toHaveBeenCalledWith('/state/staging/yt-x.webm', path.join(stateDir, 'staging'), expect.objectContaining({ MODELS_DIR: '/models', WHISPER_MODEL: 'small' }));
     expect(brain.notes()[0]!.args.body).toContain('## Transcript\n\nwhispered words');
 
     const long = fakeYtdlp([A], { duration: 3600 });

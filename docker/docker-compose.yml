@@ -111,7 +111,7 @@ services:
       OBSIDIAN_API_KEY: ${OBSIDIAN_API_KEY}
       OBSIDIAN_VAULT_NAME: ${OBSIDIAN_VAULT_NAME:-} # vault name → dashboard notes open via obsidian://
       VAULT_FOLDER: ${BOOKMARKS_FOLDER:-Bookmarks/Instagram}
-      WHISPER_MODEL: ${WHISPER_MODEL:-small} # `base` if the NAS CPU struggles
+      WHISPER_MODEL: ${WHISPER_MODEL:-small} # `base` or `tiny` if the NAS CPU struggles
       INTERVAL_MINUTES: "240"
       JITTER_MINUTES: "60"
       # Other veille sources, each a job that exists only when its key is set. Their notes land in
@@ -163,7 +163,7 @@ services:
     # No ports: — docker-network-only. Browsers come in via brain-web's /ui/runner/ proxy.
     volumes:
       - runner-state:/state # claude token, IG session, runner.db, processed.json, staging
-      - whisper-cache:/models # ggml model (~466 MB), downloaded on first run
+      - whisper-cache:/models # whisper model (~480 MB for small), downloaded on first run
     cpus: "2" # whisper is CPU-hungry; don't starve brain-mcp/Immich
     mem_limit: 2g
     restart: unless-stopped

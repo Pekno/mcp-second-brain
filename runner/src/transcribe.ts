@@ -1,64 +1,61 @@
-import { promises as fs, createWriteStream } from 'node:fs';
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
-import { AsyncResource } from 'node:async_hooks';
+import readline from 'node:readline';
+import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
-import { Readable } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
+import type { RunnerConfig } from './config.js';
 import { log } from './log.js';
 
 const execFileP = promisify(execFile);
 
 /**
- * Local, free transcription: ffmpeg extracts 16 kHz mono PCM from the reel mp4, then
- * whisper.cpp (via @fugood/whisper.node — prebuilt binaries, no node-gyp) transcribes it.
- * The ggml model (~466 MB for `small`) is downloaded once into MODELS_DIR (a volume).
- * `language: 'auto'` handles the FR/EN mix of the saved feed.
+ * Local, free transcription: ffmpeg extracts 16 kHz mono PCM, then whisper transcribes it through
+ * helpers/whisper_transcribe.py (faster-whisper). Not the whisper.cpp addon (@fugood/whisper.node)
+ * any more: its prebuilt Linux binary ran on one core without AVX, about 9 times the audio's length
+ * on a NAS, and its faster release stops with "Illegal instruction" on a CPU without AVX-512.
+ * faster-whisper picks the CPU's instruction set when it starts. The model (~480 MB for `small`)
+ * is downloaded once into MODELS_DIR (a volume); the language is detected (FR/EN mix of the feed).
  */
 
-const MODEL_BASE_URL = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main';
+type Cfg = Pick<RunnerConfig, 'PYTHON_BIN' | 'MODELS_DIR' | 'WHISPER_MODEL'>;
 
-export async function ensureModel(modelsDir: string, model: string): Promise<string> {
-  const file = path.join(modelsDir, `ggml-${model}.bin`);
-  try {
-    await fs.access(file);
-    return file;
-  } catch {
-    /* download below */
-  }
-  await fs.mkdir(modelsDir, { recursive: true });
-  const url = `${MODEL_BASE_URL}/ggml-${model}.bin`;
-  log.info('downloading whisper model', { model, url });
-  const res = await fetch(url);
-  if (!res.ok || !res.body) throw new Error(`model download failed (${res.status})`);
-  const tmp = `${file}.tmp`;
-  await pipeline(Readable.fromWeb(res.body as import('node:stream/web').ReadableStream), createWriteStream(tmp));
-  await fs.rename(tmp, file);
-  log.info('whisper model ready', { file });
-  return file;
-}
+/** Whisper on one wav: `onProgress` (0 to 100) as it advances, then the text. Injectable so tests need no Python. */
+export type Whisper = (cfg: Cfg, wav: string, onProgress: (percent: number) => void) => Promise<string>;
 
-// One whisper context per process — model load is the expensive part, keep it warm.
-type WhisperContext = {
-  transcribeFile(
-    file: string,
-    options: Record<string, unknown>,
-  ): { promise: Promise<{ result?: string; segments?: Array<{ text: string }> }> };
-};
-let context: WhisperContext | null = null;
+// shortcut: one Python process per file, so the model is loaded again each time (a few seconds); keep one helper running if a run of many short reels spends most of its time loading.
+const runWhisper: Whisper = (cfg, wav, onProgress) =>
+  new Promise((resolve, reject) => {
+    // The CPUs this container may really use (a CPU limit counts), 8 at most.
+    const threads = Math.min(8, os.availableParallelism());
+    const child = spawn(
+      cfg.PYTHON_BIN,
+      [path.resolve('helpers/whisper_transcribe.py'), wav, '--model', cfg.WHISPER_MODEL, '--models', cfg.MODELS_DIR, '--threads', String(threads)],
+      { stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    let text: string | undefined;
+    let stderr = '';
+    child.stderr.on('data', (d: Buffer) => {
+      stderr = (stderr + d.toString()).slice(-2000);
+    });
+    readline.createInterface({ input: child.stdout }).on('line', (line) => {
+      try {
+        const msg = JSON.parse(line) as { progress?: unknown; text?: unknown };
+        if (typeof msg.progress === 'number') onProgress(msg.progress);
+        if (typeof msg.text === 'string') text = msg.text;
+      } catch {
+        /* a library's own print, not the helper's */
+      }
+    });
+    child.on('error', reject);
+    child.on('close', (code) => {
+      if (code === 0 && text !== undefined) return resolve(text);
+      const tail = stderr.split('\n').map((l) => l.trim()).filter(Boolean).slice(-2).join(' | ');
+      reject(new Error(`whisper failed (exit ${code}): ${(tail || 'no output').slice(0, 500)}`));
+    });
+  });
 
-async function getContext(modelFile: string): Promise<WhisperContext> {
-  if (context) return context;
-  // Lazy import: the native addon only exists on the container's platform; unit tests never load it.
-  const { initWhisper } = (await import('@fugood/whisper.node')) as unknown as {
-    initWhisper(opts: { filePath: string; useGpu?: boolean }): Promise<WhisperContext>;
-  };
-  context = await initWhisper({ filePath: modelFile, useGpu: false });
-  return context;
-}
-
-// Two jobs can transcribe at once (reels, YouTube) and share the one context, and the model
-// download behind it: one file at a time.
+// Two jobs can transcribe at once (reels, YouTube): one file at a time, whisper takes every CPU it is given.
 let whisperQueue: Promise<unknown> = Promise.resolve();
 function oneAtATime<T>(fn: () => Promise<T>): Promise<T> {
   const next = whisperQueue.then(fn);
@@ -86,9 +83,9 @@ export async function hasAudioStream(videoPath: string, exec: Exec = execFileP):
 export async function transcribeVideo(
   videoPath: string,
   workDir: string,
-  modelsDir: string,
-  model: string,
+  cfg: Cfg,
   exec: Exec = execFileP,
+  whisper: Whisper = runWhisper,
 ): Promise<string> {
   // ffmpeg exits non-zero on a video-only file, which would leave the reel failing every cycle.
   if (!(await hasAudioStream(videoPath, exec))) {
@@ -106,25 +103,22 @@ export async function transcribeVideo(
     const file = path.basename(videoPath);
     // 16 kHz mono 16-bit: 32,000 bytes a second.
     const minutes = Math.round((await fs.stat(wav)).size / 32_000 / 6) / 10;
-    const res = await oneAtATime(async () => {
-      const ctx = await getContext(await ensureModel(modelsDir, model));
-      // Logged once whisper really starts (another job's file may be ahead), then every 10 %: a long
-      // video takes many minutes, and these lines are what the Jobs screen shows of a running job.
+    const text = await oneAtATime(async () => {
+      // Logged once whisper really starts (another job's file may be ahead), then every 5 % with the
+      // time left at the pace so far: these lines are what the Jobs screen shows of a running job.
       log.info('whisper started', { file, minutes });
       const started = Date.now();
       let shown = 0;
-      // Bound to this run: the addon calls back from its own thread, outside the job's log capture.
-      const onProgress = AsyncResource.bind((progress: number) => {
-        const step = Math.floor(progress / 10) * 10;
+      const out = await whisper(cfg, wav, (percent) => {
+        const step = Math.floor(percent / 5) * 5;
         if (step <= shown || step >= 100) return;
         shown = step;
-        log.info('whisper running', { file, done: `${step} %`, minutes });
+        const left = Math.round((((Date.now() - started) / 60_000) * (100 - percent)) / percent);
+        log.info('whisper running', { file, done: `${step} %`, minutes, left: `${left} min` });
       });
-      const out = await ctx.transcribeFile(wav, { language: 'auto', temperature: 0, onProgress }).promise;
       log.info('whisper done', { file, minutes, seconds: Math.round((Date.now() - started) / 1000) });
       return out;
     });
-    const text = res.result ?? res.segments?.map((s) => s.text).join('') ?? '';
     return text.trim();
   } finally {
     await fs.unlink(wav).catch(() => {});

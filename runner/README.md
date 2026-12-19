@@ -20,9 +20,9 @@ land in the vault (or go through MCP tools), and the server stays pure data plum
 Don't blur it in the other direction either — the runner writes only to its own topic
 folders and never grows server-ish responsibilities (routing, taxonomy, gates).
 
-Pipeline: `helpers/ig_fetch.py` (instagrapi — the **only** Python; Node's
-instagram-private-api is unmaintained and a real account-ban risk) → ffmpeg +
-whisper.cpp (`@fugood/whisper.node`, prebuilt binaries, model cached in `/models`) →
+Pipeline: `helpers/ig_fetch.py` (instagrapi; Node's instagram-private-api is unmaintained and a
+real account-ban risk) → ffmpeg + whisper (`helpers/whisper_transcribe.py`: faster-whisper, model
+cached in `/models`) →
 headless `claude -p` on **subscription billing** → the mp4 is `PUT` to the Obsidian Local
 REST API and the note is written through the brain's `create_note` (the brain stamps the
 frontmatter). **The brain is required** (`BRAIN_MCP_*`): a run without it fails before fetching
@@ -214,7 +214,9 @@ note is `type: reel`, whatever its source; the `source` URL says where it comes 
   not serve (it answers 429 for hours after too many requests) are another matter: whisper then
   transcribes the video whatever its length, which takes about the video's own length of NAS CPU,
   so a refusal that lasts never locks long videos out. Only if the audio is refused too does the
-  video fail, and the next run asks again: a talk is never written down as a video without speech. The note keeps the whole transcript.
+  video fail, and the next run asks again: a talk is never written down as a video without speech.
+  A download that fails writes what yt-dlp did to the job's log (its version, the JavaScript runtime,
+  the format it picked), since "HTTP Error 403" alone does not say why. The note keeps the whole transcript.
   One longer than 30,000 characters (about half an hour of speech) is summarized in parts: one
   Claude call takes notes on each part, and the summary is written from those notes, so it covers
   the whole video. yt-dlp is not pinned in the image: YouTube breaks old versions,
@@ -281,7 +283,11 @@ npm run typecheck && npm test
 npm run dev        # needs OBSIDIAN_API_URL / OBSIDIAN_API_KEY exported
 ```
 
-Whisper too slow on the NAS? `WHISPER_MODEL=base`.
+Whisper runs through faster-whisper, which picks the CPU's best instruction set when it starts and
+uses the CPUs the container is allowed (the compose file's `cpus:`). In the image capped at 2 CPUs,
+one minute of speech took 18 s with `small` on a desktop CPU; a NAS is slower. Still too slow?
+`WHISPER_MODEL=base` (or `tiny`), or raise `cpus:`. The `ggml-*.bin` file an older image left in
+`/models` is no longer read and can be deleted.
 
 ## Alerting
 
