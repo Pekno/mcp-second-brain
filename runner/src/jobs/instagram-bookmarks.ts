@@ -3,14 +3,15 @@ import path from 'node:path';
 import { log } from '../log.js';
 import { loadJson, saveJson } from './types.js';
 import type { Job, JobResult } from './types.js';
-import { fetchReels } from '../ig.js';
+import { fetchReels, reelCaption } from '../ig.js';
 import type { Reel } from '../ig.js';
 import { transcribeVideo } from '../transcribe.js';
 import type { Exec } from '../transcribe.js';
-import { cutStill } from '../still.js';
+import { cutStill, videoSeconds } from '../still.js';
 import type { ClaudeAuth } from '../claude.js';
 import { noteBasename, reelBody } from '../note.js';
-import { loadSummaryPrompt, openVeille } from '../veille.js';
+import { loadSummaryPrompt, noSpeech, openVeille } from '../veille.js';
+import type { Veille, VeilleSource } from '../veille.js';
 import type { VaultClient } from '../vault.js';
 import type { RunnerConfig } from '../config.js';
 
@@ -21,7 +22,8 @@ export const STILLS_PER_RUN = 20;
 
 /**
  * Job #1: saved Instagram reels → conventions-compliant vault notes.
- * fetch (python/instagrapi) → transcribe (whisper.cpp) → summarize+title (claude -p,
+ * fetch (python/instagrapi) → transcribe (whisper.cpp) → when nothing is said, a look at what the
+ * video writes on screen (`veille.look`) → summarize+title (claude -p,
  * subscription) → PUT the mp4 via the Obsidian REST API, the note through the brain's `create_note`
  * (the brain stamps the conventions frontmatter). The brain is a precondition: a run without it
  * fails up front, and a reel that fails while the brain is down is retried next cycle. Summary,
@@ -40,7 +42,7 @@ export function instagramBookmarksJob(
   auth: ClaudeAuth,
   fetchImpl: typeof fetch = fetch,
   exec?: Exec,
-): Job {
+): Job & VeilleSource {
   const processedFile = path.join(cfg.STATE_DIR, 'processed.json');
   const skipFile = path.join(cfg.STATE_DIR, 'skip.json');
   const pendingFile = path.join(cfg.STATE_DIR, 'pending.json');
@@ -49,8 +51,6 @@ export function instagramBookmarksJob(
   // Codes whose video ffmpeg could not read: skipped from then on, so a broken video is not tried
   // on every run. Delete the file to try them again.
   const unreadableFile = path.join(cfg.STATE_DIR, 'stills-failed.json');
-
-  type Veille = Awaited<ReturnType<typeof openVeille>>;
 
   /**
    * A poster `media/{code}.jpg` for every reel video that has none: a reel imported before posters
@@ -102,10 +102,19 @@ export function instagramBookmarksJob(
     return lastError ? `${report} — last error: ${lastError}` : report;
   }
 
+  /**
+   * What a reel's note is written from: the transcript of its video `file`, what it writes on screen
+   * when nothing is said in it, the summary and a title.
+   */
+  async function digest(file: string, caption: string, template: string, veille: Veille) {
+    const transcript = await transcribeVideo(file, stagingDir, cfg.MODELS_DIR, cfg.WHISPER_MODEL);
+    const onscreen = noSpeech(transcript, await videoSeconds(file, exec)) ? await veille.look('Instagram reel', file, exec) : '';
+    const summary = await veille.summarize(template, { kind: 'Instagram reel', caption, onscreen, transcript });
+    return { transcript, onscreen, summary, title: await veille.title(summary.body) };
+  }
+
   async function processReel(reel: Reel, template: string, pending: Set<string>, veille: Veille): Promise<string> {
-    const transcript = await transcribeVideo(reel.file, stagingDir, cfg.MODELS_DIR, cfg.WHISPER_MODEL);
-    const summary = await veille.summarize(template, { kind: 'Instagram reel', caption: reel.caption, transcript });
-    const title = await veille.title(summary.body);
+    const { transcript, onscreen, summary, title } = await digest(reel.file, reel.caption, template, veille);
     const saved = new Date().toISOString().slice(0, 10);
 
     // Media first: the note links to it, so the link never dangles. media/ is also the import
@@ -131,7 +140,7 @@ export function instagramBookmarksJob(
       author: reel.author,
       saved,
       summary,
-      body: reelBody({ code: reel.code, title, body: summary.body, transcript }),
+      body: reelBody({ code: reel.code, title, body: summary.body, onscreen, transcript }),
     });
     pending.delete(reel.code);
     await saveJson(pendingFile, [...pending]);
@@ -140,6 +149,21 @@ export function instagramBookmarksJob(
 
   return {
     id: 'instagram-bookmarks',
+    // Only the address the import itself writes.
+    keyOf: (source) => /^https:\/\/www\.instagram\.com\/reel\/([\w-]+)\/$/.exec(source)?.[1],
+    async redo(code, veille) {
+      // The note does not keep the caption: Instagram is asked for it again. The video is the vault's own copy.
+      const caption = await reelCaption(cfg, code);
+      await fs.mkdir(stagingDir, { recursive: true });
+      const file = path.join(stagingDir, `again-${code}.mp4`);
+      try {
+        await fs.writeFile(file, await vault.getBinary(`${mediaFolder}/${code}.mp4`));
+        const { transcript, onscreen, summary, title } = await digest(file, caption, await loadSummaryPrompt('summarize.md'), veille);
+        return { summary, body: reelBody({ code, title, body: summary.body, onscreen, transcript }) };
+      } finally {
+        await fs.unlink(file).catch(() => {});
+      }
+    },
     description: `saved reels → Obsidian notes · every ${cfg.INTERVAL_MINUTES % 60 === 0 ? `${cfg.INTERVAL_MINUTES / 60}h` : `${cfg.INTERVAL_MINUTES}min`}`,
     intervalMinutes: cfg.INTERVAL_MINUTES,
     jitterMinutes: cfg.JITTER_MINUTES,

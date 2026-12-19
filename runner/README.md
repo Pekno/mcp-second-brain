@@ -206,8 +206,10 @@ note is `type: reel`, whatever its source; the `source` URL says where it comes 
   thumbnail (`media/yt-{id}.jpg`, the import index, as the mp4 is for reels), a link and the
   transcript. The transcript is YouTube's own captions (written ones in the video's language, else
   the automatic ones); a video without any goes through whisper when it lasts 10 minutes or less,
-  and is otherwise summarized from its title and description. Only the first 30,000 characters of a
-  transcript are summarized and kept. yt-dlp is not pinned in the image: YouTube breaks old versions,
+  and is otherwise summarized from its title and description. The note keeps the whole transcript.
+  One longer than 30,000 characters (about half an hour of speech) is summarized in parts: one
+  Claude call takes notes on each part, and the summary is written from those notes, so it covers
+  the whole video. yt-dlp is not pinned in the image: YouTube breaks old versions,
   so a failing job usually means "rebuild the image".
 - **`github-stars`** (`GITHUB_STARS_USER`): the account's starred repositories, existing ones
   included, newest first. Description, facts and README go to Claude. A note is
@@ -224,6 +226,32 @@ note is `type: reel`, whatever its source; the `source` URL says where it comes 
   will not convert) is never recorded as having none: it is asked again on a later run.
   `GITHUB_PAT` (`RUNNER_GITHUB_PAT` in the compose file) is optional: stars are public, the token
   only lifts the API's rate limit of 60 requests an hour per IP.
+
+**A video in which nothing is said.** Many reels and shorts say everything in text written on the
+picture, over music. When the transcript holds no real speech (empty, sounds such as `[Music]`,
+fewer than 10 words, or less than a word every two seconds: somebody talking says two to four a
+second), the import looks at the video: ffmpeg cuts a frame about every 3 seconds (12 at most,
+fitted in 1280 px: 720 × 1280 for a vertical video), and one more Claude call reads them and writes
+down the on-screen text word for word, plus a line on what is shown. That text is kept in the note
+as a `## On screen` section and given to the summary next to the caption. It applies to every reel,
+and to a YouTube video of 3 minutes or less (a short), whose picture is then downloaded for the
+look (about 720p, H.264 when YouTube has it) and deleted after it.
+This is the only veille call that has a tool: `Read`, confined by the CLI's restricted mode to a
+folder that holds nothing but the frames, since a frame can show any text. A look that fails
+(ffmpeg, Claude) leaves the note summarized from its caption and is a warning on the run; a
+download YouTube refuses is only logged. A video with a sung soundtrack counts as speech and is
+not looked at. "Réimporter" on an older note's card gives it the same look.
+
+**Doing one note again.** The manual job `veille-reingest` redoes a veille note from its source. It
+is started from the note's card in the web app (button "Réimporter", `POST /veille/reingest` with
+the note's path), not from the Jobs screen, where a run with nothing asked does nothing. The item is
+fetched and summarized as at import: a video's captions from YouTube, a repository's facts and
+README from GitHub, a reel's caption from Instagram (one request, with the stored session) and its
+speech from the mp4 the vault already holds. The note is rewritten in place through the brain: same
+file, `saved` date and `source`; new body, tags and category, and new related topics when the
+summary picks some. What was edited by hand in the note's body is lost. The job reads the note
+through the brain and refuses one that is not `type: reel` or whose `source` no import wrote. A
+failed note shows in the job's run and is not retried: press the button again.
 
 ## Adding a source
 

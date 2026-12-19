@@ -6,8 +6,9 @@ import type { Exec } from './transcribe.js';
 
 /**
  * The yt-dlp seam: everything YouTube goes through the `yt-dlp` binary (a playlist's ids, a
- * video's metadata and caption tracks, its audio for whisper), as ig.ts does for Instagram. A
- * public or unlisted playlist needs no sign-in. Flags checked against yt-dlp 2026.12.12.
+ * video's metadata and caption tracks, its audio for whisper, its picture for a look), as ig.ts
+ * does for Instagram. A public or unlisted playlist needs no sign-in. Flags checked against yt-dlp
+ * 2026.12.12.
  */
 
 const execFileP = promisify(execFile);
@@ -90,18 +91,31 @@ export function captionText(json3: unknown): string {
     .trim();
 }
 
-/** Download the audio track alone into `dir`; returns the file. For whisper, when a video has no captions. */
-export async function downloadAudio(cfg: Cfg, id: string, dir: string, exec: Exec = run): Promise<string> {
+/** One download, the formats chosen by `select`, written as `output`; returns the file. */
+async function download(cfg: Cfg, id: string, what: string, select: string[], output: string, exec: Exec): Promise<string> {
   try {
     const { stdout } = await exec(
       cfg.YTDLP_BIN,
-      [...COMMON, '--quiet', '--no-playlist', '-f', 'bestaudio/best', '-o', `${dir}/yt-%(id)s.%(ext)s`, '--print', 'after_move:filepath', videoUrl(id)],
+      [...COMMON, '--quiet', '--no-playlist', ...select, '-o', output, '--print', 'after_move:filepath', videoUrl(id)],
       { timeout: 10 * 60_000 },
     );
     const file = stdout.trim().split('\n').pop()?.trim();
     if (!file) throw new Error('yt-dlp printed no file');
     return file;
   } catch (e) {
-    throw failure('audio download', e);
+    throw failure(`${what} download`, e);
   }
 }
+
+/** Download the audio track alone into `dir`; returns the file. For whisper, when a video has no captions. */
+export const downloadAudio = (cfg: Cfg, id: string, dir: string, exec: Exec = run): Promise<string> =>
+  download(cfg, id, 'audio', ['-f', 'bestaudio/best'], `${dir}/yt-%(id)s.%(ext)s`, exec);
+
+/**
+ * Download the picture into `dir`, without sound when YouTube has it apart, at about 720p (`res`
+ * is the smaller side, so a vertical short counts by its width); returns the file. For a look at
+ * a short without speech. H.264 when YouTube has it: left alone it serves AV1, slow to decode on
+ * a NAS and not in every ffmpeg.
+ */
+export const downloadVideo = (cfg: Cfg, id: string, dir: string, exec: Exec = run): Promise<string> =>
+  download(cfg, id, 'video', ['-f', 'bv*/b', '-S', 'res:720,vcodec:h264'], `${dir}/yt-%(id)s-look.%(ext)s`, exec);

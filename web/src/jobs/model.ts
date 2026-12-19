@@ -56,6 +56,7 @@ const META: Record<string, Meta> = {
   'persona-review-apply': { title: 'Revue des personas', icon: 'bot', text: 'Réécrit les personas et crée les notes de référence proposés par l’essai à blanc.' },
   'veille-link': { title: 'Liens de veille', icon: 'newspaper', text: 'Propose les topics liés à chaque reel de la veille, sans rien écrire.' },
   'veille-link-apply': { title: 'Liens de veille', icon: 'newspaper', text: 'Ajoute aux reels les topics proposés par l’essai à blanc.' },
+  'veille-reingest': { title: 'Réimport de veille', icon: 'refresh', text: 'Refait une note de veille depuis sa source. Se lance depuis la carte de la note, bouton « Réimporter ».' },
 };
 const APPLY_SUFFIX = ' : application';
 

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 vi.mock('../src/ig.js', () => ({ fetchReels: vi.fn() }));
-vi.mock('../src/transcribe.js', () => ({ transcribeVideo: vi.fn(async () => 'spoken words') }));
+vi.mock('../src/transcribe.js', () => ({ transcribeVideo: vi.fn(async () => 'spoken words, enough of them to count as speech in a reel') }));
 vi.mock('../src/claude.js', async (original) => ({
   ...(await original<typeof import('../src/claude.js')>()),
   runClaude: vi.fn(async () => '**A reel.**\n\n## Ideas & actions\n\n- Try it\n\n## Category\n\ndev-tools\n\n## Tags\n\n#one #two #three'),
@@ -12,6 +12,7 @@ vi.mock('../src/claude.js', async (original) => ({
 
 import { fetchReels } from '../src/ig.js';
 import { runClaude } from '../src/claude.js';
+import { transcribeVideo } from '../src/transcribe.js';
 import { STILLS_PER_RUN, instagramBookmarksJob } from '../src/jobs/instagram-bookmarks.js';
 import { loadConfig } from '../src/config.js';
 import { loadJson, saveJson } from '../src/jobs/types.js';
@@ -286,6 +287,30 @@ describe('instagram-bookmarks summary check', () => {
     expect(calls.binaries).toEqual([]);
     expect(brain.notes()).toEqual([]);
     expect(await loadJson(stateFile('processed.json'), [])).toEqual([]);
+  });
+});
+
+describe('instagram-bookmarks look', () => {
+  it('a reel in which nothing is said is looked at: its note keeps what is written on screen', async () => {
+    const file = stateFile('LLL.mp4');
+    await fs.writeFile(file, 'video');
+    fetchMock.mockResolvedValueOnce([{ pk: '888', code: 'LLL', caption: 'c', author: 'a', taken_at: '2026-12-01T00:00:00Z', file }]);
+    vi.mocked(transcribeVideo).mockResolvedValueOnce('');
+    claudeMock.mockResolvedValueOnce('POV: 3 outils gratuits');
+    const frames: string[] = [];
+    const exec = async (bin: string, args: string[]) => {
+      if (bin === 'ffmpeg' && args.at(-1)!.includes('frame-')) frames.push(args.at(-1)!);
+      return { stdout: '6.0\n' };
+    };
+    const cfg = loadConfig({ OBSIDIAN_API_URL: 'https://v:1', OBSIDIAN_API_KEY: 'k', STATE_DIR: stateDir, BRAIN_MCP_TOKEN: 'tok' } as NodeJS.ProcessEnv);
+    const brain = fakeBrain();
+    const result = await instagramBookmarksJob(cfg, fakeVault([]).vault, {} as ClaudeAuth, brain.fetchImpl, exec).run();
+    expect(result).toMatchObject({ ok: true, items: 1 });
+    expect(result.warnings).toBeUndefined();
+    expect(frames.map((f) => path.basename(f))).toEqual(['frame-01.jpg', 'frame-02.jpg']); // 6 s of video
+    expect(claudeMock.mock.calls[0]![0]).toContain('frames cut from a saved Instagram reel');
+    expect(claudeMock.mock.calls[1]![0]).toContain('<onscreen>\nPOV: 3 outils gratuits\n</onscreen>');
+    expect(brain.notes()[0]!.args.body).toContain('## Source\n\n![[LLL.mp4]]\n\n## On screen\n\nPOV: 3 outils gratuits\n\n## Transcript\n\n(no speech detected)\n');
   });
 });
 

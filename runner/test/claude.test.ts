@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { addUsage, childEnv, claudeArgs, describeClaudeFailure, emptyUsage, parseClaudeOutput, withUsage } from '../src/claude.js';
 import { BRIEFING_TOOLS } from '../src/jobs/daily-briefing.js';
 import { auditClaudeOptions } from '../src/jobs/investment-audit.js';
-import { fillSummaryPrompt } from '../src/veille.js';
+import { fillSummaryPrompt, lookClaudeOptions, noSpeech } from '../src/veille.js';
 
 /** The value that follows a flag in the argument list. */
 const after = (args: string[], flag: string): string | undefined => args[args.indexOf(flag) + 1];
@@ -41,6 +41,37 @@ describe('claude run tool surface', () => {
     const bare = claudeArgs('audit', '', auditClaudeOptions('/state/invest'));
     expect(after(bare, '--allowedTools')).toBe('Read,Write,Glob,WebSearch,WebFetch');
     expect(bare).not.toContain('--mcp-config');
+  });
+
+  it('the look at a video reads files only, and only in the folder of its frames', () => {
+    const opts = lookClaudeOptions('/state/staging/look-x');
+    expect(opts.cwd).toBe('/state/staging/look-x');
+    const args = claudeArgs('look', '', opts);
+    expect(args).toContain('--restricted');
+    expect(after(args, '--tools')).toBe('Read');
+    expect(after(args, '--allowedTools')).toBe('Read');
+    expect(args).not.toContain('--mcp-config');
+  });
+});
+
+describe('noSpeech', () => {
+  it('is true for an empty transcript, sounds alone, or a stray line on music', () => {
+    for (const t of ['', '  ', '[Music]', '(upbeat music) ♪ ♪', '*laughs* [BLANK_AUDIO]', 'Thank you.', "Sous-titres réalisés par la communauté d'Amara.org"]) {
+      expect(noSpeech(t), t).toBe(true);
+    }
+  });
+
+  it('is false once somebody talks, sounds among the words or not', () => {
+    expect(noSpeech('[Music] today I will show you three tools that changed how I work')).toBe(false);
+    expect(noSpeech("aujourd'hui on regarde trois outils gratuits que personne ne connaît")).toBe(false);
+  });
+
+  it('weighs the words against the length of the video, when it is known', () => {
+    const note = 'Solution with basic formulas: Check the link in the description!'; // a real caption track, on 80 s of music
+    expect(noSpeech(note, 80)).toBe(true);
+    expect(noSpeech(note, 5)).toBe(false); // the same ten words in five seconds is somebody talking
+    expect(noSpeech(note)).toBe(false);
+    expect(noSpeech('word '.repeat(99), 39)).toBe(false);
   });
 });
 

@@ -205,7 +205,8 @@ function Bullets({ title, items }: { title: string; items: string[] }) {
   );
 }
 
-function Detail({ card, layoutId, onClose, footer, locked }: { card: VeilleCard; layoutId?: string; onClose: () => void; footer?: ReactNode; locked?: boolean }) {
+/** `actions` are the card's buttons, on the row of its source link; `notice` is what the last one answered, above that row. */
+function Detail({ card, layoutId, onClose, actions, notice, locked }: { card: VeilleCard; layoutId?: string; onClose: () => void; actions?: ReactNode; notice?: ReactNode; locked?: boolean }) {
   const url = card.source ? safeHttpUrl(card.source) : null;
   const { youtubeId, open } = origin(card);
   const tint = useTint();
@@ -269,13 +270,22 @@ function Detail({ card, layoutId, onClose, footer, locked }: { card: VeilleCard;
               <span key={t} className="rounded-full bg-surface-2 px-2.5 py-0.5 text-xs">#{t}</span>
             ))}
           </div>
-          {url && (
-            <a href={url} target="_blank" rel="noopener noreferrer" className="mt-5 inline-flex items-center gap-1.5 text-sm text-muted underline transition-colors hover:text-accent">
-              {open}
-              <Icon name="arrowUpRight" size={14} />
-            </a>
+          {(url || actions) && (
+            <div className="mt-6 border-t border-border pt-4">
+              {notice}
+              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+                {url ? (
+                  <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 text-sm text-muted underline transition-colors hover:text-accent">
+                    {open}
+                    <Icon name="arrowUpRight" size={14} />
+                  </a>
+                ) : (
+                  <span />
+                )}
+                {actions}
+              </div>
+            </div>
           )}
-          {footer}
         </div>
       </motion.div>
     </motion.div>
@@ -292,15 +302,17 @@ async function pageWithCards(cursor: string | null, category: string | null, liv
 
 const GRID = 'grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-5 2xl:grid-cols-6';
 
-export function VeilleScreen({ canTrash = false }: { canTrash?: boolean }) {
+/** `canTrash`: an unscoped session. `canReingest`: one that also has the runner, which does a note again from its source. */
+export function VeilleScreen({ canTrash = false, canReingest = false }: { canTrash?: boolean; canReingest?: boolean }) {
   const reduce = useReducedMotion();
   const { data: loadedCounts } = useApi<VeilleCounts>('/ui/api/veille/counts');
   const [counts, setCounts] = useState<VeilleCounts | null>(null);
   useEffect(() => setCounts(loadedCounts), [loadedCounts]);
   const [trashView, setTrashView] = useState(false);
-  const [confirming, setConfirming] = useState(false);
+  const [confirming, setConfirming] = useState<'trash' | 'reingest' | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [started, setStarted] = useState(false); // a re-import was accepted for the open card
   const [category, setCategory] = useState<VeilleCategory | null>(null);
   const [cards, setCards] = useState<VeilleCard[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -374,11 +386,25 @@ export function VeilleScreen({ canTrash = false }: { canTrash?: boolean }) {
       await action(`/ui/api/veille/${kind}`, { path: card.path, confirm: true });
       setCards((cs) => cs.filter((c) => c.path !== card.path));
       setSelected(null);
-      setConfirming(false);
+      setConfirming(null);
       const d = kind === 'trash' ? -1 : 1;
       setCounts((c) => c && { ...c, total: c.total + d, categories: { ...c.categories, [card.category]: (c.categories[card.category] ?? 0) + d } });
     } catch (e) {
-      setConfirming(false);
+      setConfirming(null);
+      setActionError(e instanceof ActionError || e instanceof Error ? e.message : 'Échec');
+    } finally {
+      setBusy(false);
+    }
+  };
+  /** Ask the runner to do the open card's note again from its source. It answers at once; the work takes minutes. */
+  const reingest = async (card: VeilleCard) => {
+    setBusy(true);
+    setActionError(null);
+    setConfirming(null);
+    try {
+      await action('/ui/runner/veille/reingest', { path: card.path });
+      setStarted(true);
+    } catch (e) {
       setActionError(e instanceof ActionError || e instanceof Error ? e.message : 'Échec');
     } finally {
       setBusy(false);
@@ -387,8 +413,9 @@ export function VeilleScreen({ canTrash = false }: { canTrash?: boolean }) {
   const id = (c: VeilleCard) => (reduce ? undefined : `reel-${c.path}`);
   const close = useCallback(() => {
     setSelected(null);
-    setConfirming(false);
+    setConfirming(null);
     setActionError(null);
+    setStarted(false);
   }, []);
   const chipLabel = (c: VeilleCategory | null) => {
     const n = c ? counts?.categories[c] : counts?.total;
@@ -479,21 +506,38 @@ export function VeilleScreen({ canTrash = false }: { canTrash?: boolean }) {
             card={current}
             layoutId={id(current)}
             onClose={close}
-            locked={confirming}
-            footer={
-              canTrash && (
-                <div className="mt-6 border-t border-border pt-4">
-                  {actionError && <p role="alert" className="mb-2 text-sm text-danger">{actionError}</p>}
+            locked={confirming !== null}
+            notice={
+              <>
+                {actionError && <p role="alert" className="mb-2 text-sm text-danger">{actionError}</p>}
+                {started && <p role="status" className="mb-2 text-sm text-muted">Réimport lancé : la note sera à jour dans quelques minutes. Le suivi est dans Jobs.</p>}
+              </>
+            }
+            actions={
+              (canTrash || canReingest) && (
+                <div className="flex flex-wrap items-center gap-2">
                   {trashView ? (
-                    <button type="button" disabled={busy} onClick={() => void move(current, 'restore')} className="btn inline-flex items-center gap-2 rounded-full border border-border px-4 py-1.5 text-sm hover:border-accent hover:text-accent">
-                      {busy ? <Icon name="loader" size={14} className="animate-spin motion-reduce:animate-none" /> : <Icon name="restore" size={14} />}
-                      Restaurer
-                    </button>
+                    canTrash && (
+                      <button type="button" disabled={busy} onClick={() => void move(current, 'restore')} className="btn inline-flex items-center gap-2 rounded-full border border-border px-4 py-1.5 text-sm hover:border-accent hover:text-accent">
+                        {busy ? <Icon name="loader" size={14} className="animate-spin motion-reduce:animate-none" /> : <Icon name="restore" size={14} />}
+                        Restaurer
+                      </button>
+                    )
                   ) : (
-                    <button type="button" disabled={busy} onClick={() => setConfirming(true)} className="btn inline-flex items-center gap-2 rounded-full border border-border px-4 py-1.5 text-sm text-danger hover:border-danger">
-                      <Icon name="trash" size={14} />
-                      Mettre à la corbeille
-                    </button>
+                    <>
+                      {canReingest && (
+                        <button type="button" disabled={busy || started} onClick={() => setConfirming('reingest')} className="btn inline-flex items-center gap-2 rounded-full border border-border px-4 py-1.5 text-sm hover:border-accent hover:text-accent">
+                          <Icon name="refresh" size={14} />
+                          Réimporter
+                        </button>
+                      )}
+                      {canTrash && (
+                        <button type="button" disabled={busy} onClick={() => setConfirming('trash')} className="btn inline-flex items-center gap-2 rounded-full border border-border px-4 py-1.5 text-sm text-danger hover:border-danger">
+                          <Icon name="trash" size={14} />
+                          Mettre à la corbeille
+                        </button>
+                      )}
+                    </>
                   )}
                 </div>
               )
@@ -501,10 +545,17 @@ export function VeilleScreen({ canTrash = false }: { canTrash?: boolean }) {
           />
         )}
       </AnimatePresence>
-      {confirming && current && (
-        <Confirm title="Mettre cette note à la corbeille ?" confirmLabel="Mettre à la corbeille" onCancel={() => setConfirming(false)} onConfirm={() => void move(current, 'trash')}>
+      {confirming === 'trash' && current && (
+        <Confirm title="Mettre cette note à la corbeille ?" confirmLabel="Mettre à la corbeille" onCancel={() => setConfirming(null)} onConfirm={() => void move(current, 'trash')}>
           <p className="text-sm text-muted">
             La note passe dans la corbeille. Sa vidéo et son image sont conservées et elle ne sera pas réimportée. Vous pourrez la restaurer depuis l’onglet Corbeille.
+          </p>
+        </Confirm>
+      )}
+      {confirming === 'reingest' && current && (
+        <Confirm title="Réimporter cette note ?" confirmLabel="Réimporter" onCancel={() => setConfirming(null)} onConfirm={() => void reingest(current)}>
+          <p className="text-sm text-muted">
+            Le contenu est relu à sa source, puis le résumé, la transcription et les tags de la note sont réécrits. Ce que vous avez modifié à la main dans la note est perdu.
           </p>
         </Confirm>
       )}

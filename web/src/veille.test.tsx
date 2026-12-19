@@ -177,6 +177,47 @@ describe('veille screen', () => {
     expect(screen.getByText('Tout · 0')).toBeTruthy();
   });
 
+  it('keeps the source link and the buttons on one row, and re-imports behind a confirmation', async () => {
+    const posts: { url: string; body: string }[] = [];
+    let refuse = true;
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        posts.push({ url, body: String(init.body) });
+        return refuse ? new Response(JSON.stringify({ error: 'runner dashboard unreachable' }), { status: 502 }) : new Response(JSON.stringify({ started: true }), { status: 202 });
+      }
+      return new Response(JSON.stringify(url.includes('/counts') ? { total: 1, categories: { 'dev-tools': 1 } } : { cards: [card()], nextCursor: null }));
+    });
+    const noRunner = render(<VeilleScreen canTrash />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Titre A' }));
+    await screen.findByRole('button', { name: 'Mettre à la corbeille' });
+    expect(screen.queryByRole('button', { name: 'Réimporter' })).toBeNull();
+    noRunner.unmount();
+
+    render(<VeilleScreen canTrash canReingest />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Titre A' }));
+    const again = (await screen.findByRole('button', { name: 'Réimporter' })) as HTMLButtonElement;
+    const row = screen.getByText('Ouvrir le reel').parentElement!;
+    expect(row.contains(again)).toBe(true);
+    expect(row.contains(screen.getByRole('button', { name: 'Mettre à la corbeille' }))).toBe(true);
+    const confirm = async () => {
+      fireEvent.click(again);
+      fireEvent.click(within(await screen.findByRole('dialog', { name: 'Réimporter cette note ?' })).getByRole('button', { name: 'Réimporter' }));
+    };
+    fireEvent.click(again);
+    await screen.findByRole('dialog', { name: 'Réimporter cette note ?' });
+    expect(posts).toEqual([]); // nothing before the confirmation
+    fireEvent.click(screen.getByRole('button', { name: 'Annuler' }));
+    await confirm();
+    expect((await screen.findByRole('alert')).textContent).toBe('runner dashboard unreachable');
+    refuse = false;
+    await confirm();
+    expect(await screen.findByText(/Réimport lancé/)).toBeTruthy();
+    expect(posts.at(-1)).toEqual({ url: '/ui/runner/veille/reingest', body: JSON.stringify({ path: 'Bookmarks/Instagram/2026-12-01_a.md' }) });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('dialog', { name: 'Titre A' })).toBeTruthy(); // the card stays open
+    expect(again.disabled).toBe(true); // one request per opening
+  });
+
   it('lists the trash and restores, showing an error on refusal', async () => {
     let fail = true;
     vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {

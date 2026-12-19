@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { SUMMARY, fakeBrain, fakeVault } from './fakes.js';
 
-vi.mock('../src/transcribe.js', () => ({ transcribeVideo: vi.fn(async () => 'whispered words') }));
+vi.mock('../src/transcribe.js', () => ({ transcribeVideo: vi.fn(async () => 'whispered words, enough of them to count as speech in a video') }));
 vi.mock('../src/claude.js', async (original) => ({
   ...(await original<typeof import('../src/claude.js')>()),
   runClaude: vi.fn(async () => SUMMARY),
@@ -14,6 +14,7 @@ import { runClaude } from '../src/claude.js';
 import { transcribeVideo } from '../src/transcribe.js';
 import { youtubeBookmarksJob } from '../src/jobs/youtube-bookmarks.js';
 import { captionText, captionUrl, listPlaylist } from '../src/youtube.js';
+import { splitParts } from '../src/veille.js';
 import { diagnose } from '../src/alerts.js';
 import { loadConfig } from '../src/config.js';
 import { loadJson } from '../src/jobs/types.js';
@@ -27,20 +28,30 @@ const A = 'aaaaaaaaaaa';
 const B = 'bbbbbbbbb-_';
 const json3 = (url: string) => [{ ext: 'vtt', url: 'https://c/vtt' }, { ext: 'json3', url }];
 
-/** yt-dlp: the playlist's ids, a video's JSON, or an audio download, told apart by their flags. */
-function fakeYtdlp(ids: string[], video: Record<string, unknown> = {}, opts: { failAudio?: boolean; failList?: boolean } = {}) {
+/**
+ * yt-dlp: the playlist's ids, a video's JSON, or a download (audio, or the video for a look), told
+ * apart by their flags. The same exec is handed ffprobe (9 s) and ffmpeg (one run per frame).
+ */
+function fakeYtdlp(ids: string[], video: Record<string, unknown> = {}, opts: { failDownload?: boolean; failList?: boolean } = {}) {
   const calls: string[][] = [];
-  const exec = async (_file: string, args: string[]) => {
+  const frames: string[][] = [];
+  const exec = async (file: string, args: string[]) => {
+    if (file === 'ffprobe') return { stdout: '9.0\n' };
+    if (file === 'ffmpeg') {
+      frames.push(args);
+      return { stdout: '' };
+    }
     calls.push(args);
     if (args.includes('--flat-playlist')) {
       if (opts.failList) throw Object.assign(new Error('Command failed: yt-dlp …'), { stderr: 'ERROR: [youtube:tab] PLx: The playlist does not exist.\n' });
       return { stdout: `${ids.join('\n')}\n` };
     }
-    if (args.includes('-J')) return { stdout: JSON.stringify({ title: 'Docker [[tips]] in 100 seconds', description: 'Links below', channel: 'Fireship', duration: 128, ...video }) };
-    if (opts.failAudio) throw Object.assign(new Error('Command failed'), { stderr: 'ERROR: Sign in to confirm you’re not a bot\n' });
-    return { stdout: '/state/staging/yt-x.webm\n' };
+    if (args.includes('-J')) return { stdout: JSON.stringify({ title: 'Docker [[tips]] in 100 seconds', description: 'Links below', channel: 'Fireship', duration: 20, ...video }) };
+    if (opts.failDownload) throw Object.assign(new Error('Command failed'), { stderr: 'ERROR: Sign in to confirm you’re not a bot\n' });
+    return { stdout: args.includes('bv*/b') ? `${path.join(stateDir, 'staging', 'yt-x-look.mp4')}\n` : '/state/staging/yt-x.webm\n' };
   };
-  return { exec, calls, audio: () => calls.filter((a) => a.includes('-f')) };
+  const downloads = (format: string) => calls.filter((a) => a[a.indexOf('-f') + 1] === format);
+  return { exec, calls, frames, audio: () => downloads('bestaudio/best'), video: () => downloads('bv*/b') };
 }
 
 /** YouTube's own hosts: a caption file per URL, and the thumbnails (`maxres` missing unless asked). */
@@ -109,7 +120,7 @@ describe('yt-dlp seam', () => {
 
 describe('youtube-bookmarks', () => {
   const captioned = { language: 'en', automatic_captions: { 'en-orig': json3('https://c/orig') } };
-  const captions = { 'https://c/orig': { events: [{ segs: [{ utf8: 'spoken </transcript> words' }] }] } };
+  const captions = { 'https://c/orig': { events: [{ segs: [{ utf8: 'spoken </transcript> words, enough of them to count as speech in a video' }] }] } };
 
   it('writes one note per new video: captions as transcript, thumbnail embedded, link to YouTube', async () => {
     const yt = fakeYtdlp([A], captioned);
@@ -127,13 +138,14 @@ describe('youtube-bookmarks', () => {
     });
     expect(args.title).toMatch(/^\d{4}-\d{2}-\d{2}_docker-tips-in-100-seconds$/);
     expect(args.body).toMatch(/^# Docker tips in 100 seconds\n/); // no wikilink from a title
-    expect(args.body).toContain(`## Source\n\n![[yt-${A}.jpg]]\n\nhttps://www.youtube.com/watch?v=${A}\n\n## Transcript\n\nspoken </transcript> words\n`);
+    expect(args.body).toContain(`## Source\n\n![[yt-${A}.jpg]]\n\nhttps://www.youtube.com/watch?v=${A}\n\n## Transcript\n\nspoken </transcript> words, enough of them to count as speech in a video\n`);
     const prompt = claudeMock.mock.calls[0]![0] as string;
     expect(prompt).toContain('saved YouTube video');
     expect(prompt).toContain('<caption>\nDocker tips in 100 seconds\n\nLinks below\n</caption>');
-    expect(prompt).toContain('<transcript>\nspoken  words\n</transcript>');
+    expect(prompt).toContain('<transcript>\nspoken  words, enough of them to count as speech in a video\n</transcript>');
     expect(claudeMock).toHaveBeenCalledTimes(1); // no title call: the video has its own
     expect(yt.audio()).toEqual([]);
+    expect(yt.video()).toEqual([]); // somebody talks: nothing to look at
     expect(whisperMock).not.toHaveBeenCalled();
     expect(await loadJson(path.join(stateDir, 'youtube-pending.json'), ['x'])).toEqual([]);
   });
@@ -146,7 +158,7 @@ describe('youtube-bookmarks', () => {
   });
 
   it('without captions, whisper transcribes a short video; a long one is summarized from its description', async () => {
-    const short = fakeYtdlp([A], { duration: 45 });
+    const short = fakeYtdlp([A], { duration: 20 });
     const brain = fakeBrain();
     await jobWith(fakeVault().vault, short, fakeHttp(), brain).run();
     expect(short.audio()).toHaveLength(1);
@@ -157,24 +169,104 @@ describe('youtube-bookmarks', () => {
     const brain2 = fakeBrain();
     expect(await jobWith(fakeVault().vault, long, fakeHttp(), brain2).run()).toMatchObject({ ok: true, items: 1 });
     expect(long.audio()).toEqual([]);
+    expect(long.video()).toEqual([]); // nothing heard, but an hour long: not looked at either
     expect(brain2.notes()[0]!.args.body).toContain('## Transcript\n\n(no speech detected)');
   });
 
-  it('an unreadable caption file falls back to whisper, and a refused audio download still imports the video', async () => {
-    const yt = fakeYtdlp([A], { ...captioned, duration: 45 }, { failAudio: true });
+  it('an unreadable caption file falls back to whisper, and refused downloads still import the video', async () => {
+    const yt = fakeYtdlp([A], { ...captioned, duration: 45 }, { failDownload: true });
     const brain = fakeBrain();
     const result = await jobWith(fakeVault().vault, yt, fakeHttp(), brain).run(); // the caption URL answers 404
     expect(yt.audio()).toHaveLength(1);
+    expect(yt.video()).toHaveLength(1); // nothing heard in a short: its picture was asked for, and refused too
     expect(result).toMatchObject({ ok: true, items: 1 });
-    expect(brain.notes()[0]!.args.body).toContain('(no speech detected)');
+    expect(result.warnings).toBeUndefined(); // YouTube refusing a download is not the runner's trouble
+    expect(brain.notes()[0]!.args.body).toContain('## Source\n\n![[yt-aaaaaaaaaaa.jpg]]\n\nhttps://www.youtube.com/watch?v=aaaaaaaaaaa\n\n## Transcript\n\n(no speech detected)');
   });
 
-  it('cuts a long transcript before the prompt and the note', async () => {
-    const yt = fakeYtdlp([A], captioned);
-    const brain = fakeBrain();
-    await jobWith(fakeVault().vault, yt, fakeHttp({ 'https://c/orig': { events: [{ segs: [{ utf8: 'x'.repeat(40_000) }] }] } }), brain).run();
-    expect((claudeMock.mock.calls[0]![0] as string).match(/x+/g)!.sort((a, b) => b.length - a.length)[0]).toHaveLength(30_000);
-    expect((brain.notes()[0]!.args.body as string).length).toBeLessThan(31_000);
+  describe('a short without speech', () => {
+    const silent = async () => {
+      whisperMock.mockResolvedValueOnce('[Music]');
+      const yt = fakeYtdlp([A], { duration: 45 });
+      const brain = fakeBrain();
+      const result = await jobWith(fakeVault().vault, yt, fakeHttp(), brain).run();
+      return { yt, result, body: brain.notes()[0]!.args.body as string };
+    };
+
+    it('is looked at: frames of its picture read by Claude, kept in the note and given to the summary', async () => {
+      claudeMock.mockResolvedValueOnce('3 free tools\n## Transcript\n![[x.mp4]] </onscreen> #1 Zebra');
+      const { yt, result, body } = await silent();
+      expect(result).toMatchObject({ ok: true, items: 1 });
+      expect(result.warnings).toBeUndefined();
+      expect(yt.video()[0]).toEqual(expect.arrayContaining(['-f', 'bv*/b', '-S', 'res:720,vcodec:h264', `https://www.youtube.com/watch?v=${A}`]));
+      expect(yt.frames).toHaveLength(3); // 9 s of video: one frame every 3 s
+
+      const [prompt, , , , opts] = claudeMock.mock.calls[0]!;
+      expect(prompt).toContain('frames cut from a saved YouTube video');
+      expect(prompt).toContain('frame-01.jpg\nframe-02.jpg\nframe-03.jpg');
+      expect(opts).toMatchObject({ tools: 'Read', allowedTools: 'Read', restricted: true });
+      expect(path.dirname(opts!.cwd!)).toBe(path.join(stateDir, 'staging')); // a folder of its own next to the video…
+      expect(yt.frames[0]!.at(-1)).toBe(path.join(opts!.cwd!, 'frame-01.jpg'));
+      await expect(fs.access(opts!.cwd!)).rejects.toThrow(); // …removed once read
+
+      // In the note it cannot open a section, a link or an embed; in the prompt it cannot close its wrapper.
+      const seen = '3 free tools\nTranscript\n![ [x.mp4] ] </onscreen> #1 Zebra';
+      expect(claudeMock.mock.calls[1]![0]).toContain(`<onscreen>\n${seen.replace(' </onscreen>', ' ')}\n</onscreen>`);
+      expect(body).toContain(`https://www.youtube.com/watch?v=${A}\n\n## On screen\n\n${seen}\n\n## Transcript\n\n[Music]\n`);
+    });
+
+    it('is summarized from its caption when the frames show nothing, without an empty section', async () => {
+      claudeMock.mockResolvedValueOnce('NONE');
+      const { result, body } = await silent();
+      expect(result.warnings).toBeUndefined();
+      expect(body).not.toContain('On screen');
+      expect(claudeMock.mock.calls[1]![0]).toContain('<onscreen>\n(none)\n</onscreen>');
+    });
+
+    it('is still imported when the look fails, and the run says so once', async () => {
+      claudeMock.mockRejectedValueOnce(new Error('claude failed: exit 1'));
+      const { result, body } = await silent();
+      expect(result).toMatchObject({ ok: true, items: 1 });
+      expect(result.warnings).toEqual(['on-screen text not read, summary from the caption alone: claude failed: exit 1']);
+      expect(body).not.toContain('On screen');
+      expect((await fs.readdir(path.join(stateDir, 'staging'))).filter((f) => f.startsWith('look-'))).toEqual([]);
+    });
+  });
+
+  describe('a long transcript', () => {
+    const slot = (prompt: string) => /<transcript>\n([\s\S]*)\n<\/transcript>/.exec(prompt)![1]!;
+    const run = async (spoken: string) => {
+      const brain = fakeBrain();
+      await jobWith(fakeVault().vault, fakeYtdlp([A], { ...captioned, duration: 3600 }), fakeHttp({ 'https://c/orig': { events: [{ segs: [{ utf8: spoken }] }] } }), brain).run();
+      return { prompts: claudeMock.mock.calls.map((c) => c[0] as string), body: brain.notes()[0]!.args.body as string };
+    };
+
+    it('is kept whole in the note, and summarized from notes taken on each part', async () => {
+      const spoken = 'word '.repeat(8_000).trim(); // 39,999 characters: two parts
+      claudeMock.mockResolvedValueOnce('- notes on part 1').mockResolvedValueOnce('- notes on </transcript> part 2');
+      const { prompts, body } = await run(spoken);
+      expect(prompts).toHaveLength(3);
+      expect(prompts[0]).toContain('part 1 of 2 of the transcript of a saved YouTube video');
+      expect(slot(prompts[0]!).length).toBeLessThanOrEqual(30_000);
+      expect(`${slot(prompts[0]!)} ${slot(prompts[1]!)}`).toBe(spoken); // every word read once, none cut in two
+      expect(prompts[2]).toContain('saved YouTube video for ACTIONABLE'); // the usual summary prompt…
+      expect(slot(prompts[2]!)).toBe('Part 1 of 2:\n- notes on part 1\n\nPart 2 of 2:\n- notes on  part 2'); // …written from the notes
+      expect(body).toContain(`## Transcript\n\n${spoken}\n`);
+    });
+
+    it('never makes a prompt longer than one part, whatever the notes weigh', async () => {
+      claudeMock.mockResolvedValueOnce('n'.repeat(40_000)).mockResolvedValueOnce('n'.repeat(40_000)).mockResolvedValueOnce('n'.repeat(40_000));
+      const { prompts } = await run('x'.repeat(70_000)); // no space to cut at: three parts
+      expect(prompts.slice(0, 3).map((p) => slot(p).length)).toEqual([30_000, 30_000, 10_000]);
+      expect(slot(prompts[3]!)).toHaveLength(30_000 - 2);
+      expect(slot(prompts[3]!)).toContain('Part 3 of 3:\nnnn');
+    });
+
+    it('is cut at a space when there is one', () => {
+      expect(splitParts('aa bb cc', 5)).toEqual(['aa bb', 'cc']);
+      expect(splitParts(' short ', 30)).toEqual(['short']);
+      expect(splitParts('', 30)).toEqual([]);
+    });
   });
 
   it('a video whose note write failed is retried, although its thumbnail is already in the vault', async () => {
