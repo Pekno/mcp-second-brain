@@ -96,6 +96,9 @@ export interface ParsedSummary {
   problems: string[];
 }
 
+/** Doubled brackets spaced out: "[[" would be a wikilink in the vault, and after "!" an embed. */
+export const noWikilinks = (text: string): string => text.replace(/\[(?=\[)/g, '[ ').replace(/\](?=\])/g, '] ');
+
 const CATEGORY_SECTION = /^##\s+Category\s*$\s*^(.*)$\n?/im;
 
 const TOPICS_SECTION = /^##\s+Related topics[ \t]*$\s*(^[^#\s].*$\n?)?/im;
@@ -111,12 +114,7 @@ export function parseSummary(summary: string, vocabulary: string[] = []): Parsed
   // A summary never links or embeds: "[[" would be a wikilink in the vault, and an embed above
   // "## Source" would pass for the item's own media. Doubled brackets are spaced out, not rejected:
   // a repository about wikilinks, TOML or bash quotes them in good faith, on every retry.
-  const body = split.body
-    .replace(TOPICS_SECTION, '')
-    .replace(CATEGORY_SECTION, '')
-    .replace(/\[(?=\[)/g, '[ ')
-    .replace(/\](?=\])/g, '] ')
-    .trimEnd();
+  const body = noWikilinks(split.body.replace(TOPICS_SECTION, '').replace(CATEGORY_SECTION, '')).trimEnd();
   const topics = (TOPICS_SECTION.exec(summary)?.[1] ?? '').split(/[\s,]+/).filter((s) => s && s.toLowerCase() !== 'none');
   const category = normalizeTag(categoryLine.replace(/[`*#]/g, ''));
 
@@ -149,6 +147,7 @@ export interface ReelBody {
   title: string;
   /** Summary body (Tags/Category sections already stripped). */
   body: string;
+  onscreen?: string;
   transcript: string;
 }
 
@@ -159,23 +158,26 @@ export interface VeilleBody {
   body: string;
   /** What goes under "## Source": an embed, a link, or both. */
   source: string;
+  /** What a look at a video without speech read on screen; no "On screen" section when empty or left out. */
+  onscreen?: string;
   /** Left out for a source with nothing to transcribe (a repository): no Transcript section at all. */
   transcript?: string;
 }
 
-/** The note body `create_note` receives, for any veille source: H1, summary, source, transcript. */
+/** The note body `create_note` receives, for any veille source: H1, summary, source, on-screen text, transcript. */
 export function veilleBody(n: VeilleBody): string {
   return (
     (n.title ? `# ${n.title}\n\n` : '') +
     `${n.body}\n\n` +
     `## Source\n\n${n.source}\n` +
+    (n.onscreen ? `\n## On screen\n\n${n.onscreen}\n` : '') +
     (n.transcript === undefined ? '' : `\n## Transcript\n\n${n.transcript || '(no speech detected)'}\n`)
   );
 }
 
-/** A reel's note body: H1, summary, mp4 embed, transcript. */
+/** A reel's note body: H1, summary, mp4 embed, on-screen text, transcript. */
 export function reelBody(reel: ReelBody): string {
-  return veilleBody({ title: reel.title, body: reel.body, source: `![[${reel.code}.mp4]]`, transcript: reel.transcript });
+  return veilleBody({ title: reel.title, body: reel.body, source: `![[${reel.code}.mp4]]`, onscreen: reel.onscreen, transcript: reel.transcript });
 }
 
 /** Note basename: `{date}_{slug}` or `{date}_{code}` when there is no title. */

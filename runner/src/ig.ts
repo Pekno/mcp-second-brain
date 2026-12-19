@@ -64,6 +64,19 @@ export async function fetchReels(
   return z.array(ReelSchema).parse(JSON.parse(stdout));
 }
 
+/** One reel's caption, asked of Instagram by its code: what a re-import needs and the vault does not keep. */
+export async function reelCaption(cfg: Pick<RunnerConfig, 'PYTHON_BIN' | 'STATE_DIR'>, code: string): Promise<string> {
+  try {
+    const { stdout } = await execFileP(cfg.PYTHON_BIN, [helperPath(), 'info', '--state', igStateDir(cfg), '--code', code], {
+      timeout: 2 * 60_000,
+      encoding: 'utf8',
+    });
+    return z.object({ caption: z.string() }).parse(JSON.parse(stdout)).caption;
+  } catch (e) {
+    throw new Error(describeHelperFailure(e as Parameters<typeof describeHelperFailure>[0]));
+  }
+}
+
 /** True + username when the persisted session is alive (dashboard health). */
 export async function checkSession(
   cfg: Pick<RunnerConfig, 'PYTHON_BIN' | 'STATE_DIR'>,

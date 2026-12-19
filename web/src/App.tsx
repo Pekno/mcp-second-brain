@@ -17,7 +17,7 @@ function Screen({ route, me, meFailed }: { route: string; me: Me | null; meFaile
   if (route === '/jobs') return <JobsScreen me={me} meFailed={meFailed} />;
   if (route === '/portfolio') return <PortfolioScreen me={me} meFailed={meFailed} />;
   if (route === '/status') return <StatusScreen me={me} meFailed={meFailed} />;
-  return <VeilleScreen canTrash={me?.unscoped === true} />;
+  return <VeilleScreen canTrash={me?.unscoped === true} canReingest={me?.runner === true} />;
 }
 
 function Dashboard() {

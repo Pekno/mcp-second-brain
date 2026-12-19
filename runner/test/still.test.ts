@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { cutStill, pictureStill } from '../src/still.js';
+import { cutFrames, cutStill, pictureStill } from '../src/still.js';
 
 describe('an ffmpeg that fails', () => {
   const failing = (error: object) => async () => {
@@ -22,6 +22,34 @@ describe('an ffmpeg that fails', () => {
 
   it('keeps the error of an ffmpeg that never started', async () => {
     await expect(pictureStill('a', 'b', failing({ code: 'ENOENT' }))).rejects.toThrow('Command failed');
+  });
+});
+
+describe('frames for a look at a video', () => {
+  /** ffprobe answers `seconds`; every ffmpeg run is recorded. */
+  const cut = async (seconds: string) => {
+    const runs: string[][] = [];
+    const names = await cutFrames('reel.mp4', 'out', async (file, args) => {
+      if (file === 'ffmpeg') runs.push(args);
+      return { stdout: seconds };
+    });
+    return { names, at: runs.map((a) => a[a.indexOf('-ss') + 1]), last: runs.at(-1)! };
+  };
+
+  it('cuts one frame about every 3 s, each in the middle of its slice, named in order', async () => {
+    const { names, at, last } = await cut('9.0\n');
+    expect(names).toEqual(['frame-01.jpg', 'frame-02.jpg', 'frame-03.jpg']);
+    expect(at).toEqual(['1.50', '4.50', '7.50']);
+    expect(last.at(-1)).toBe(path.join('out', 'frame-03.jpg'));
+    expect(last[last.indexOf('-vf') + 1]).toMatch(/^scale='min\(1280,iw\)':'min\(1280,ih\)':force_original_aspect_ratio=decrease/);
+  });
+
+  it('never cuts more than 12, further apart on a longer video; one at 1 s when the length is unknown', async () => {
+    const long = await cut('120\n');
+    expect(long.names).toHaveLength(12);
+    expect(long.at.slice(0, 2)).toEqual(['5.00', '15.00']);
+    expect((await cut('1.2\n')).at).toEqual(['0.60']);
+    expect((await cut('N/A\n')).at).toEqual(['1.00']);
   });
 });
 
@@ -76,5 +104,19 @@ describe.skipIf(!present && !process.env.REQUIRE_FFMPEG)('stills cut by the real
     const out = path.join(dir, 'reel.jpg');
     await cutStill(src, out);
     expect(pixels(out).length).toBe(480 * 270 * 3);
+  });
+
+  it('cuts frames over the whole video for a look, fitted in 1280 px either way and never enlarged', async () => {
+    const frames = path.join(dir, 'frames');
+    await fs.mkdir(frames);
+    const size = async (name: string, source: string) => {
+      const names = await cutFrames(make(name, source, '-c:v', 'mpeg4'), frames);
+      return { names, pixels: pixels(path.join(frames, names.at(-1)!)).length / 3 };
+    };
+    const wide = await size('wide.mp4', 'testsrc=s=1920x1080:r=10:d=7');
+    expect(wide.names).toEqual(['frame-01.jpg', 'frame-02.jpg', 'frame-03.jpg']);
+    expect(wide.pixels).toBe(1280 * 720); // the last one exists too
+    expect((await size('tall.mp4', 'testsrc=s=1080x1920:r=10:d=2')).pixels).toBe(720 * 1280);
+    expect((await size('small.mp4', 'testsrc=s=320x200:r=10:d=2')).pixels).toBe(320 * 200);
   });
 });

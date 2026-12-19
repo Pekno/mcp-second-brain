@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import path from 'node:path';
 import { promisify } from 'node:util';
 import type { Exec } from './transcribe.js';
 
@@ -20,13 +21,8 @@ async function ffmpeg(args: string[], exec: Exec): Promise<void> {
   }
 }
 
-/**
- * One poster frame (480 px wide JPEG) about a third into the video — past the usual black first
- * frame / title card. Duration comes from ffprobe; any probe trouble falls back to 1 s. Throws when
- * ffmpeg fails: callers decide that a missing still must never fail a reel.
- */
-export async function cutStill(videoFile: string, outFile: string, exec: Exec = execFileP): Promise<void> {
-  let at = 1;
+/** A video's length in seconds, from ffprobe; undefined on any probe trouble. */
+export async function videoSeconds(videoFile: string, exec: Exec = execFileP): Promise<number | undefined> {
   try {
     const { stdout } = await exec(
       'ffprobe',
@@ -34,11 +30,54 @@ export async function cutStill(videoFile: string, outFile: string, exec: Exec = 
       { timeout: 30_000 },
     );
     const seconds = Number.parseFloat(stdout.trim());
-    if (Number.isFinite(seconds) && seconds > 0) at = seconds / 3;
+    return Number.isFinite(seconds) && seconds > 0 ? seconds : undefined;
   } catch {
-    /* keep the 1 s fallback */
+    return undefined;
   }
+}
+
+/**
+ * One poster frame (480 px wide JPEG) about a third into the video — past the usual black first
+ * frame / title card. Duration comes from ffprobe; any probe trouble falls back to 1 s. Throws when
+ * ffmpeg fails: callers decide that a missing still must never fail a reel.
+ */
+export async function cutStill(videoFile: string, outFile: string, exec: Exec = execFileP): Promise<void> {
+  const seconds = await videoSeconds(videoFile, exec);
+  const at = seconds ? seconds / 3 : 1;
   await ffmpeg(['-ss', at.toFixed(2), '-i', videoFile, '-vf', 'scale=480:-2', '-frames:v', '1', '-q:v', '4', outFile], exec);
+}
+
+/** Frames cut for a look at a video: about one every 3 s, 12 at most (a longer video gets them further apart). */
+const FRAME_EVERY_SECONDS = 3;
+const FRAMES_MAX = 12;
+
+/**
+ * A frame fits in 1280 × 1280 and is never enlarged: 720 × 1280 for a vertical video, 1280 × 720
+ * for a wide one, which cost Claude the same. At 720 px wide, the terminal text of a wide screen
+ * recording was too small to read.
+ */
+const FRAME_SCALE = "scale='min(1280,iw)':'min(1280,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2";
+
+/**
+ * Frames spread over the whole video, for Claude to read what is written on screen: JPEGs written
+ * to `dir` as `frame-01.jpg`… in order. Returns their names. Each is taken in the middle of its
+ * slice of the video, so never the black first frame; a video of unknown length gives one frame
+ * at 1 s. Throws when ffmpeg fails.
+ */
+export async function cutFrames(videoFile: string, dir: string, exec: Exec = execFileP): Promise<string[]> {
+  const seconds = await videoSeconds(videoFile, exec);
+  const count = seconds ? Math.min(FRAMES_MAX, Math.ceil(seconds / FRAME_EVERY_SECONDS)) : 1;
+  const names: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const at = seconds ? ((i + 0.5) * seconds) / count : 1;
+    const name = `frame-${String(i + 1).padStart(2, '0')}.jpg`;
+    await ffmpeg(
+      ['-ss', at.toFixed(2), '-i', videoFile, '-vf', FRAME_SCALE, '-frames:v', '1', '-q:v', '3', path.join(dir, name)],
+      exec,
+    );
+    names.push(name);
+  }
+  return names;
 }
 
 /**

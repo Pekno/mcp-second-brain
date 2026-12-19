@@ -29,7 +29,11 @@ Contract (stdout is protocol-only; all logging goes to stderr):
   check  --state DIR
       Validates the persisted session: {"ok": true, "username": "..."} or {"ok": false}.
 
-Exit codes: 0 ok, 1 protocol/login failure, 2 no usable session for fetch/check.
+  info   --state DIR --code CODE
+      One reel's caption, by its shortcode: {"caption": str}. For re-importing a note, whose
+      video is already in the vault. Nothing is downloaded.
+
+Exit codes: 0 ok, 1 protocol/login failure, 2 no usable session for fetch/check/info.
 """
 
 import argparse
@@ -146,6 +150,19 @@ def cmd_check(state_dir: Path) -> int:
     return 0
 
 
+# ---------------------------------------------------------------- info mode
+def cmd_info(state_dir: Path, code: str) -> int:
+    loaded = load_session(state_dir)
+    if loaded is None:
+        log.error("no valid Instagram session — sign in via the dashboard")
+        return 2
+    cl = loaded[0]
+    # media_pk_from_code decodes the shortcode locally; media_info is the one request.
+    m = cl.media_info(cl.media_pk_from_code(code))
+    emit({"caption": m.caption_text or ""})
+    return 0
+
+
 # ---------------------------------------------------------------- fetch mode
 def download_video(url: str, dest: Path) -> None:
     """Stream the reel mp4, honoring the CDN's 429 backoff (port of the original)."""
@@ -240,8 +257,9 @@ def cmd_fetch(state_dir: Path, out_dir: Path, skip_file: Path | None, want: int,
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("mode", choices=["fetch", "login", "check"])
+    ap.add_argument("mode", choices=["fetch", "login", "check", "info"])
     ap.add_argument("--state", required=True, type=Path)
+    ap.add_argument("--code")
     ap.add_argument("--out", type=Path)
     ap.add_argument("--skip", type=Path)
     ap.add_argument("--max", type=int, default=30)
@@ -253,6 +271,10 @@ def main() -> int:
         return cmd_login(args.state)
     if args.mode == "check":
         return cmd_check(args.state)
+    if args.mode == "info":
+        if not args.code:
+            ap.error("info requires --code")
+        return cmd_info(args.state, args.code)
     if not args.out:
         ap.error("fetch requires --out")
     return cmd_fetch(args.state, args.out, args.skip, args.max, args.max_pages)

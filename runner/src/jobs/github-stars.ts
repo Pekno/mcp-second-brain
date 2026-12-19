@@ -10,6 +10,7 @@ import { veilleBody } from '../note.js';
 import { pictureStill } from '../still.js';
 import type { Exec } from '../transcribe.js';
 import { loadSummaryPrompt, openVeille } from '../veille.js';
+import type { VeilleSource } from '../veille.js';
 import type { VaultClient } from '../vault.js';
 import type { RunnerConfig } from '../config.js';
 
@@ -123,6 +124,10 @@ function facts(r: Star['repo']): string {
     .join('\n');
 }
 
+/** A repository note's body; `file` is its picture in media/, when it has one. */
+const repoBody = (r: Star['repo'], summary: string, file?: string | null): string =>
+  veilleBody({ title: r.full_name, body: summary, source: file ? `${r.html_url}\n\n![[${file}]]` : r.html_url });
+
 export function githubStarsJob(
   cfg: RunnerConfig,
   vault: VaultClient,
@@ -131,7 +136,7 @@ export function githubStarsJob(
   /** GitHub's API, apart from `fetchImpl` (the brain's): tests answer the two differently. */
   http: typeof fetch = fetch,
   exec?: Exec,
-): Job {
+): Job & VeilleSource {
   const doneFile = path.join(cfg.STATE_DIR, 'github-stars.json');
   const settledFile = path.join(cfg.STATE_DIR, 'github-pictures-done.json');
   const stagingDir = path.join(cfg.STATE_DIR, 'staging');
@@ -206,6 +211,17 @@ export function githubStarsJob(
 
   return {
     id: 'github-stars',
+    // Only the address the import itself writes (the repository's `html_url`).
+    keyOf: (source) => /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)$/.exec(source)?.[1],
+    async redo(fullName, veille, note) {
+      const res = await github(`/repos/${fullName}`, 'application/vnd.github+json', 'repository lookup');
+      if (!res.ok) throw new Error(`GitHub repository ${fullName} not found (deleted or made private)`);
+      const r = StarSchema.shape.repo.parse(await res.json());
+      const summary = await veille.summarize(await loadSummaryPrompt('summarize-repo.md'), { description: facts(r), readme: await readme(r.full_name) });
+      // The picture the note embeds is kept as it is; a note without one stays without.
+      const file = `gh-${r.id}.jpg`;
+      return { summary, body: repoBody(r, summary.body, note.includes(`![[${file}]]`) ? file : null) };
+    },
     description: `starred GitHub repos → Obsidian notes · every ${cfg.INTERVAL_MINUTES % 60 === 0 ? `${cfg.INTERVAL_MINUTES / 60}h` : `${cfg.INTERVAL_MINUTES}min`}`,
     intervalMinutes: cfg.INTERVAL_MINUTES,
     jitterMinutes: cfg.JITTER_MINUTES,
@@ -266,7 +282,7 @@ export function githubStarsJob(
             author: r.owner.login,
             saved,
             summary,
-            body: veilleBody({ title: r.full_name, body: summary.body, source: file ? `${r.html_url}\n\n![[${file}]]` : r.html_url }),
+            body: repoBody(r, summary.body, file),
           });
           await imported();
           if (file !== undefined) await settle(s);

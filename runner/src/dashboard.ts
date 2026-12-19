@@ -47,6 +47,8 @@ export function buildDashboard(
   scheduler: JobScheduler,
   db: RunnerDb,
   lookupFetch: typeof fetch = fetch,
+  /** The job behind a veille card's "Réimporter" button (./jobs/veille-reingest.ts). */
+  reingest?: { id: string; request(notePath: string): void },
 ): express.Express {
   const app = express();
   app.disable('x-powered-by');
@@ -221,6 +223,16 @@ export function buildDashboard(
   app.post('/jobs/:id/run', async (req: Request, res: Response) => {
     const started = await scheduler.trigger(req.params.id ?? '');
     res.status(started ? 202 : 409).json({ started });
+  });
+
+  // One veille note done again from its source. Only queued here: the job reads the note through
+  // the brain and refuses what is not a veille note, so the outcome shows in its run, not in this answer.
+  app.post('/veille/reingest', async (req: Request, res: Response) => {
+    const body = z.object({ path: z.string().min(1).max(500).regex(/\.md$/) }).safeParse(req.body);
+    if (!reingest || !body.success) return void res.status(400).json({ error: 'path of a veille note required' });
+    reingest.request(body.data.path);
+    await scheduler.trigger(reingest.id); // false when the job is running: that run takes this note too
+    res.status(202).json({ started: true });
   });
 
   // --- Portfolio -----------------------------------------------------------------------

@@ -45,7 +45,7 @@ export interface VeilleCard {
   /** the item's URL (reel, video, repository), only when http(s) */
   source: string | null;
   code: string | null;
-  /** true when the note had no speech to transcribe: the summary comes from the caption */
+  /** true when the note had no speech to transcribe and no on-screen text was read either: the summary comes from the caption */
   captionOnly: boolean;
   /** `video` is null for a video kept elsewhere (YouTube): the note embeds its poster alone */
   media: { video: string | null; still: string } | null;
@@ -93,7 +93,9 @@ function parseCard(path: string, fm: Record<string, unknown>, body: string): Par
   const section = noteSection(body, 'Transcript');
   const transcript = (section ?? '').split('\n').slice(1).join('\n').trim();
   // No Transcript section at all (a repository): there was nothing to transcribe, so nothing is missing.
-  const captionOnly = section !== null && (transcript === '' || /^\(no speech detected\)$/i.test(transcript));
+  // An "On screen" section (the runner's look at a video without speech): the summary had that text too.
+  const captionOnly =
+    section !== null && noteSection(body, 'On screen') === null && (transcript === '' || /^\(no speech detected\)$/i.test(transcript));
   const tags = (Array.isArray(fm.tags) ? fm.tags : []).map(String).filter(Boolean);
   const fmCategory = strOf(fm.category);
   const fromTags = tags.map((t) => TAG_CATEGORY[t.toLowerCase().replace(/^#/, '')]).find(Boolean);

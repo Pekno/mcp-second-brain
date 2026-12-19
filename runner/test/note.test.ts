@@ -79,6 +79,13 @@ describe('veilleBody', () => {
     expect(veilleBody({ title: 'o/r', body: '**A repo.**', source: 'https://github.com/o/r' })).toBe('# o/r\n\n**A repo.**\n\n## Source\n\nhttps://github.com/o/r\n');
     expect(veilleBody({ title: '', body: 'b', source: '![[yt-x.jpg]]', transcript: '' })).toBe('b\n\n## Source\n\n![[yt-x.jpg]]\n\n## Transcript\n\n(no speech detected)\n');
   });
+
+  it('keeps what was read on screen in a section of its own, between the source and the transcript', () => {
+    expect(veilleBody({ title: '', body: 'b', source: 's', onscreen: '3 free tools', transcript: '[Music]' })).toBe(
+      'b\n\n## Source\n\ns\n\n## On screen\n\n3 free tools\n\n## Transcript\n\n[Music]\n',
+    );
+    expect(veilleBody({ title: '', body: 'b', source: 's', onscreen: '', transcript: 'said' })).not.toContain('On screen');
+  });
 });
 
 describe('noteBasename', () => {

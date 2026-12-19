@@ -84,11 +84,13 @@ describe('veillePage', () => {
       [`${FOLDER}/2026-12-03_video.md`]: note('https://www.youtube.com/watch?v=abc', '![[yt-abc_-123.jpg]]\n\nhttps://www.youtube.com/watch?v=abc\n\n## Transcript\n\nspoken\n'),
       [`${FOLDER}/2026-12-02_silent.md`]: note('https://www.youtube.com/watch?v=def', '![[yt-def.jpg]]\n\n## Transcript\n\n(no speech detected)\n'),
       [`${FOLDER}/2026-12-01_o--r.md`]: note('https://github.com/o/r', 'https://github.com/o/r\n'),
+      [`${FOLDER}/2026-11-30_read.md`]: note('https://www.youtube.com/watch?v=ghi', '![[yt-ghi.jpg]]\n\n## On screen\n\n3 free tools\n\n## Transcript\n\n(no speech detected)\n'),
     });
-    const [video, silent, repo] = (await veillePage(ctx)).cards;
+    const [video, silent, repo, read] = (await veillePage(ctx)).cards;
     expect(video!.media).toEqual({ video: null, still: `${FOLDER}/media/yt-abc_-123.jpg` });
     expect(video!.captionOnly).toBe(false);
     expect(silent!.captionOnly).toBe(true);
+    expect(read!.captionOnly).toBe(false); // its on-screen text was read: more than the caption
     expect(repo).toMatchObject({ media: null, captionOnly: false, source: 'https://github.com/o/r' });
   });
 
