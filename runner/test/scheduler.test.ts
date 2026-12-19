@@ -14,6 +14,7 @@ import {
 } from '../src/scheduler.js';
 import { RunnerDb } from '../src/db.js';
 import { addUsage } from '../src/claude.js';
+import { log } from '../src/log.js';
 import type { Job } from '../src/jobs/types.js';
 
 const tmpDir = (): Promise<string> => fs.mkdtemp(path.join(os.tmpdir(), 'runner-test-'));
@@ -154,6 +155,48 @@ describe('JobScheduler', () => {
     sched2.register(fakeJob([{ ok: true, items: 0 }]));
     await sched2.start();
     expect(sched2.snapshot()[0]!.totalItems).toBe(3);
+  });
+
+  it('keeps the log of each job\'s own run, shows the last line while it runs, and starts over at the next run', async () => {
+    const sched = new JobScheduler(await tmpDb(), {});
+    const gate: Record<string, () => void> = {};
+    const talking = (id: string): Job => ({
+      id,
+      intervalMinutes: 999,
+      jitterMinutes: 0,
+      async run() {
+        log.info(`${id} working`, { file: 'a.mp4', done: '40 %' });
+        await new Promise<void>((r) => (gate[id] = r)); // both jobs are inside their run at once
+        log.warn(`${id} ending`);
+        return { ok: true, items: 0 };
+      },
+    });
+    sched.register(talking('one'));
+    sched.register(talking('two'));
+    expect(sched.runLog('one')).toEqual({ running: false, startedAt: null, lines: [] });
+    expect(sched.runLog('nope')).toBeUndefined();
+    await sched.trigger('one');
+    await sched.trigger('two');
+    await vi.waitFor(() => expect(Object.keys(gate)).toHaveLength(2));
+
+    const running = sched.snapshot().find((j) => j.id === 'one')!;
+    expect(running.activity).toBe('one working · file=a.mp4 · done=40 %');
+    expect(sched.runLog('one')).toMatchObject({ running: true, lines: [{ msg: 'job started' }, { msg: 'one working', level: 'info', detail: 'file=a.mp4 · done=40 %' }] });
+
+    gate.one!();
+    gate.two!();
+    await vi.waitFor(() => expect(sched.runLog('two')!.running).toBe(false));
+    await vi.waitFor(() => expect(sched.runLog('one')!.running).toBe(false));
+    // Each job kept its own lines, although both ran at the same time.
+    expect(sched.runLog('one')!.lines.map((l) => l.msg)).toEqual(['job started', 'one working', 'one ending', 'job finished']);
+    expect(sched.runLog('two')!.lines.map((l) => l.msg)).toEqual(['job started', 'two working', 'two ending', 'job finished']);
+    expect(sched.snapshot().find((j) => j.id === 'one')!.activity).toBeUndefined(); // only a running job has one
+
+    const first = sched.runLog('one')!.lines;
+    await sched.trigger('one');
+    await vi.waitFor(() => expect(sched.runLog('one')!.lines).not.toBe(first));
+    expect(sched.runLog('one')!.lines.map((l) => l.msg)).toEqual(['job started', 'one working']);
+    gate.one!();
   });
 
   it('records the claude usage metered inside the run, and its per-item rows', async () => {

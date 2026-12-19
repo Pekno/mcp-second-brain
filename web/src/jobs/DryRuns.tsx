@@ -61,7 +61,7 @@ function DryFileBody({ file }: { file: DryRef }) {
   );
 }
 
-function ViewerHead({ title, sub, onClose }: { title: string; sub: ReactNode; onClose: () => void }) {
+export function ViewerHead({ title, sub, onClose }: { title: string; sub: ReactNode; onClose: () => void }) {
   return (
     <div className="mb-3 flex items-start justify-between gap-4">
       <div>

@@ -361,6 +361,7 @@ export async function openVeille(cfg: RunnerConfig, vault: VaultClient, auth: Cl
         const usage = emptyUsage();
         const started = Date.now();
         const item = (): Omit<JobItem, 'ok'> => ({ key: keyOf(it), ms: Date.now() - started, tokens: usage.tokensIn + usage.tokensOut });
+        log.info(`${what} started`, { key: keyOf(it) });
         try {
           notes.push(await withUsage(usage, () => one(it)));
           itemLog.push({ ...item(), ok: true });

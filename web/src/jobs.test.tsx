@@ -150,6 +150,48 @@ describe('Jobs screen', () => {
     expect(calls.length).toBe(seen);
   });
 
+  it('a running job says what it is doing; the log button opens its lines, newest first, read again until the run ends', async () => {
+    let n = 0;
+    const lines = [
+      { ts: '2026-06-13T10:00:00Z', level: 'info', msg: 'job started', detail: 'job=briefing' },
+      { ts: '2026-06-13T10:00:05Z', level: 'warn', msg: 'captions unreadable, trying whisper', detail: 'error=HTTP 429' },
+    ];
+    const calls = stub({
+      '/ui/runner/status.json': () => ({ body: { ...base, jobs: [job({ running: true, activity: 'whisper running · done=40 %' })] } }),
+      '/ui/runner/jobs/briefing/log.json': () => ({
+        body: { running: ++n < 3, startedAt: '2026-06-13T10:00:00Z', lines: n < 2 ? lines : [...lines, { ts: '2026-06-13T10:01:00Z', level: 'error', msg: 'video failed', detail: '' }] },
+      }),
+    });
+    const logReads = () => calls.filter((c) => c.path.endsWith('/log.json')).length;
+    render(<JobsScreen me={me()} pollMs={20} />);
+    expect(await screen.findByText('whisper running · done=40 %')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('Voir le journal (briefing)'));
+    const dialog = await screen.findByRole('dialog', { name: 'Journal : briefing' });
+    await within(dialog).findByText(/video failed/);
+    const items = within(dialog).getAllByRole('listitem').map((li) => li.textContent);
+    expect(items).toHaveLength(3);
+    expect(items[0]).toMatch(/erreur : video failed$/);
+    expect(items[1]).toMatch(/attention : captions unreadable, trying whisper · error=HTTP 429$/);
+    expect(items[2]).toMatch(/job started · job=briefing$/);
+    await waitFor(() => expect(logReads()).toBe(3));
+    await new Promise((r) => setTimeout(r, 80));
+    expect(logReads()).toBe(3); // the third answer said the run had ended
+    fireEvent.click(within(dialog).getByText('Fermer'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('the log of a job that has not run says so, and a failed read is reported', async () => {
+    let fail = false;
+    stub({ '/ui/runner/jobs/briefing/log.json': () => (fail ? { status: 502, body: {} } : { body: { running: false, startedAt: null, lines: [] } }) });
+    render(<JobsScreen me={me()} />);
+    fireEvent.click(await screen.findByLabelText('Voir le journal (briefing)'));
+    expect(await screen.findByText(/n’a pas tourné depuis le démarrage du runner/)).toBeTruthy();
+    fireEvent.click(screen.getByText('Fermer'));
+    fail = true;
+    fireEvent.click(screen.getByLabelText('Voir le journal (briefing)'));
+    expect((await screen.findByRole('alert')).textContent).toMatch(/Journal indisponible/);
+  });
+
   it('an -apply job asks for confirmation in-app before posting', async () => {
     const calls = stub({ '/ui/runner/jobs/memory-consolidate-apply/run': () => ({ status: 202, body: { started: true } }) });
     render(<JobsScreen me={me()} />);

@@ -57,7 +57,11 @@ only after the mp4 PUT and `create_note` both succeed — failures retry next cy
      (fewer challenges), copy your old `session.json` into the `runner-state` volume at
      `/state/ig/session.json` before first login.
 
-3. **Trigger the first run** from the Jobs screen ("Lancer") and watch `docker logs`.
+3. **Trigger the first run** from the Jobs screen ("Lancer") and follow it there: a running job's
+   card shows the last line it logged (whisper reports every 10 % of a file), and the log button
+   next to "Lancer" opens the lines of the current run, or of the last one. That log is kept in
+   memory (the newest 500 lines of one run per job, gone when the container restarts); `docker logs`
+   has everything.
 
 ## Migrating pre-runner notes
 
@@ -206,7 +210,11 @@ note is `type: reel`, whatever its source; the `source` URL says where it comes 
   thumbnail (`media/yt-{id}.jpg`, the import index, as the mp4 is for reels), a link and the
   transcript. The transcript is YouTube's own captions (written ones in the video's language, else
   the automatic ones); a video without any goes through whisper when it lasts 10 minutes or less,
-  and is otherwise summarized from its title and description. The note keeps the whole transcript.
+  and is otherwise summarized from its title and description. Captions that YouTube lists but does
+  not serve (it answers 429 for hours after too many requests) are another matter: whisper then
+  transcribes the video whatever its length, which takes about the video's own length of NAS CPU,
+  so a refusal that lasts never locks long videos out. Only if the audio is refused too does the
+  video fail, and the next run asks again: a talk is never written down as a video without speech. The note keeps the whole transcript.
   One longer than 30,000 characters (about half an hour of speech) is summarized in parts: one
   Claude call takes notes on each part, and the summary is written from those notes, so it covers
   the whole video. yt-dlp is not pinned in the image: YouTube breaks old versions,

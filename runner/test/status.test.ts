@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -85,5 +85,21 @@ describe('GET /status.json', () => {
     const { runs } = JSON.parse(text) as { runs: Array<Record<string, unknown>> };
     expect(runs.length).toBeLessThanOrEqual(50);
     expect(runs.find((r) => r.job === 'demo')).toEqual({ id: expect.any(Number), job: 'demo', at: expect.any(String), ok: true, items: 1, message: 'fait', notes: [], notesTotal: 0, ms: 1000, tokensIn: 10, tokensOut: 5, costUsd: 0.25 });
+  });
+
+  // Last: it runs the job, which adds a run to the history the tests above count.
+  it('GET /jobs/:id/log.json serves the lines of the last run, and 404 for an unknown job', async () => {
+    expect((await fetch(`${base}/jobs/nope/log.json`)).status).toBe(404);
+    expect(await (await fetch(`${base}/jobs/demo/log.json`)).json()).toEqual({ running: false, startedAt: null, lines: [] });
+    expect((await fetch(`${base}/jobs/demo/run`, { method: 'POST' })).status).toBe(202);
+    await vi.waitFor(async () => {
+      const kept = (await (await fetch(`${base}/jobs/demo/log.json`)).json()) as { running: boolean; startedAt: string; lines: Array<{ msg: string; ts: string; level: string; detail: string }> };
+      expect(kept.running).toBe(false);
+      expect(kept.lines.map((l) => l.msg)).toEqual(['job started', 'job finished']);
+      expect(kept.lines[0]).toEqual({ ts: expect.any(String), level: 'info', msg: 'job started', detail: 'job=demo' });
+      expect(Date.parse(kept.startedAt)).not.toBeNaN();
+    });
+    const status = (await (await fetch(`${base}/status.json`)).json()) as { jobs: Array<{ activity: string | null }> };
+    expect(status.jobs[0]!.activity).toBeNull(); // only a running job says what it is doing
   });
 });

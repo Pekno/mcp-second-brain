@@ -29,20 +29,29 @@ export function At({ iso, now }: { iso: string | null; now: number }) {
   return <>{relTime(iso, now)} <span className="text-muted">· {when(iso)}</span></>;
 }
 
-function RunButton({ job, title, busy, label, onRun }: { job: Job; title: string; busy: boolean; label: string; onRun: () => void }) {
+/** The run button, and next to it the button that opens the log of the job's current or last run. */
+function RunButton({ job, title, busy, label, onRun, onLog }: { job: Job; title: string; busy: boolean; label: string; onRun: () => void; onLog: () => void }) {
   return (
-    <button
-      type="button"
-      onClick={onRun}
-      disabled={job.running || busy}
-      aria-label={`${job.running ? 'En cours…' : label} : ${title}`}
-      className="btn inline-flex shrink-0 items-center gap-1.5 rounded-full bg-accent px-4 py-1.5 text-sm text-accent-fg"
-    >
-      {job.running ? <Icon name="loader" size={14} className="animate-spin motion-reduce:animate-none" /> : <Icon name={label === 'Appliquer' ? 'check' : 'play'} size={14} />}
-      {job.running ? 'En cours…' : label}
-    </button>
+    <span className="inline-flex shrink-0 items-center gap-2">
+      <button type="button" onClick={onLog} aria-label={`Voir le journal (${title})`} title="Journal" className="btn grid h-8 w-8 place-items-center rounded-full border border-border text-muted hover:text-accent">
+        <Icon name="scrollText" size={15} />
+      </button>
+      <button
+        type="button"
+        onClick={onRun}
+        disabled={job.running || busy}
+        aria-label={`${job.running ? 'En cours…' : label} : ${title}`}
+        className="btn inline-flex shrink-0 items-center gap-1.5 rounded-full bg-accent px-4 py-1.5 text-sm text-accent-fg"
+      >
+        {job.running ? <Icon name="loader" size={14} className="animate-spin motion-reduce:animate-none" /> : <Icon name={label === 'Appliquer' ? 'check' : 'play'} size={14} />}
+        {job.running ? 'En cours…' : label}
+      </button>
+    </span>
   );
 }
+
+/** What a running job is doing: the last line it logged. */
+const Activity = ({ job }: { job: Job }) => (job.running && job.activity ? <p className="font-mono text-[11px] break-words text-muted">{job.activity}</p> : null);
 
 /** Announces a run starting or ending to screen readers; always mounted so the change is spoken. */
 function Live({ jobs }: { jobs: Job[] }) {
@@ -54,7 +63,7 @@ const RUNNING = 'border-accent/60! shadow-[0_0_28px_-10px_var(--color-accent)]';
 
 const Err = ({ message }: { message: string | null }) => (message ? <p role="alert" className="pop-in text-sm text-danger">{message}</p> : null);
 
-export interface CardProps { busy: string | null; error: { id: string; message: string } | null; now: number; onRun: (id: string) => void }
+export interface CardProps { busy: string | null; error: { id: string; message: string } | null; now: number; onRun: (id: string) => void; onLog: (id: string) => void }
 
 export function JobCard({ job, spend, ...p }: CardProps & { job: Job; spend: Spend | undefined }) {
   const st = jobState(job);
@@ -70,7 +79,7 @@ export function JobCard({ job, spend, ...p }: CardProps & { job: Job; spend: Spe
             <Icon name={bad ? 'alert' : meta.icon} size={18} />
           </span>
           <h3 className="min-w-0 flex-1 font-medium">{meta.title}</h3>
-          <RunButton job={job} title={meta.title} busy={p.busy === job.id} label="Lancer" onRun={() => p.onRun(job.id)} />
+          <RunButton job={job} title={meta.title} busy={p.busy === job.id} label="Lancer" onRun={() => p.onRun(job.id)} onLog={() => p.onLog(job.id)} />
         </div>
         <div>
           {meta.text && <p className="text-sm text-muted">{meta.text}</p>}
@@ -80,6 +89,7 @@ export function JobCard({ job, spend, ...p }: CardProps & { job: Job; spend: Spe
           <Dot tone={st.tone} label={st.text} live={job.running} />
           <span className="text-sm text-muted">{job.manual ? 'Manuel' : scheduleText(job.schedule)}</span>
         </div>
+        <Activity job={job} />
         {bad && job.lastResult?.message && <p className="text-sm break-words text-danger">{job.lastResult.message}</p>}
         <Err message={p.error?.id === job.id ? p.error.message : null} />
         <dl className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-2">
@@ -112,6 +122,7 @@ const Result = ({ job, now }: { job: Job; now: number }) => {
   return (
     <>
       <Dot tone={st.tone} label={st.text} live={job.running} />
+      <Activity job={job} />
       <p><span className="text-xs text-muted">Dernier passage · </span><At iso={job.lastRunAt} now={now} /></p>
       {job.lastResult?.message && <p className={`text-xs break-words ${failing(job) ? 'text-danger' : 'text-muted'}`}>{job.lastResult.message}</p>}
     </>
@@ -154,7 +165,7 @@ export function PairCard({ dry, apply, dryRun, ...p }: CardProps & { dry: Job; a
             {dryRun && dryRun.notes.length > 0 && <NoteList notes={dryRun.notes} />}
             {extra > 0 && <p className="text-xs text-muted">+{extra} autres</p>}
             <Err message={p.error?.id === dry.id ? p.error.message : null} />
-            <div className="mt-auto pt-1"><RunButton job={dry} title={meta.title} busy={p.busy === dry.id} label="Lancer l’essai" onRun={() => p.onRun(dry.id)} /></div>
+            <div className="mt-auto pt-1"><RunButton job={dry} title={meta.title} busy={p.busy === dry.id} label="Lancer l’essai" onRun={() => p.onRun(dry.id)} onLog={() => p.onLog(dry.id)} /></div>
           </Step>
           <Step n={2} title="Relire">
             <p className="text-muted">Relisez les propositions de l’essai avant d’appliquer.</p>
@@ -164,7 +175,7 @@ export function PairCard({ dry, apply, dryRun, ...p }: CardProps & { dry: Job; a
           <Step n={3} title="Appliquer" done={applyDone} last>
             <div id={`job-${apply.id}`} className="scroll-mt-8 space-y-2"><Result job={apply} now={p.now} /></div>
             <Err message={p.error?.id === apply.id ? p.error.message : null} />
-            <div className="mt-auto pt-1"><RunButton job={apply} title={meta.title} busy={p.busy === apply.id} label="Appliquer" onRun={() => p.onRun(apply.id)} /></div>
+            <div className="mt-auto pt-1"><RunButton job={apply} title={meta.title} busy={p.busy === apply.id} label="Appliquer" onRun={() => p.onRun(apply.id)} onLog={() => p.onLog(apply.id)} /></div>
           </Step>
         </ol>
         <Live jobs={[dry, apply]} />

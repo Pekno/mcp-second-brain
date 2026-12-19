@@ -8,7 +8,7 @@ import {
   TriangleAlert, Users, Utensils, Wallet, Wrench, X, type IconNode,
   Plus, ChevronRight, ArrowRight, ArrowDownRight, Play, LoaderCircle, Check, Pencil, RefreshCw, LogOut, Settings,
   Bell, CalendarClock, ListTodo, Eye, Flag, Trash2, ArchiveRestore,
-  CircleCheck, CircleAlert, CircleX, CircleQuestionMark, Info,
+  CircleCheck, CircleAlert, CircleX, CircleQuestionMark, Info, ScrollText,
 } from 'lucide';
 import type { TopicIcon } from './shared/topic-style';
 
@@ -73,7 +73,7 @@ const SET = {
   plus: Plus, chevronRight: ChevronRight, arrowRight: ArrowRight, arrowDownRight: ArrowDownRight, play: Play, loader: LoaderCircle, check: Check,
   pencil: Pencil, refresh: RefreshCw, logOut: LogOut, settings: Settings,
   bell: Bell, calendarClock: CalendarClock, listTodo: ListTodo, eye: Eye, flag: Flag, trash: Trash2, restore: ArchiveRestore,
-  circleCheck: CircleCheck, circleAlert: CircleAlert, circleX: CircleX, circleHelp: CircleQuestionMark, info: Info,
+  circleCheck: CircleCheck, circleAlert: CircleAlert, circleX: CircleX, circleHelp: CircleQuestionMark, info: Info, scrollText: ScrollText,
   // lucide has no brand icons: hand-written strokes.
   claude: [['path', { d: 'M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4' }]] as IconNode,
   instagram: [['rect', { x: 2, y: 2, width: 20, height: 20, rx: 5 }], ['circle', { cx: 12, cy: 12, r: 4 }], ['line', { x1: 17.5, y1: 6.5, x2: 17.51, y2: 6.5 }]] as IconNode,

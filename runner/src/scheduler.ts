@@ -1,4 +1,5 @@
-import { log } from './log.js';
+import { captureLog, log } from './log.js';
+import type { RunLine } from './log.js';
 import { runAlert, runSummary } from './alerts.js';
 import type { Job, JobResult, JobStatus } from './jobs/types.js';
 import type { RunnerDb } from './db.js';
@@ -117,6 +118,8 @@ export class JobScheduler {
   private readonly status = new Map<string, JobStatus>();
   private readonly running = new Set<string>();
   private readonly nextRunAt = new Map<string, string>();
+  // shortcut: a job's run log lives in memory, so a restart forgets it; store it with the run in the DB if the log of older runs is wanted.
+  private readonly logs = new Map<string, { startedAt: string; lines: RunLine[] }>();
 
   constructor(
     private readonly db: RunnerDb,
@@ -155,18 +158,31 @@ export class JobScheduler {
   }
 
   snapshot(): Array<
-    { id: string; description: string; running: boolean; manual: boolean; atTime?: string; intervalMinutes: number; nextRunAt?: string } & JobStatus
+    { id: string; description: string; running: boolean; manual: boolean; atTime?: string; intervalMinutes: number; nextRunAt?: string; activity?: string } & JobStatus
   > {
-    return [...this.jobs.values()].map((job) => ({
-      id: job.id,
-      description: job.description ?? '',
-      running: this.running.has(job.id),
-      manual: Boolean(job.manual),
-      atTime: job.atTime,
-      intervalMinutes: job.intervalMinutes,
-      nextRunAt: this.nextRunAt.get(job.id),
-      ...(this.status.get(job.id) ?? emptyStatus()),
-    }));
+    return [...this.jobs.values()].map((job) => {
+      const running = this.running.has(job.id);
+      // What a running job is doing: the last line it logged.
+      const last = running ? this.logs.get(job.id)?.lines.at(-1) : undefined;
+      return {
+        id: job.id,
+        description: job.description ?? '',
+        running,
+        manual: Boolean(job.manual),
+        atTime: job.atTime,
+        intervalMinutes: job.intervalMinutes,
+        nextRunAt: this.nextRunAt.get(job.id),
+        ...(last && { activity: last.detail ? `${last.msg} · ${last.detail}` : last.msg }),
+        ...(this.status.get(job.id) ?? emptyStatus()),
+      };
+    });
+  }
+
+  /** The log of a job's current run, or of its last one since the runner started; undefined for an unknown job. */
+  runLog(id: string): { running: boolean; startedAt: string | null; lines: RunLine[] } | undefined {
+    if (!this.jobs.has(id)) return undefined;
+    const kept = this.logs.get(id);
+    return { running: this.running.has(id), startedAt: kept?.startedAt ?? null, lines: kept?.lines ?? [] };
   }
 
   private arm(job: Job, delayMs: number): void {
@@ -182,6 +198,12 @@ export class JobScheduler {
   private async execute(job: Job): Promise<void> {
     if (this.running.has(job.id)) return; // overlap guard: a slow run just skips a beat
     this.running.add(job.id);
+    const lines: RunLine[] = [];
+    this.logs.set(job.id, { startedAt: new Date().toISOString(), lines });
+    await captureLog(lines, () => this.runOnce(job));
+  }
+
+  private async runOnce(job: Job): Promise<void> {
     const s = this.status.get(job.id) ?? emptyStatus();
     log.info('job started', { job: job.id });
     let result: JobResult;
