@@ -22,7 +22,7 @@ export const STILLS_PER_RUN = 20;
 
 /**
  * Job #1: saved Instagram reels → conventions-compliant vault notes.
- * fetch (python/instagrapi) → transcribe (whisper.cpp) → when nothing is said, a look at what the
+ * fetch (python/instagrapi) → transcribe (whisper) → when nothing is said, a look at what the
  * video writes on screen (`veille.look`) → summarize+title (claude -p,
  * subscription) → PUT the mp4 via the Obsidian REST API, the note through the brain's `create_note`
  * (the brain stamps the conventions frontmatter). The brain is a precondition: a run without it
@@ -107,7 +107,7 @@ export function instagramBookmarksJob(
    * when nothing is said in it, the summary and a title.
    */
   async function digest(file: string, caption: string, template: string, veille: Veille) {
-    const transcript = await transcribeVideo(file, stagingDir, cfg.MODELS_DIR, cfg.WHISPER_MODEL);
+    const transcript = await transcribeVideo(file, stagingDir, cfg);
     const onscreen = noSpeech(transcript, await videoSeconds(file, exec)) ? await veille.look('Instagram reel', file, exec) : '';
     const summary = await veille.summarize(template, { kind: 'Instagram reel', caption, onscreen, transcript });
     return { transcript, onscreen, summary, title: await veille.title(summary.body) };

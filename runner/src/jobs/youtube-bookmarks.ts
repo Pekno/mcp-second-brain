@@ -72,7 +72,7 @@ export function youtubeBookmarksJob(
       let audio: string | undefined;
       try {
         audio = await downloadAudio(cfg, id, stagingDir, exec);
-        return await transcribeVideo(audio, stagingDir, cfg.MODELS_DIR, cfg.WHISPER_MODEL);
+        return await transcribeVideo(audio, stagingDir, cfg);
       } catch (e) {
         log.warn('no whisper transcript', { id, error: (e as Error).message });
       } finally {

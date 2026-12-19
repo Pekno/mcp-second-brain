@@ -130,6 +130,8 @@ jobs:
         with:
           context: runner
           platforms: linux/amd64,linux/arm64
+          # A new value at each build, so the yt-dlp layer is rebuilt and takes the latest version.
+          build-args: YTDLP_FRESH=${{ github.run_id }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
