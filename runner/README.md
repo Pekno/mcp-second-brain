@@ -289,6 +289,11 @@ one minute of speech took 18 s with `small` on a desktop CPU; a NAS is slower. S
 `WHISPER_MODEL=base` (or `tiny`), or raise `cpus:`. The `ggml-*.bin` file an older image left in
 `/models` is no longer read and can be deleted.
 
+The helper hands whisper the audio five minutes at a time (cut where the sound is quietest, so not
+inside a word): faster-whisper keeps what it is given in memory, 2.8 GB for a 42-minute video in one
+go, and the container has 2 GB. A job that says `whisper failed (killed by SIGKILL, out of memory?)`
+was ended by that limit.
+
 ## Alerting
 
 Every run outcome that needs you goes to ntfy (same `NTFY_URL` as the digest), with the fix

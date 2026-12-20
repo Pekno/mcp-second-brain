@@ -48,10 +48,12 @@ const runWhisper: Whisper = (cfg, wav, onProgress) =>
       }
     });
     child.on('error', reject);
-    child.on('close', (code) => {
+    child.on('close', (code, signal) => {
       if (code === 0 && text !== undefined) return resolve(text);
+      // No exit code means a signal ended it, and SIGKILL is what the kernel sends a container over its memory limit.
+      const how = signal ? `killed by ${signal}${signal === 'SIGKILL' ? ', out of memory?' : ''}` : `exit ${code}`;
       const tail = stderr.split('\n').map((l) => l.trim()).filter(Boolean).slice(-2).join(' | ');
-      reject(new Error(`whisper failed (exit ${code}): ${(tail || 'no output').slice(0, 500)}`));
+      reject(new Error(`whisper failed (${how}): ${(tail || 'no output').slice(0, 500)}`));
     });
   });
 
