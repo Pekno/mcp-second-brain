@@ -36,6 +36,10 @@ function sendJson(res: ServerResponse, status: number, payload: unknown): void {
   res.end(JSON.stringify(payload));
 }
 
+const SIGNED_OUT_HTML =
+  '<!doctype html><html lang="fr"><meta charset="utf-8"><title>Second Brain</title>' +
+  '<p style="font-family:system-ui;padding:2rem">Vous êtes déconnecté. <a href="/ui">Se reconnecter</a>.</p>';
+
 const DENIED_HTML =
   '<!doctype html><meta charset="utf-8"><title>Second Brain</title>' +
   '<p style="font-family:system-ui;padding:2rem">Access not allowed. <a href="/ui">Try again</a>.</p>';
@@ -255,6 +259,21 @@ export function createApp(cfg: WebConfig, deps: AppDeps = {}): http.RequestListe
 
     const session = sessions.get(readCookie(req.headers.cookie, SESSION_COOKIE));
     const raw = (req.url ?? '').split('?')[0]!;
+
+    // Sign out: drop the server-side session (its tokens with it) and the cookie. A write like any other,
+    // so behind the action gate; the page it lands on is public, or it would bounce straight back through the IdP.
+    if (path === '/ui/logout') {
+      if (method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' });
+      const gate = await authorizeAction(req, { origin: cfg.origin, session, need: 'any', isUnscoped: async () => undefined });
+      if (!gate.ok) return sendJson(res, gate.status, { error: gate.error });
+      if (session) sessions.delete(session.id);
+      res.writeHead(200, { 'Content-Type': 'application/json', 'X-Content-Type-Options': 'nosniff', 'Set-Cookie': `${SESSION_COOKIE}=; Max-Age=0; ${attrs}` });
+      return void res.end('{"ok":true}');
+    }
+    if (method === 'GET' && path === '/ui/signed-out') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+      return void res.end(SIGNED_OUT_HTML);
+    }
 
     if (path.startsWith('/ui/api/') || raw.startsWith('/ui/media/')) return handleBrainRoute(req, res, url, session);
     if (path === '/ui/runner' || path.startsWith('/ui/runner/')) return handleRunner(req, res, url, session);

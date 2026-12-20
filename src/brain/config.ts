@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { CERT_SHA256 } from './vault-tls.js';
 
 /**
  * Env loading + validation. Fail fast with a clear message on a missing/invalid
@@ -13,10 +14,17 @@ const schema = z.object({
   // oauth — the http transport authenticates via an external OIDC provider (Keycloak, Auth0,
   // Zitadel, …), making this server an OAuth 2.1 Resource Server so Claude's custom connectors can
   // reach it. Required for MCP_TRANSPORT=http. See src/oauth.ts.
-  OAUTH_ISSUER: z.string().url().optional(), // AS issuer, e.g. https://auth.example.com
+  // AS issuer, e.g. https://auth.example.com. https only (the keys that sign every token are fetched
+  // from it), except a loopback address for local development and tests.
+  OAUTH_ISSUER: z
+    .string()
+    .url()
+    .refine((u) => /^https:\/\/|^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(u), 'OAUTH_ISSUER must be an https URL')
+    .optional(),
   OAUTH_RESOURCE: z.string().url().optional(), // this server's canonical https URL, e.g. https://brain.example.com/mcp
   OAUTH_AUDIENCE: z.string().optional(), // required token aud; comma-separate to accept several (e.g. one client_id per MCP host). Defaults to OAUTH_RESOURCE when unset (see http.ts). Client-id entries also drive the web container's browser sign-in (its own env, same names)
   OAUTH_JWKS_URI: z.string().url().optional(), // override OIDC discovery if needed
+  OAUTH_ALLOWED_SUBS: z.string().optional(), // comma list of token `sub` values allowed in; unset = whoever the IdP lets through
 
   // brain-runner API (jobs, account sign-ins, portfolio ledger; the web app's screens), proxied at /ui/runner behind the SAME
   // /ui sign-in — but only for an UNSCOPED session (a managed session never sees it). Unset = 404.
@@ -28,6 +36,9 @@ const schema = z.object({
   // Defaults to a local desktop instance; override for a remote/headless node.
   OBSIDIAN_API_URL: z.string().url().default('http://127.0.0.1:27123'),
   OBSIDIAN_API_KEY: z.string().optional(),
+  // SHA-256 fingerprint of the plugin's self-signed certificate (https URL only). Set = only that
+  // certificate is accepted; unset = any certificate is (the plugin's cannot be verified otherwise).
+  OBSIDIAN_CERT_SHA256: z.string().regex(CERT_SHA256, 'OBSIDIAN_CERT_SHA256 must be 64 hex digits (colons allowed)').optional(),
 
   // paperless
   PAPERLESS_URL: z.string().url().optional(),
@@ -77,7 +88,7 @@ const schema = z.object({
   MEMORY_SEARCH: z
     .enum(['true', 'false', '1', '0'], { message: 'MEMORY_SEARCH must be true or false' })
     .transform((v) => v === 'true' || v === '1')
-    .default('false'),
+    .default(false),
 
   // storage
   DATA_DIR: z.string().default('./data'),

@@ -568,7 +568,7 @@ export function buildDashboard(
   });
 
   const SettingsBody = z.object({
-    profile: z.record(z.unknown()),
+    profile: z.record(z.string(), z.unknown()),
     reddit_subs: z.array(z.string()),
     news_rss: z.array(z.string()),
   });

@@ -47,13 +47,22 @@ export function normalizeVaultPath(input: string, privatePrefix = '_Private/'): 
     throw new SecurityError('invalid_path', 'Path resolves to an empty location');
   }
 
-  const normalizedPrefix = privatePrefix.replace(/\\/g, '/').replace(/^\/+/, '');
-  const prefixNoSlash = normalizedPrefix.replace(/\/+$/, '');
-  if (p === prefixNoSlash || p.startsWith(`${prefixNoSlash}/`)) {
+  // Compared the way a case-insensitive filesystem (Windows, macOS) resolves names, so `_private/` or
+  // `_Private./` cannot reach the folder the exact spelling is refused for.
+  // shortcut: Windows 8.3 short names (`LONGPR~1`) are not folded; the default `_Private` has none
+  // (8 characters). Fold them here if a longer prefix is used on a Windows-hosted vault.
+  const prefix = privatePrefix.replace(/\\/g, '/').split('/').map(foldSegment).filter(Boolean);
+  const folded = p.split('/').map(foldSegment);
+  if (prefix.length > 0 && prefix.every((s, i) => folded[i] === s)) {
     throw new SecurityError('private_blocked', `Access to '${privatePrefix}' is blocked`);
   }
 
   return p;
+}
+
+/** A path segment as Windows and macOS compare it: case and Unicode form ignored, trailing dots and spaces dropped. */
+function foldSegment(segment: string): string {
+  return segment.normalize('NFC').toLowerCase().replace(/[. ]+$/, '');
 }
 
 /** Predicate form for filtering search results without throwing. */

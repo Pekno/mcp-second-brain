@@ -127,8 +127,9 @@ describe('sign-in', () => {
       expect(res.status).toBe(200);
       expect(res.headers.get('cache-control')).toBe('no-store');
       expect(await res.text()).toContain('NEW-APP');
-      expect(res.headers.get('content-security-policy-report-only')).toBe(
-        "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self'; " +
+      expect(res.headers.get('content-security-policy-report-only')).toBeNull(); // enforced, not only reported
+      expect(res.headers.get('content-security-policy')).toBe(
+        "default-src 'self'; script-src 'self'; style-src 'self' 'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU='; img-src 'self' data: blob:; media-src 'self'; " +
           "font-src 'self'; connect-src 'self'; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; " +
           "frame-ancestors 'none'; form-action 'self'",
       );
@@ -431,5 +432,34 @@ describe('static files and health', () => {
     const { base } = await boot();
     expect((await fetch(`${base}/`, { redirect: 'manual' })).status).toBe(404);
     expect((await fetch(`${base}/mcp`, { method: 'POST' })).status).toBe(404);
+  });
+});
+
+describe('sign-out', () => {
+  it('ends the session on the server and clears the cookie; only through the action gate', async () => {
+    const { base, login } = await boot();
+    const session = await login();
+    const post = (headers: Record<string, string>) => fetch(`${base}/ui/logout`, { method: 'POST', headers });
+
+    // A cross-site page cannot sign the user out, and a GET does nothing.
+    expect((await post({ cookie: session, origin: 'https://evil.example', 'x-sb-action': '1' })).status).toBe(403);
+    expect((await post({ cookie: session, origin: ORIGIN })).status).toBe(403);
+    expect((await fetch(`${base}/ui/logout`, { headers: { cookie: session }, redirect: 'manual' })).status).toBe(405);
+    expect((await post({ origin: ORIGIN, 'x-sb-action': '1' })).status).toBe(401);
+    expect((await fetch(`${base}/ui/api/me`, { headers: { cookie: session } })).status).toBe(200);
+
+    const out = await post(act(session));
+    expect(out.status).toBe(200);
+    expect(out.headers.getSetCookie()[0]).toMatch(/^ui_session=; Max-Age=0; .*HttpOnly/);
+    // The old cookie is worth nothing: the session, and the tokens it held, are gone.
+    expect((await fetch(`${base}/ui/api/me`, { headers: { cookie: session } })).status).toBe(401);
+    expect((await fetch(`${base}/ui`, { headers: { cookie: session }, redirect: 'manual' })).status).toBe(302);
+  });
+
+  it('the signed-out page is public and does not bounce through the IdP', async () => {
+    const { base } = await boot();
+    const res = await fetch(`${base}/ui/signed-out`, { redirect: 'manual' });
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain('href="/ui"');
   });
 });

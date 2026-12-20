@@ -9,10 +9,15 @@ import type {
 } from './types.js';
 import type { FetchLike } from './obsidian.js';
 
+// A repo goes into API paths (`/repos/<repo>/readme`): GitHub's own characters only, and no `.`/`..`
+// segment, so a route can never re-point a request at another endpoint.
+const SEGMENT = '[\\w.-]*[\\w-][\\w.-]*';
+const REPO = new RegExp(`^(?:${SEGMENT}/)?${SEGMENT}$`);
+
 /** Per-source slice of a topic record for GitHub routing. */
 export const githubRouteSchema = z
   .object({
-    repos: z.array(z.string()).default([]),
+    repos: z.array(z.string().regex(REPO, 'a repo is "name" or "owner/name"')).default([]),
   })
   .strict();
 export type GitHubRoute = z.infer<typeof githubRouteSchema>;

@@ -1,6 +1,6 @@
 import type { ServerContext } from './context.js';
 import { isExternalAdapter, isReadable, isSearchable, type KnowledgeHit } from './adapters/types.js';
-import { BrainError, guardPath, guardReadPath, externalBlocked, isHigh, redact } from './gates.js';
+import { BrainError, guardPath, guardReadPath, externalBlocked, isHigh, redact, redactDeep } from './gates.js';
 import { isSafeVaultPath, normalizeVaultPath } from './security.js';
 import { vaultPathInScope, vaultNoteLinked, highTopics, highExclusions } from './routing/scope.js';
 import { noteDomains, noteTags, domainLinkBlocked } from './adapters/obsidian.js';
@@ -82,7 +82,7 @@ export async function readNote(
   const note = await read.readNote(await guardReadPath(ctx, rawPath, read));
   const body = redact(note.body); // redact BEFORE splitting: no mode can return a raw secret
   const { path } = note;
-  let { frontmatter } = note;
+  let frontmatter = redactDeep(note.frontmatter); // same rule as the body: no mode returns a raw secret
   // Read through the domain link (outside the in-scope folders): out-of-scope topic names stay hidden.
   if (ctx.scope && !vaultPathInScope(ctx, path) && Array.isArray(frontmatter.domain)) {
     frontmatter = { ...frontmatter, domain: frontmatter.domain.filter((d) => typeof d === 'string' && ctx.store.hasTopic(d)) };
@@ -133,7 +133,10 @@ export async function scanVault(
 ) {
   const { read } = obsidian(ctx);
   // ponytail: 'inbox' is the conventional staging topic; fall back to a full-vault walk if absent.
-  const scope = args.folder !== undefined ? args.folder : (ctx.store.folderForTopic('inbox') ?? '');
+  const raw = args.folder !== undefined ? args.folder : (ctx.store.folderForTopic('inbox') ?? '');
+  // '' is the whole vault; any other folder crosses the path guard before it reaches the vault (invariant #1).
+  // Only the normalizer, not the scope check: a scoped caller may scan above its folders, the listing is filtered below.
+  const scope = raw === '' ? '' : normalizeVaultPath(raw, ctx.config.VAULT_PRIVATE_PREFIX);
 
   // Drop _Private/, traversal, etc. BEFORE any frontmatter read — same guard as list_notes.
   const safe = visiblePaths(ctx, await read.walk(scope));
@@ -198,7 +201,7 @@ export async function createNote(
   });
   const note = await write.createNote(path, serializeNote(fm, args.body));
   hintVaultWrite(ctx, path);
-  return { path: note.path, frontmatter: note.frontmatter };
+  return { path: note.path, frontmatter: redactDeep(note.frontmatter) };
 }
 
 export async function updateNote(
@@ -214,7 +217,7 @@ export async function updateNote(
   const newBody = args.body !== undefined ? args.body : current.body;
   const note = await write.updateNote(path, serializeNote(merged, newBody));
   hintVaultWrite(ctx, path);
-  return { path: note.path, frontmatter: note.frontmatter };
+  return { path: note.path, frontmatter: redactDeep(note.frontmatter) };
 }
 
 export async function appendNote(ctx: ServerContext, args: { path: string; content: string }) {

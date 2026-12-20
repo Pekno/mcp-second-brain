@@ -176,6 +176,19 @@ describe('scan_vault', () => {
     expect(paths(res)).toEqual(['Home/ok.md']);
   });
 
+  it('refuses a folder that is a traversal or the private area, before the vault is asked', async () => {
+    await obs.createNote('Home/ok.md', 'y');
+    let walked = 0;
+    const walk = obs.walk.bind(obs);
+    obs.walk = async (root) => (walked++, walk(root));
+    for (const [folder, code] of [['../outside', 'invalid_path'], ['Home/../..', 'invalid_path'], ['_private', 'private_blocked']] as const) {
+      const res = await scanVault(ctx).handler({ folder });
+      expect((res.structuredContent as { code: string }).code, folder).toBe(code);
+    }
+    expect(walked).toBe(0);
+    expect(paths(await scanVault(ctx).handler({ folder: 'Home/' }))).toEqual(['Home/ok.md']);
+  });
+
   it('returns domain + tags only with include_frontmatter', async () => {
     await obs.createNote('Home/n.md', '---\ndomain:\n  - house\ntags:\n  - t1\n---\n\nbody');
     const plain = await scanVault(ctx).handler({ folder: '' });
@@ -298,6 +311,34 @@ describe('get_note outline/section', () => {
     expect(JSON.stringify(o.structuredContent)).not.toContain('AKIAIOSFODNN7EXAMPLE');
     const s = await getNote(ctx).handler({ path: 'Home/n.md', section: 'x' });
     expect(JSON.stringify(s.structuredContent)).not.toContain('AKIAIOSFODNN7EXAMPLE');
+  });
+  it('redacts secrets in the frontmatter too, in every mode', async () => {
+    obs.notes.set(
+      'Home/n.md',
+      [
+        '---',
+        'title: Router',
+        'api_key: hunter2xyz9',
+        'pin: 4096',
+        'links:',
+        '  - https://x.test/?k=AKIAIOSFODNN7EXAMPLE',
+        'nested:',
+        '  token: 12345678',
+        '---',
+        '',
+        '# A',
+        'body',
+      ].join('\n'),
+    );
+    for (const args of [{}, { outline: true }, { section: 'A' }]) {
+      const res = await getNote(ctx).handler({ path: 'Home/n.md', ...args });
+      const out = JSON.stringify(res.structuredContent);
+      expect(out).not.toContain('hunter2xyz9');
+      expect(out).not.toContain('AKIAIOSFODNN7EXAMPLE');
+      expect(out).not.toContain('12345678');
+      // What is not a secret comes back untouched, type included.
+      expect((res.structuredContent as { frontmatter: Record<string, unknown> }).frontmatter).toMatchObject({ title: 'Router', pin: 4096 });
+    }
   });
   it('still rejects _Private/ in section mode', async () => {
     const res = await getNote(ctx).handler({

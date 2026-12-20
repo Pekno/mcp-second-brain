@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { z, type ZodTypeAny } from 'zod';
-import { zodToJsonSchema } from 'zod-to-json-schema';
+import { objectFromShape } from '@modelcontextprotocol/sdk/server/zod-compat.js';
+import { toJsonSchemaCompat } from '@modelcontextprotocol/sdk/server/zod-json-schema-compat.js';
 import { TOOL_FACTORIES, renderInstructions } from '../src/mcp/server.js';
 import { AdapterRegistry } from '../src/brain/adapters/registry.js';
 import { TopicStore } from '../src/brain/taxonomy/store.js';
@@ -27,7 +27,11 @@ describe('tool definitions are frozen', () => {
         name: d.name,
         title: d.config.title,
         description: d.config.description,
-        inputSchema: zodToJsonSchema(z.object((d.config.inputSchema ?? {}) as Record<string, ZodTypeAny>)),
+        // The SDK's own conversion, with the options `tools/list` passes: what an agent receives.
+        inputSchema: toJsonSchemaCompat(objectFromShape(d.config.inputSchema ?? {}), {
+          strictUnions: true,
+          pipeStrategy: 'input',
+        }),
       };
     });
     expect(defs).toMatchSnapshot();

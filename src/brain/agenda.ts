@@ -6,6 +6,7 @@ import {
 } from './adapters/types.js';
 import { isSafeVaultPath } from './security.js';
 import { externalBlocked, isHigh } from './gates.js';
+import { vaultPathInScope, vaultNoteLinked } from './routing/scope.js';
 import { log } from './logging.js';
 import { recordServiceEvent, safeDetail } from './service-log.js';
 
@@ -78,13 +79,13 @@ export async function collectAgenda(
   );
 
   const items: AgendaItem[] = [];
-  settled.forEach((res, i) => {
+  for (const [i, res] of settled.entries()) {
     const adapter = adapters[i]!;
     if (res.status === 'rejected') {
       warnings.push(`Source '${adapter.id}' agenda failed: ${(res.reason as Error)?.message ?? 'error'}`);
       log.warn('adapter agenda degraded', { adapter: adapter.id });
       recordServiceEvent(adapter.id, { at: ctx.now(), kind: 'agenda', ok: false, detail: safeDetail((res.reason as Error)?.message) });
-      return;
+      continue;
     }
     for (const entry of res.value) {
       // Local sources cite vault paths — never surface a private/unsafe one (invariant #1).
@@ -95,13 +96,20 @@ export async function collectAgenda(
       // agenda walks the whole vault and self-declares `domain`, so filter its output; undomained
       // entries drop too (fail-safe). `hasTopic` is already the scoped view.
       if (ctx.scope && !entry.domain.some((slug) => ctx.store.hasTopic(slug))) continue;
+      // …and a vault entry outside the in-scope folders is shown only on the terms that note can be read
+      // (`vaultNoteLinked`): never one under a `high` topic's folder, route tag or domain, whatever its
+      // `domain` also names.
+      if (ctx.scope && !isExternalAdapter(adapter) && !vaultPathInScope(ctx, entry.uri)) {
+        const read = ctx.registry.readable(adapter.id);
+        if (!read || !(await vaultNoteLinked(ctx, entry.uri, read))) continue;
+      }
       if (allowed && !entry.domain.some((slug) => allowed.has(slug))) continue;
       const daysUntil = daysBetween(today, entry.date);
       if (daysUntil > horizonDays) continue;
       const high = isHigh(ctx, entry.domain);
       items.push({ ...entry, source: adapter.id, daysUntil, high });
     }
-  });
+  }
 
   items.sort((a, b) => a.date.localeCompare(b.date) || a.uri.localeCompare(b.uri));
   return { items, warnings };

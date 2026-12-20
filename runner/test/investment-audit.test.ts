@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   auditPushBody,
+  collectBrief,
   investmentAuditJob,
   summaryFromReport,
 } from '../src/jobs/investment-audit.js';
@@ -90,6 +91,43 @@ describe('investment-audit job', () => {
     expect(result.ok).toBe(true);
     expect(result.items).toBe(0);
     expect(result.message).toContain('dormant');
+  });
+});
+
+describe('collectBrief (what the web-reading run is given)', () => {
+  it('names what to look up and carries nothing the user owns', async () => {
+    const db = await tmpDb();
+    db.setSetting('profile', JSON.stringify({ objectif: 'retraite a 60 ans', risk_tolerance: 'eleve', fiscalite: 'TMI 30 %', reference_allocation: { US: 60 } }));
+    db.setSetting('reddit_subs', JSON.stringify(['vosfinances']));
+    db.setSetting('news_rss', JSON.stringify(['https://news.example/rss']));
+    db.upsertAccount({ id: 'pea-main', label: 'PEA Broker 12345', kind: 'PEA', currency: 'EUR', managed: 0 });
+    db.upsertAccount({ id: 'av-insurer', label: 'AV Insurer', kind: 'AV', currency: 'EUR', managed: 1 });
+    db.upsertInstrument({ ticker: 'PSP5', name: 'Amundi S&P 500', isin: 'FR0011871128', yahooSymbol: 'PSP5.PA', bucket: 'US', role: 'coeur', watch: 0, account: 'pea-main' });
+    db.upsertInstrument({ ticker: 'FEUR', name: 'Fonds euros', isin: '', yahooSymbol: '', bucket: 'Fonds euros', role: 'securite', watch: 0, account: 'av-insurer' });
+    db.upsertInstrument({ ticker: 'WSEM', name: 'Semi ETF', isin: 'IE00TEST0001', yahooSymbol: 'WSEM.PA', bucket: 'Monde', role: 'satellite', watch: 1, account: 'pea-main' });
+    db.addTransaction({ at: '2026-07-01', ticker: 'PSP5', side: 'buy', quantity: 317.123, unitPrice: 41.857, fees: 0, note: '' });
+    db.addTransaction({ at: '2026-07-01', ticker: 'FEUR', side: 'buy', quantity: 6392.2, unitPrice: 1.0325, fees: 0, note: '' });
+    db.upsertSnapshot({ date: '2026-07-15', ticker: 'PSP5', price: 47.12, currency: 'EUR', source: 'yahoo' });
+    db.upsertWatchNote({ ticker: 'WSEM', introduced: '2026-07-02', introPrice: 12.3, thesis: 'capex IA', entryCondition: 'sous 11 EUR', reviewBy: '2026-07-30', status: 'watching', log: [{ date: '2026-07-02', note: 'vu' }], confidence: 'medium' });
+
+    const portfolio = composePortfolioJson(db);
+    const brief = collectBrief(portfolio, '2026-07-16');
+
+    expect(Object.keys(brief).sort()).toEqual(['date', 'envelopes', 'instruments', 'news_rss', 'reddit_subs']);
+    expect(brief.envelopes).toEqual(['AV', 'PEA']);
+    expect(brief.instruments).toEqual([
+      // A market quote passes; the price of the user's own last operation (a `ledger` quote) does not.
+      { ticker: 'FEUR', name: 'Fonds euros', isin: '', yahoo_symbol: '', bucket: 'Fonds euros', quote: null, refresh_quote: false },
+      { ticker: 'PSP5', name: 'Amundi S&P 500', isin: 'FR0011871128', yahoo_symbol: 'PSP5.PA', bucket: 'US', quote: { price: 47.12, currency: 'EUR', as_of: '2026-07-15', source: 'yahoo' }, refresh_quote: true },
+      { ticker: 'WSEM', name: 'Semi ETF', isin: 'IE00TEST0001', yahoo_symbol: 'WSEM.PA', bucket: 'Monde', quote: null, refresh_quote: true, watch: { thesis: 'capex IA', entry_condition: 'sous 11 EUR' } },
+    ]);
+    // Nothing about holdings, amounts, accounts or the profile, under any key.
+    const text = JSON.stringify(brief);
+    for (const secret of ['317', '6392', '41.857', '1.0325', '2026-07-01', 'ledger', 'quantite', 'pru', 'invested', 'pnl', 'value', 'detenu', 'pea-main', 'av-insurer', '12345', 'Insurer', 'retraite', 'TMI', 'eleve', 'reference_allocation', 'intro_price', 'review_by']) {
+      expect(text, secret).not.toContain(secret);
+    }
+    // The same portfolio does hold them: the test would notice a field that stopped existing.
+    expect(JSON.stringify(portfolio)).toContain('317.123');
   });
 });
 

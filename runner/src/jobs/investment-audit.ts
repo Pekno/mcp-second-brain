@@ -12,15 +12,19 @@ import type { RunnerConfig } from '../config.js';
 import { log } from '../log.js';
 
 /**
- * Job #3: the daily investment audit — claude-pea moved in-house. Claude collects the
- * day's facts itself (WebSearch/WebFetch ride Anthropic's infra, so Yahoo/Reddit don't
- * 403 the container IP), analyzes them against the portfolio derived from the runner DB,
- * and writes data/ + reports/ into a work dir on the state volume (past reports feed the
- * prompt's continuity step). The report lands in the vault through the brain's `create_note`.
+ * Job #3: the daily investment audit — claude-pea moved in-house. Two Claude runs, so that no run
+ * holds both the portfolio and a way to send it out (text planted in a web page could otherwise
+ * have the agent post the portfolio to an address of its choosing):
+ *   1. COLLECT reads the open web (WebSearch/WebFetch ride Anthropic's infra, so Yahoo/Reddit
+ *      don't 403 the container IP). Its folder holds only `brief.json` — what to look up, see
+ *      `collectBrief` — and its own past fact files; it gets no brain tool.
+ *   2. ANALYSIS reads those facts against the portfolio derived from the runner DB and writes
+ *      reports/ into the work dir on the state volume (past reports feed the prompt's continuity
+ *      step). It has no web tool. The report lands in the vault through the brain's `create_note`.
  *
- * The quotes in its data JSON serve the report only and are never stored: most are copies of the
- * quote it was handed, and storing a copy under today's date kept a stale price looking fresh for
- * good, ahead of the valeur de part the ledger carries. Only the quotes job writes `snapshots`.
+ * The quotes the collector finds serve the report only and are never stored: storing one under
+ * today's date kept a stale price looking fresh for good, ahead of the valeur de part the ledger
+ * carries. Only the quotes job writes `snapshots`.
  */
 
 /** Section 1 of a report (Resume executif, <=5 lines) — heads the web app's Portfolio screen; its line 1 is the next best action. */
@@ -50,21 +54,67 @@ export function auditPushBody(summary: string, notePath: string): string {
 /** Topic stamped into each report's `domain:` — a fixed taxonomy slug, not deploy config. */
 export const INVEST_TOPIC = 'finance/investissement/audits';
 
-const AUDIT_TOOLS = 'Read,Write,Glob,WebSearch,WebFetch';
+const COLLECT_TOOLS = 'Read,Write,Glob,WebSearch,WebFetch';
+const ANALYSIS_TOOLS = 'Read,Write,Glob';
 
 /**
- * The audit run's tool surface. It reads the open web, so its file tools are confined to the work
- * dir (`restricted`): nothing it fetches can make it read the Claude/Instagram/brain token files
- * that sit one level up on the state volume. Brain tools: lookup + watchlist upsert only.
+ * The collect run's tool surface: the open web, and file tools confined to its own folder
+ * (`restricted`), which holds nothing private — not the portfolio, not the past reports, and
+ * nothing it fetches can make it read the Claude/Instagram/brain token files on the state volume.
+ * No brain tool at all.
+ */
+export function collectClaudeOptions(collectDir: string): RunClaudeOptions {
+  return { cwd: collectDir, restricted: true, tools: COLLECT_TOOLS, allowedTools: COLLECT_TOOLS };
+}
+
+/**
+ * The analysis run's tool surface: file tools confined to the work dir, and NO web tool, so what
+ * it reads there (portfolio.json, past reports) has no way out. Brain tools: instrument lookup +
+ * watchlist upsert only.
  */
 export function auditClaudeOptions(workDir: string, brainMcp?: string): RunClaudeOptions {
   return {
     cwd: workDir,
     restricted: true,
-    tools: AUDIT_TOOLS,
+    tools: ANALYSIS_TOOLS,
     mcpConfigPath: brainMcp,
     allowedTools:
-      AUDIT_TOOLS + (brainMcp ? ',mcp__brain__lookup_instrument,mcp__brain__upsert_instrument' : ''),
+      ANALYSIS_TOOLS + (brainMcp ? ',mcp__brain__lookup_instrument,mcp__brain__upsert_instrument' : ''),
+  };
+}
+
+type Position = {
+  ticker: string; name: string; isin: string; yahoo_symbol: string; bucket: string; account: string;
+  quote: { source?: string } | null; watch_note: { thesis?: unknown; entry_condition?: unknown } | null;
+};
+
+/**
+ * What the collect run is handed: what to look up on the web, nothing about what the user owns.
+ * Built field by field (an allow-list): no quantity, PRU, value, invested amount, P&L, account id
+ * or profile ever reaches the run that can send text out. A watchlist line carries its thesis and
+ * entry condition, which the collector needs to check that condition; they are notes on a public
+ * instrument, not holdings.
+ */
+export function collectBrief(portfolio: Record<string, unknown>, date: string): Record<string, unknown> {
+  const accounts = (portfolio.accounts ?? []) as Array<{ id: string; kind: string; managed: boolean }>;
+  const managed = new Set(accounts.filter((a) => a.managed).map((a) => a.id));
+  return {
+    date,
+    instruments: ((portfolio.positions ?? []) as Position[]).map((p) => ({
+      ticker: p.ticker,
+      name: p.name,
+      isin: p.isin,
+      yahoo_symbol: p.yahoo_symbol,
+      bucket: p.bucket,
+      // A `ledger` quote is the price and date of the user's own last operation, not a market quote.
+      quote: p.quote?.source === 'ledger' ? null : p.quote,
+      // A line of a managed envelope is revalued only when its owner syncs a statement.
+      refresh_quote: !managed.has(p.account),
+      ...(p.watch_note && { watch: { thesis: p.watch_note.thesis, entry_condition: p.watch_note.entry_condition } }),
+    })),
+    envelopes: [...new Set(accounts.map((a) => a.kind).filter(Boolean))],
+    reddit_subs: portfolio.reddit_subs ?? [],
+    news_rss: portfolio.news_rss ?? [],
   };
 }
 
@@ -102,7 +152,9 @@ export function investmentAuditJob(
       await fs.mkdir(path.join(workDir, 'reports'), { recursive: true });
       await fs.writeFile(path.join(workDir, 'portfolio.json'), JSON.stringify(portfolio, null, 2), 'utf8');
 
-      const prompt = await fs.readFile(path.resolve('prompts/investment-audit.md'), 'utf8');
+      const today = now.toISOString().slice(0, 10);
+      const dated = async (file: string): Promise<string> =>
+        `${await fs.readFile(path.resolve('prompts', file), 'utf8')}\n\nDate du jour : ${today} (le AAAA-MM-JJ des noms de fichiers).\n`;
       // The brain is a precondition: the report is written through its `create_note`, so a run
       // that could not deliver it must not spend the 30 min Claude run. The agent also gets
       // lookup_instrument + upsert_instrument over the same /mcp: it registers verified watchlist
@@ -115,15 +167,30 @@ export function investmentAuditJob(
       const brainMcp = await writeBrainMcpConfig(cfg, fetchImpl, brain.token);
       // Degraded-but-ok findings a human must fix — the scheduler pushes them (alerts.ts).
       const warnings: string[] = [];
-      // 30 min: agent-side web collection + analysis is by far the runner's longest run.
-      await runClaude(prompt, cfg, auth, 1_800_000, auditClaudeOptions(workDir, brainMcp));
+      // Run 1 — collect. Its folder is rebuilt around the brief; its own past fact files stay (theme rotation).
+      const collectDir = path.join(workDir, 'collect');
+      await fs.mkdir(path.join(collectDir, 'facts'), { recursive: true });
+      await fs.writeFile(path.join(collectDir, 'brief.json'), JSON.stringify(collectBrief(portfolio, today), null, 2), 'utf8');
+      // 25 min: agent-side web collection is by far the runner's longest run.
+      await runClaude(await dated('investment-collect.md'), cfg, auth, 1_500_000, collectClaudeOptions(collectDir));
+      // The facts cross to the analysis run as a file this code copies: valid JSON or nothing.
+      const factsFile = path.join(collectDir, 'facts', `${today}.json`);
+      let facts: unknown;
+      try {
+        facts = JSON.parse(await fs.readFile(factsFile, 'utf8'));
+      } catch {
+        return { ok: false, items: 0, message: `the collect run produced no valid facts/${today}.json`, warnings };
+      }
+      await fs.writeFile(path.join(workDir, 'data', `${today}.json`), JSON.stringify(facts, null, 2), 'utf8');
 
-      const today = now.toISOString().slice(0, 10);
+      // Run 2 — analysis: the portfolio, the facts, no web.
+      await runClaude(await dated('investment-audit.md'), cfg, auth, 1_200_000, auditClaudeOptions(workDir, brainMcp));
+
       let report: string;
       try {
         report = await fs.readFile(path.join(workDir, 'reports', `${today}.md`), 'utf8');
       } catch {
-        return { ok: false, items: 0, message: `claude run produced no reports/${today}.md`, warnings };
+        return { ok: false, items: 0, message: `the analysis run produced no reports/${today}.md`, warnings };
       }
 
       const summary = summaryFromReport(report);

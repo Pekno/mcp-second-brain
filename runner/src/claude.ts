@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { toolEnv } from './exec.js';
 import { log } from './log.js';
 import type { RunnerConfig } from './config.js';
 
@@ -202,19 +203,11 @@ export function claudeArgs(prompt: string, model: string, opts: RunClaudeOptions
 }
 
 /**
- * The child's WHOLE environment: OS basics plus the Claude token. An allow-list, because the
- * runner's own env holds the vault API key and the /mcp client secret, which no agent run needs.
- * It also keeps ANTHROPIC_API_KEY out — subscription billing, never the paid API.
- * shortcut: Linux names only (the runner ships as a container); add SystemRoot/USERPROFILE/APPDATA
- *   if it ever has to spawn the CLI on Windows.
+ * The CLI's WHOLE environment: the allow-list every child gets (`toolEnv`) plus the Claude token.
+ * No vault API key, no /mcp client secret, and no ANTHROPIC_API_KEY — subscription billing, never the paid API.
  */
-const CHILD_ENV_KEYS = ['PATH', 'HOME', 'USER', 'LANG', 'LC_ALL', 'TZ', 'TMPDIR', 'TERM'];
 export function childEnv(token: string, parent: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { CLAUDE_CODE_OAUTH_TOKEN: token };
-  for (const key of CHILD_ENV_KEYS) {
-    if (parent[key] !== undefined) env[key] = parent[key];
-  }
-  return env;
+  return { CLAUDE_CODE_OAUTH_TOKEN: token, ...toolEnv(parent) };
 }
 
 type BrainMcpConfig = Pick<

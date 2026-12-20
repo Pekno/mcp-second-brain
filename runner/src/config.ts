@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { CERT_SHA256 } from './shared/vault-tls.js';
 
 /**
  * Runner configuration — env-only, like the server (invariant #5: credentials never
@@ -8,6 +9,8 @@ import { z } from 'zod';
 const schema = z.object({
   OBSIDIAN_API_URL: z.string().url(),
   OBSIDIAN_API_KEY: z.string().min(1),
+  /** SHA-256 fingerprint the vault's certificate must have (https URL); empty = any certificate is accepted. */
+  OBSIDIAN_CERT_SHA256: z.string().regex(CERT_SHA256).or(z.literal('')).default(''),
   /** Vault folder notes land in (flat: `{folder}/{name}.md`, media in `{folder}/media/`). */
   VAULT_FOLDER: z.string().default('Bookmarks/Instagram'),
   /** Obsidian vault NAME (not path) — set it to make dashboard note links open via obsidian://. */

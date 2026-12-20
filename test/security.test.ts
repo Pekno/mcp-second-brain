@@ -30,6 +30,17 @@ describe('normalizeVaultPath — path safety (the hard gate)', () => {
     expect(() => normalizeVaultPath('House/\0note.md')).toThrow(/null byte/);
   });
 
+  it('blocks _Private/ whatever the spelling a case-insensitive filesystem would accept', () => {
+    for (const p of ['_private/secrets.md', '_PRIVATE/secrets.md', '_Private./secrets.md', '_Private /secrets.md', '_private']) {
+      expect(() => normalizeVaultPath(p), p).toThrow(/blocked/);
+    }
+    expect(() => normalizeVaultPath('Secret/deep/x.md', 'secret/Deep/')).toThrow(/blocked/);
+    // A look-alike name is another folder, and an empty prefix blocks nothing.
+    expect(normalizeVaultPath('_Private2/x.md')).toBe('_Private2/x.md');
+    expect(normalizeVaultPath('Notes/_Private/x.md')).toBe('Notes/_Private/x.md');
+    expect(normalizeVaultPath('a.md', '')).toBe('a.md');
+  });
+
   it('blocks _Private/ at the root', () => {
     expect(() => normalizeVaultPath('_Private/secrets.md')).toThrow(/blocked/);
     expect(() => normalizeVaultPath('_Private')).toThrow(/blocked/);

@@ -52,6 +52,7 @@ export function buildContext(loaded: LoadedConfig): ServerContext {
         apiKey: config.OBSIDIAN_API_KEY!,
         now: isoNow,
         privatePrefix: config.VAULT_PRIVATE_PREFIX,
+        certSha256: config.OBSIDIAN_CERT_SHA256,
         ...memory,
       }),
     );
@@ -144,8 +145,14 @@ export function renderInstructions(ctx: ServerContext): string {
   return lines.join('\n');
 }
 
-/** Args as logged: scalars only, strings clipped, bodies reduced to a length. Never log note text. */
-const OPAQUE_ARGS = new Set(['content', 'body', 'text', 'watch_note', 'thesis']);
+/**
+ * Args as logged: scalars only, strings clipped, free text reduced to a length. Never log note text,
+ * nor what the owner searched for or wrote (queries, titles, personas, portfolio notes).
+ */
+const OPAQUE_ARGS = new Set([
+  'content', 'body', 'text', 'watch_note', 'thesis',
+  'query', 'title', 'persona', 'routes_when', 'note', 'entry_condition', 'people',
+]);
 function argSummary(args: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(args)) {

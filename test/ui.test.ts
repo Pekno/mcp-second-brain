@@ -23,7 +23,7 @@ class StubSource implements Searchable {
     private readonly excerpt = 'plain excerpt',
     readonly external = id !== 'obsidian', // mirror production: obsidian is the only local source
   ) {}
-  readonly routeSchema = z.record(z.unknown());
+  readonly routeSchema = z.record(z.string(), z.unknown());
   async healthcheck() {
     return { ok: true };
   }
@@ -111,7 +111,7 @@ describe('buildGraph', () => {
 // enumerated the folder instead of relevance-searching.
 class ReadableSource implements Readable, Searchable {
   readonly external = false;
-  readonly routeSchema = z.record(z.unknown());
+  readonly routeSchema = z.record(z.string(), z.unknown());
   constructor(
     readonly id: string,
     private readonly notes: NoteRef[],
@@ -196,7 +196,7 @@ describe('topicResources — drill-down', () => {
   it('serves the agenda feed with day math, horizon, and redacted text (invariant #2)', async () => {
     class StubAgendable implements Agendable {
       readonly external = false;
-      readonly routeSchema = z.record(z.unknown());
+      readonly routeSchema = z.record(z.string(), z.unknown());
       constructor(
         readonly id: string,
         private readonly entries: AgendaEntry[],

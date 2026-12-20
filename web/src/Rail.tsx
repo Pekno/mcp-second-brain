@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { Link } from './router';
 import { Logo } from './Logo';
 import { useTheme } from './theme';
+import { action } from './api';
 
 const icon = (d: string) => (
   <svg viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -68,6 +69,20 @@ function ThemeToggle() {
   );
 }
 
+/** Ends the session on the server (its tokens with it), then shows the public signed-out page. */
+function SignOut() {
+  return (
+    <button
+      type="button"
+      onClick={() => void action('/ui/logout').then(() => window.location.replace('/ui/signed-out'), () => undefined)}
+      aria-label="Se déconnecter"
+      className="grid h-11 w-11 place-items-center rounded-full text-muted transition-colors hover:text-fg"
+    >
+      {icon('M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9')}
+    </button>
+  );
+}
+
 export function Rail({ route, runner, status = false }: { route: string; runner: boolean; status?: boolean }) {
   const reduce = useReducedMotion();
   const items = railItems(runner, status);
@@ -118,6 +133,7 @@ export function Rail({ route, runner, status = false }: { route: string; runner:
         );
       })}
       <ThemeToggle />
+      <SignOut />
     </motion.nav>
   );
 }

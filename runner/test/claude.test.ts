@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { addUsage, childEnv, claudeArgs, describeClaudeFailure, emptyUsage, parseClaudeOutput, withUsage } from '../src/claude.js';
 import { BRIEFING_TOOLS } from '../src/jobs/daily-briefing.js';
-import { auditClaudeOptions } from '../src/jobs/investment-audit.js';
+import { auditClaudeOptions, collectClaudeOptions } from '../src/jobs/investment-audit.js';
 import { fillSummaryPrompt, lookClaudeOptions, noSpeech } from '../src/veille.js';
 
 /** The value that follows a flag in the argument list. */
@@ -28,19 +28,29 @@ describe('claude run tool surface', () => {
     expect(after(args, '--model')).toBe('sonnet');
   });
 
-  it('the audit is confined to its work dir and gets two brain tools, only with /mcp wired', () => {
+  it('the audit analysis holds the portfolio and no web tool: confined to its work dir, two brain tools only with /mcp wired', () => {
     const wired = auditClaudeOptions('/state/invest', '/state/brain-mcp.json');
     expect(wired.cwd).toBe('/state/invest');
     const args = claudeArgs('audit', '', wired);
     expect(args).toContain('--restricted');
-    expect(after(args, '--tools')).toBe('Read,Write,Glob,WebSearch,WebFetch');
-    expect(after(args, '--allowedTools')).toBe(
-      'Read,Write,Glob,WebSearch,WebFetch,mcp__brain__lookup_instrument,mcp__brain__upsert_instrument',
-    );
+    expect(after(args, '--tools')).toBe('Read,Write,Glob');
+    expect(after(args, '--allowedTools')).toBe('Read,Write,Glob,mcp__brain__lookup_instrument,mcp__brain__upsert_instrument');
+    expect(args.join(' ')).not.toMatch(/WebSearch|WebFetch|Bash/);
 
     const bare = claudeArgs('audit', '', auditClaudeOptions('/state/invest'));
-    expect(after(bare, '--allowedTools')).toBe('Read,Write,Glob,WebSearch,WebFetch');
+    expect(after(bare, '--allowedTools')).toBe('Read,Write,Glob');
     expect(bare).not.toContain('--mcp-config');
+  });
+
+  it('the audit collection reads the web from a folder of its own, with no brain tool', () => {
+    const opts = collectClaudeOptions('/state/invest/collect');
+    expect(opts.cwd).toBe('/state/invest/collect');
+    const args = claudeArgs('collect', '', opts);
+    expect(args).toContain('--restricted');
+    expect(after(args, '--tools')).toBe('Read,Write,Glob,WebSearch,WebFetch');
+    expect(after(args, '--allowedTools')).toBe('Read,Write,Glob,WebSearch,WebFetch');
+    expect(args).not.toContain('--mcp-config');
+    expect(args.join(' ')).not.toMatch(/mcp__|Bash/);
   });
 
   it('the look at a video reads files only, and only in the folder of its frames', () => {

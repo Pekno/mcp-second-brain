@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { AdapterRegistry } from '../src/brain/adapters/registry.js';
 import { TopicStore } from '../src/brain/taxonomy/store.js';
-import { startHttpServer } from '../src/http.js';
+import { startHttpServer, tooManyArrayItems } from '../src/http.js';
 import { loadConfig } from '../src/brain/config.js';
 import type { ServerContext } from '../src/brain/context.js';
 import { startOidcMock, type OidcMock } from './oidc-mock.js';
@@ -112,6 +112,22 @@ describe('http transport', () => {
     expect(names).toContain('create_note');
   });
 
+  it('refuses a request holding more array items than a tool call needs, before it is validated', async () => {
+    const call = (tags: number[]) =>
+      post(
+        { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'list_tags', arguments: { tags } } },
+        { Authorization: `Bearer ${validToken}` },
+      );
+    expect((await call(Array<number>(10_001).fill(0))).status).toBe(413);
+    expect((await call(Array<number>(10_000).fill(0))).status).toBe(200);
+
+    expect(tooManyArrayItems({ a: [Array(6_000).fill(0), { b: Array(4_001).fill('x') }] })).toBe(true); // counted across depths
+    let deep: unknown = 0;
+    for (let i = 0; i < 200_000; i++) deep = { a: deep };
+    expect(tooManyArrayItems(deep)).toBe(false); // deeper than the call stack, no crash
+    expect(tooManyArrayItems(Object.fromEntries(Array.from({ length: 300_000 }, (_, i) => [`k${i}`, 0])))).toBe(false);
+  });
+
   it('serves /health unauthenticated', async () => {
     const res = await fetch(`${base}/health`);
     expect(res.status).toBe(200);
@@ -140,7 +156,7 @@ describe('managed connections (topic_scope)', () => {
     return json.result.structuredContent.topics.map((t) => t.slug);
   }
 
-  it('a token with a topic_scope claim only sees the scoped subtree', async () => {
+  it('a topic_scope claim on a globally granted token only sees the scoped subtree', async () => {
     seed();
     const scoped = await oidc.mint({ claims: { topic_scope: 'work' } });
     expect(await listTopicSlugs(scoped)).toEqual(['work', 'work/proj']);
@@ -167,9 +183,21 @@ describe('managed connections (topic_scope)', () => {
     expect(await listTopicSlugs(both)).toEqual(['personal', 'work', 'work/proj']);
     const full = await oidc.mint({ claims: { scope: 'openid mcp:access' } });
     expect(await listTopicSlugs(full)).toEqual(['personal', 'work', 'work/proj']);
-    // A topic_scope claim still wins over the scopes when an IdP can mint one.
-    const claimed = await oidc.mint({ claims: { scope: 'mcp:access:work', topic_scope: 'personal' } });
-    expect(await listTopicSlugs(claimed)).toEqual(['personal']);
+  });
+
+  it('a topic_scope claim only narrows what the scopes grant, and grants nothing by itself', async () => {
+    seed();
+    // No mcp:access scope (an ID token, or a client the IdP never gave the scope): the claim opens nothing.
+    const claimOnly = await oidc.mint({ claims: { scope: 'openid profile', topic_scope: 'work' } });
+    expect(await listTopicSlugs(claimOnly)).toEqual([]);
+    const noScope = await oidc.mint({ claims: { scope: undefined, topic_scope: 'work' } });
+    expect(await listTopicSlugs(noScope)).toEqual([]);
+    // It cannot reach outside the granted subtree…
+    const outside = await oidc.mint({ claims: { scope: 'mcp:access:work', topic_scope: 'personal' } });
+    expect(await listTopicSlugs(outside)).toEqual([]);
+    // …but it narrows within it.
+    const within = await oidc.mint({ claims: { scope: 'mcp:access:work', topic_scope: 'work/proj' } });
+    expect(await listTopicSlugs(within)).toEqual(['work/proj']);
   });
 
   it('no mcp:access scope = no access (empty view), whatever the token otherwise says', async () => {

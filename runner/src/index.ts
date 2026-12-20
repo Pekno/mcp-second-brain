@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { loadConfig } from './config.js';
 import { log } from './log.js';
-import { VaultClient } from './vault.js';
+import { VaultClient, vaultFetch } from './vault.js';
 import { ClaudeAuth, hasBrainMcp } from './claude.js';
 import { RunnerDb } from './db.js';
 import { JobScheduler } from './scheduler.js';
@@ -28,7 +28,7 @@ import { veilleReingestJob } from './jobs/veille-reingest.js';
  */
 const cfg = loadConfig();
 
-const vault = new VaultClient(cfg.OBSIDIAN_API_URL, cfg.OBSIDIAN_API_KEY);
+const vault = new VaultClient(cfg.OBSIDIAN_API_URL, cfg.OBSIDIAN_API_KEY, vaultFetch(cfg.OBSIDIAN_CERT_SHA256 || undefined));
 const auth = new ClaudeAuth(cfg.STATE_DIR);
 const db = new RunnerDb(path.join(cfg.STATE_DIR, 'runner.db'));
 // One-time: carry the legacy jobs.json history into the DB (no-op once job_runs has rows).

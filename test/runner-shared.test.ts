@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 const eol = (f: string): string => readFileSync(f, 'utf8').replace(/\r\n/g, '\n'); // autocrlf-proof
 
 describe('runner shared copies', () => {
-  for (const f of ['tags']) {
+  for (const f of ['tags', 'vault-tls']) {
     it(`runner/src/shared/${f}.ts equals src/brain/${f}.ts`, () => {
       expect(
         eol(`runner/src/shared/${f}.ts`),
