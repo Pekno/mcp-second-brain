@@ -171,6 +171,11 @@ adding one is in [`docs/adding-an-adapter.md`](docs/adding-an-adapter.md).
   `domain`, `type`, `status`, `created`, `agent-generated: true`, **plus the topic's canonical tags**;
   places the file in the topic folder.
 - `update_note` · `append_to_note` · `move_note` (requires `confirm: true`)
+- `remember_about({ name, fact, date?, source?, create?, kind? })` — add one dated fact to the profile
+  of a person or pet (one `type: profile` note per name in the `people` topic's folder, facts under `## Facts`, kept in
+  date order; the server writes the date and line format). `name` matches the title or an alias in
+  the profile's `aliases` frontmatter; an unknown name needs `create: true`. A fact from a
+  high-sensitivity note is refused unless `people` is itself high.
 
 **Tag-write (associate resources)**
 - `tag_resource({ topic, source, ref, tags? })` — additively attach a topic's tags to a vault note

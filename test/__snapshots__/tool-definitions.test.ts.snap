@@ -220,6 +220,56 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
     "title": "Move note",
   },
   {
+    "description": "Save one lasting fact about a person or a pet in their profile: one \`type: profile\` note per name in the \`people\` topic's folder, a short header and a dated list under \`## Facts\`. The server stamps the date and the line format and keeps the list in date order; asked twice, the same fact is written once. \`name\` is the profile title or one of its aliases (accents and case ignored; aliases live in the profile's \`aliases\` frontmatter, edited with \`update_note\`). A name with no profile is refused unless \`create: true\` (then \`kind\` person|pet tags it). \`source\` links the note the fact comes from; a fact read in a high-sensitivity note stays in that note.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "properties": {
+        "create": {
+          "default": false,
+          "description": "Must be true to create a profile for a name that has none",
+          "type": "boolean",
+        },
+        "date": {
+          "description": "YYYY-MM-DD, when the fact was true or learned; default today",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string",
+        },
+        "fact": {
+          "description": "One lasting fact, one sentence",
+          "maxLength": 500,
+          "minLength": 1,
+          "type": "string",
+        },
+        "kind": {
+          "default": "person",
+          "description": "Used only when a profile is created",
+          "enum": [
+            "person",
+            "pet",
+          ],
+          "type": "string",
+        },
+        "name": {
+          "description": "The person's or pet's name, or one of their aliases",
+          "maxLength": 80,
+          "minLength": 1,
+          "type": "string",
+        },
+        "source": {
+          "description": "Vault path of the note the fact comes from",
+          "type": "string",
+        },
+      },
+      "required": [
+        "name",
+        "fact",
+      ],
+      "type": "object",
+    },
+    "name": "remember_about",
+    "title": "Remember about a person or pet",
+  },
+  {
     "description": "List all topics: slug, label, full routing hint (routes_when), effective sensitivity and source ids. Use describe_topic for persona and source routes.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",

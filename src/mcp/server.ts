@@ -20,6 +20,7 @@ import { registerPrompts } from './prompts.js';
 import type { ToolFactory } from './tools/types.js';
 import { log } from '../brain/logging.js';
 import { recordToolCall } from '../brain/status.js';
+import { PEOPLE_TOPIC } from '../brain/people.js';
 import { MemoryIndex } from '../brain/memory/index.js';
 import { TransformersEmbedder } from '../brain/memory/embedder.js';
 import { reconcileIndex, bindMemoryContext } from '../brain/memory/sync.js';
@@ -123,6 +124,9 @@ export function renderInstructions(ctx: ServerContext): string {
     'CAPTURE BY DEFAULT: when the user shares something worth keeping (a decision, fact, idea,',
     'or reference), save it with `create_note` in the routed topic without being asked — then answer.',
     'When the user corrects you or states a lasting preference, save a `lesson` note (extra_frontmatter `kind`: preference|correction|outcome, `evidence`: a link).',
+    ...(ctx.store.hasTopic(PEOPLE_TOPIC)
+      ? ['When the user tells you something lasting about a person or a pet they know, save it with `remember_about`.']
+      : []),
     '',
     'Before answering a topic-scoped request, follow the topic rules (`persona`) returned by',
     '`search_knowledge` or `describe_topic`.',
@@ -152,6 +156,7 @@ export function renderInstructions(ctx: ServerContext): string {
 const OPAQUE_ARGS = new Set([
   'content', 'body', 'text', 'watch_note', 'thesis',
   'query', 'title', 'persona', 'routes_when', 'note', 'entry_condition', 'people',
+  'fact', 'name',
 ]);
 function argSummary(args: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};

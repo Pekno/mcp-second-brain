@@ -285,6 +285,9 @@ the repo.
    `veille-link` (dry run: read `proposals.md` under `STATE_DIR/veille-link-dry/`), then `veille-link-apply`
    (within 7 days). A topic search then also returns those reels, and persona-review can add a rule to cite
    them. With `MEMORY_SEARCH` on, the next nightly reconcile re-indexes every note once to pick up `domain`.
+   Likewise for profiles (one note per person or pet in the `people` topic): `people-ingest` (dry run:
+   read `proposals.md` under `STATE_DIR/people-ingest-dry/`, facts per profile plus people who lack a
+   profile), then `people-ingest-apply` (within 7 days), which writes the facts through `remember_about`.
 
 7. **More veille sources** (optional): set `YOUTUBE_PLAYLIST` (a public or unlisted playlist you save
    videos and shorts into) and/or `GITHUB_STARS_USER` (the account whose starred repositories to

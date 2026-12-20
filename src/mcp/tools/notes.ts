@@ -3,6 +3,7 @@ import type { ServerContext } from '../../brain/context.js';
 import type { ToolDef, ToolFactory } from './types.js';
 import { ok, guard } from './types.js';
 import * as core from '../../brain/core.js';
+import { PEOPLE_TOPIC, rememberAbout as rememberAbout_ } from '../../brain/people.js';
 
 export const getNote: ToolFactory = (ctx: ServerContext): ToolDef => ({
   name: 'get_note',
@@ -163,6 +164,47 @@ export const scanVault: ToolFactory = (ctx: ServerContext): ToolDef => ({
     ),
 });
 
+export const rememberAbout: ToolFactory = (ctx: ServerContext): ToolDef => ({
+  name: 'remember_about',
+  available: !ctx.scope || ctx.store.hasTopic(PEOPLE_TOPIC),
+  config: {
+    title: 'Remember about a person or pet',
+    description:
+      'Save one lasting fact about a person or a pet in their profile: one `type: profile` note per name in the ' +
+      "`people` topic's folder, a short header and a dated list under `## Facts`. The server stamps " +
+      'the date and the line format and keeps the list in date order; asked twice, the same fact is ' +
+      'written once. `name` is the profile title or one of its aliases (accents and case ignored; ' +
+      "aliases live in the profile's `aliases` frontmatter, edited with `update_note`). A name with no " +
+      'profile is refused unless `create: true` (then `kind` person|pet tags it). `source` links the ' +
+      'note the fact comes from; a fact read in a high-sensitivity note stays in that note.',
+    inputSchema: {
+      name: z.string().min(1).max(80).describe("The person's or pet's name, or one of their aliases"),
+      fact: z.string().min(1).max(500).describe('One lasting fact, one sentence'),
+      date: z
+        .string()
+        .regex(/^\d{4}-\d{2}-\d{2}$/)
+        .optional()
+        .describe('YYYY-MM-DD, when the fact was true or learned; default today'),
+      source: z.string().optional().describe('Vault path of the note the fact comes from'),
+      create: z.boolean().default(false).describe('Must be true to create a profile for a name that has none'),
+      kind: z.enum(['person', 'pet']).default('person').describe('Used only when a profile is created'),
+    },
+  },
+  handler: (args) =>
+    guard(async () =>
+      ok(
+        await rememberAbout_(ctx, {
+          name: String(args.name),
+          fact: String(args.fact),
+          date: args.date !== undefined ? String(args.date) : undefined,
+          source: args.source !== undefined ? String(args.source) : undefined,
+          create: args.create === true,
+          kind: args.kind === 'pet' ? 'pet' : 'person',
+        }),
+      ),
+    ),
+});
+
 /** All note-related tool factories. */
 export const noteTools: ToolFactory[] = [
   getNote,
@@ -172,5 +214,6 @@ export const noteTools: ToolFactory[] = [
   updateNote,
   appendToNote,
   moveNote,
+  rememberAbout,
 ];
 
