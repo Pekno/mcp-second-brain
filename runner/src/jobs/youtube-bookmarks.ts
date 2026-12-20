@@ -65,7 +65,7 @@ export function youtubeBookmarksJob(
         log.warn('captions unreadable, trying whisper', { id, error: unread });
       }
     }
-    // shortcut: a long video is transcribed in one go inside its run (about its own length of NAS CPU); cut the audio in parts kept across runs if one video takes a NAS hours or restarts keep losing it.
+    // shortcut: a long video is transcribed inside one run (whisper reads it five minutes at a time, nothing is kept between runs); save each piece's text and resume from it if one video takes a NAS an hour or restarts keep losing it.
     if (video.duration && (video.duration <= WHISPER_MAX_SECONDS || unread)) {
       // Best effort: the audio is what YouTube refuses first (bot checks, restricted videos), and a
       // video that lists no captions and can never be heard must still be imported, not retried forever.

@@ -40,6 +40,8 @@ COPY package.json ./
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
 COPY helpers ./helpers
+# The whisper helper checks itself on the architecture being built: its libraries load, its audio cuts are exact.
+RUN /opt/venv/bin/python helpers/whisper_transcribe.py --self-test
 COPY prompts ./prompts
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
