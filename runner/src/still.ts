@@ -1,9 +1,6 @@
-import { execFile } from 'node:child_process';
 import path from 'node:path';
-import { promisify } from 'node:util';
+import { toolExec } from './exec.js';
 import type { Exec } from './transcribe.js';
-
-const execFileP = promisify(execFile);
 
 /**
  * One ffmpeg run. execFile's own message is the command line plus stderr, and an ffmpeg that crashes
@@ -22,7 +19,7 @@ async function ffmpeg(args: string[], exec: Exec): Promise<void> {
 }
 
 /** A video's length in seconds, from ffprobe; undefined on any probe trouble. */
-export async function videoSeconds(videoFile: string, exec: Exec = execFileP): Promise<number | undefined> {
+export async function videoSeconds(videoFile: string, exec: Exec = toolExec): Promise<number | undefined> {
   try {
     const { stdout } = await exec(
       'ffprobe',
@@ -41,7 +38,7 @@ export async function videoSeconds(videoFile: string, exec: Exec = execFileP): P
  * frame / title card. Duration comes from ffprobe; any probe trouble falls back to 1 s. Throws when
  * ffmpeg fails: callers decide that a missing still must never fail a reel.
  */
-export async function cutStill(videoFile: string, outFile: string, exec: Exec = execFileP): Promise<void> {
+export async function cutStill(videoFile: string, outFile: string, exec: Exec = toolExec): Promise<void> {
   const seconds = await videoSeconds(videoFile, exec);
   const at = seconds ? seconds / 3 : 1;
   await ffmpeg(['-ss', at.toFixed(2), '-i', videoFile, '-vf', 'scale=480:-2', '-frames:v', '1', '-q:v', '4', outFile], exec);
@@ -64,7 +61,7 @@ const FRAME_SCALE = "scale='min(1280,iw)':'min(1280,ih)':force_original_aspect_r
  * slice of the video, so never the black first frame; a video of unknown length gives one frame
  * at 1 s. Throws when ffmpeg fails.
  */
-export async function cutFrames(videoFile: string, dir: string, exec: Exec = execFileP): Promise<string[]> {
+export async function cutFrames(videoFile: string, dir: string, exec: Exec = toolExec): Promise<string[]> {
   const seconds = await videoSeconds(videoFile, exec);
   const count = seconds ? Math.min(FRAMES_MAX, Math.ceil(seconds / FRAME_EVERY_SECONDS)) : 1;
   const names: string[] = [];
@@ -94,6 +91,6 @@ const FLATTEN =
  * Transparency becomes white, the page a README picture is drawn for; of an animation, a frame
  * typical of its start, not the often empty first one. Throws when ffmpeg fails.
  */
-export async function pictureStill(inFile: string, outFile: string, exec: Exec = execFileP): Promise<void> {
+export async function pictureStill(inFile: string, outFile: string, exec: Exec = toolExec): Promise<void> {
   await ffmpeg(['-i', inFile, '-filter_complex', FLATTEN, '-frames:v', '1', '-q:v', '4', outFile], exec);
 }

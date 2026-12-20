@@ -24,7 +24,6 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
     "description": "Read a single vault note by path. Returns parsed frontmatter and body.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
-      "additionalProperties": false,
       "properties": {
         "outline": {
           "description": "Headings+sizes, no body",
@@ -51,7 +50,6 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
     "description": "List notes in a topic's Obsidian folder.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
-      "additionalProperties": false,
       "properties": {
         "topic": {
           "description": "Topic slug",
@@ -70,7 +68,6 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
     "description": "Enumerate vault notes for reorganization. Omit \`folder\` to scan the unsorted inbox; pass a folder (or "" for the whole vault) to widen. Read-only. The reorg loop: scan_vault (or search_knowledge) to find candidates, then tag_resource (add a topic's tags) or move_note (re-file into its folder) on each. Set \`include_frontmatter\` to spot orphans (empty/stale \`domain\`).",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
-      "additionalProperties": false,
       "properties": {
         "folder": {
           "description": "Subtree to scan; default = the inbox folder, "" = whole vault",
@@ -84,6 +81,7 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
         "limit": {
           "description": "Cap the result count",
           "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
           "type": "integer",
         },
       },
@@ -96,7 +94,6 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
     "description": "Create a note in a topic's folder. The server injects conventions frontmatter (domain, type, status, created, agent-generated, tags). extra_frontmatter may set valid_until, review_by (on the agenda), supersedes/superseded_by.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
-      "additionalProperties": false,
       "properties": {
         "body": {
           "description": "Markdown body (no frontmatter — the server adds it)",
@@ -104,6 +101,9 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
         },
         "extra_frontmatter": {
           "additionalProperties": {},
+          "propertyNames": {
+            "type": "string",
+          },
           "type": "object",
         },
         "tags": {
@@ -148,13 +148,15 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
     "description": "Replace a note body and/or patch its frontmatter. Rejects writes whose domain slug is not a known topic.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
-      "additionalProperties": false,
       "properties": {
         "body": {
           "type": "string",
         },
         "frontmatter_patch": {
           "additionalProperties": {},
+          "propertyNames": {
+            "type": "string",
+          },
           "type": "object",
         },
         "path": {
@@ -173,7 +175,6 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
     "description": "Append markdown content to the end of an existing note.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
-      "additionalProperties": false,
       "properties": {
         "content": {
           "type": "string",
@@ -195,7 +196,6 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
     "description": "Move a note into a topic's folder and update its \`domain\` frontmatter. Moving an existing file requires \`confirm: true\`.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
-      "additionalProperties": false,
       "properties": {
         "confirm": {
           "default": false,
@@ -223,7 +223,6 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
     "description": "List all topics: slug, label, full routing hint (routes_when), effective sensitivity and source ids. Use describe_topic for persona and source routes.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
-      "additionalProperties": false,
       "properties": {},
       "type": "object",
     },
@@ -234,7 +233,6 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
     "description": "Return a single topic record by slug.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
-      "additionalProperties": false,
       "properties": {
         "slug": {
           "type": "string",
@@ -252,7 +250,6 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
     "description": "Register a topic: inserts the row and ensures the topic tags across every tag-write adapter. The topic's Obsidian folder is created lazily by the first note written into it (no placeholder note is scaffolded). The canonical \`tags\` are auto-projected as the search filter on tag-write sources (e.g. Paperless gets \`sources.paperless.tags = tags\`); only pass an explicit \`sources.paperless.tags\` to override — do NOT set it to the slug. Call \`list_tags\` first and REUSE existing tag names so the topic routes to documents that are already tagged. Draft the \`persona\` (max 1200 chars): 3 to 8 short rules that change behaviour in this topic, plus pointers to guide notes — if omitted, a template is used. After creating, use \`scan_vault\` and \`search_knowledge\` to find existing notes that belong here, then \`tag_resource\` (add the topic tags) or \`move_note\` (re-file into the folder) to reclassify them. For a sub-topic, use a slug-path like \`projects/side-app\` (the parent must already exist): it nests under the parent folder, inherits the parent persona stacked above its own, and inherits \`high\` sensitivity from any ancestor.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
-      "additionalProperties": false,
       "properties": {
         "icon": {
           "description": "The icon that best depicts this topic in the UI. Its colour is assigned automatically: a main topic gets its own, a sub-topic a variant of its parent's",
@@ -331,6 +328,9 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
         },
         "sources": {
           "additionalProperties": {},
+          "propertyNames": {
+            "type": "string",
+          },
           "type": "object",
         },
         "tags": {
@@ -355,7 +355,6 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
     "description": "Patch an existing topic (label, routes_when, sensitivity, sources, persona, tags, icon). Replacing an existing \`persona\` (max 1200 chars) requires \`confirm: true\`; the old text is kept in history. To LINK a source to this topic, set its \`sources\` slice — do NOT create a note for it. GitHub repos: \`sources: { github: { repos: ["owner/repo", ...] } }\`. Paperless: \`sources: { paperless: { tags: [...], doc_types: [...], correspondents: [...] } }\`. Obsidian folder: \`sources: { obsidian: { folder: "Path/To/Folder" } }\`. \`sources\` replaces the whole map, so include slices you want to keep. Each slice is validated against the adapter (an unconfigured adapter is rejected).",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
-      "additionalProperties": false,
       "properties": {
         "confirm": {
           "default": false,
@@ -438,6 +437,9 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
         },
         "sources": {
           "additionalProperties": {},
+          "propertyNames": {
+            "type": "string",
+          },
           "type": "object",
         },
         "tags": {
@@ -460,7 +462,6 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
     "description": "Delete a topic: remove its taxonomy row and move every note in its folder back to the vault root (clearing each \`domain\` so they become re-fileable orphans; a name collision at the root is skipped, never overwritten). The emptied folder disappears on its own. Requires \`confirm: true\`. Refuses if the topic has sub-topics — delete those first (orphaning a sub-topic from a \`high\`-sensitivity parent would silently drop its protection). Tags are left in place.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
-      "additionalProperties": false,
       "properties": {
         "confirm": {
           "default": false,
@@ -483,7 +484,6 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
     "description": "The headline tool. Resolves a topic (or infers it) to its sources, fans out to the vault, Paperless, GitHub and Google Calendar (events from a year back to a year ahead) in parallel, and returns ranked, cited hits. A down source degrades gracefully; \`routed_to\` shows what was queried. Searching a parent topic also sweeps its sub-topics (e.g. \`projects\` includes \`projects/side-app\`); each is still sensitivity-gated.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
-      "additionalProperties": false,
       "properties": {
         "limit": {
           "default": 15,
@@ -511,7 +511,6 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
     "description": "Full-text search over Paperless documents with optional tag/type/correspondent filters.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
-      "additionalProperties": false,
       "properties": {
         "correspondent": {
           "type": "string",
@@ -544,9 +543,10 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
     "description": "Fetch a Paperless document: metadata, OCR text, and a download URL.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
-      "additionalProperties": false,
       "properties": {
         "id": {
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
           "type": "integer",
         },
       },
@@ -562,7 +562,6 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
     "description": "Find photos by recognized people, place, date, and/or natural-language (CLIP) query. People are matched by name via face recognition (e.g. \`people:["Alex"]\` → the person tagged Alex); \`matched_people\` reports who resolved. Facial recognition is humans-only — for a pet or object, pass a \`query\` describing it (e.g. read its note first, then query its description). Hits carry timestamp + location in \`meta\`; the \`uri\` opens the photo in Immich.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
-      "additionalProperties": false,
       "properties": {
         "city": {
           "type": "string",
@@ -605,7 +604,6 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
     "description": "Fetch one Immich photo: metadata (timestamp, location, recognized people, description) plus the thumbnail rendered inline as an image, and a \`viewUrl\` to open the full photo in Immich. Set \`include_image:false\` to skip the inline image (metadata only) and save tokens.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
-      "additionalProperties": false,
       "properties": {
         "id": {
           "type": "string",
@@ -628,7 +626,6 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
     "description": "Surface resources related to a note, document, or photo via each source's NATIVE relationships: the vault by [[wikilinks]] + backlinks + shared tags, Paperless by shared correspondent / document type / tags, Immich by shared recognized person / place / day. GitHub (any source with no relationship signal) returns nothing. Honors the high-sensitivity gate and redacts secrets. Also returns the anchor \`tags\`, so you can glue across sources by passing them to search_documents / search_knowledge.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
-      "additionalProperties": false,
       "properties": {
         "limit": {
           "default": 20,
@@ -658,7 +655,6 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
     "description": "List the tags that already exist in each tag-write source (e.g. Paperless). Call this BEFORE create_topic/update_topic and REUSE these exact names for the topic \`tags\` and \`sources.*.tags\` — inventing a new name (a slug, a translation) routes to documents that were never tagged with it.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
-      "additionalProperties": false,
       "properties": {},
       "type": "object",
     },
@@ -669,7 +665,6 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
     "description": "Attach a topic's tags to a resource (tag-write tier: create + additively attach tags, never remove). \`source\` selects the platform — "obsidian" (ref = vault note path) or "paperless" (ref = document id). Omit \`tags\` to use the topic's canonical tags. High-sensitivity topics cannot tag external sources.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
-      "additionalProperties": false,
       "properties": {
         "ref": {
           "description": "Vault note path (obsidian) or document id (paperless)",
@@ -705,7 +700,6 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
     "description": "Deadlines, reminders and appointments across every time-aware source: vault notes (frontmatter \`due:\` / \`remind:\`, unchecked \`- [ ] text 📅 YYYY-MM-DD\` task lines), GitHub open milestones and Google Calendar events. Returns overdue / due_today / upcoming within \`days\`, each item citing its source (note path or URL). Pass \`topic\` to narrow to one topic and its sub-topics. Use \`create_reminder\` to add one and \`complete_task\` to close one.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
-      "additionalProperties": false,
       "properties": {
         "days": {
           "default": 7,
@@ -728,7 +722,6 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
     "description": "Create a dated reminder or appointment. Pass \`note_path\` to attach it to an existing note as a task line in the vault (\`- [ ] text 📅 date\`) — the reminder inherits that note's context. Add \`appointment: true\` when that item is an appointment (a visit, a meeting) rather than a to-do: the event is created in the Google Calendar routed by the note's own topic (\`domain\`) and the note keeps one dated line linking to it (\`- 📅 date text ([rendez-vous](url))\`); it stays a task line when no calendar may take it (none routed, or a \`high\` note). To link a note to an event that already exists, append that same line with \`append_to_note\`, taking the \`uri\` from \`get_agenda\` or \`search_knowledge\`. Without \`note_path\`, pass \`topic\`: a standalone item is an appointment (e.g. a dentist visit), created in Google Calendar when the topic routes one, otherwise as a reminder note with \`due:\` frontmatter in the topic's folder; the result says where it landed (\`source\` for a calendar event, \`path\` for a vault note). Add \`time\` (HH:MM) for an individual push notification at that moment on the day itself (vault reminders), on top of the morning digest; a calendar event is one hour long and Google notifies it.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
-      "additionalProperties": false,
       "properties": {
         "appointment": {
           "description": "With \`note_path\`: create a calendar event and link it from the note, instead of a task line",
@@ -770,7 +763,6 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
     "description": "Close a reminder. With \`text\`: finds the single unchecked task line containing it (disambiguate with \`date\`) and checks its box — nothing else in the note changes. Without \`text\`: sets \`status: done\` on the note, retiring its \`due:\`/\`remind:\` frontmatter reminders from the agenda.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
-      "additionalProperties": false,
       "properties": {
         "date": {
           "description": "Disambiguates when several tasks share the text",
@@ -798,7 +790,6 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
     "description": "The structured read: accounts (envelopes) with value/P&L, positions (quantity, PRU, latest quote, account, watchlist flag), value history, and the raw ledger rows WITH their ids (edit_transaction targets a row by id). Prefer it over search_knowledge for exact numbers. Its \`conventions\` field explains the ledger rules.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
-      "additionalProperties": false,
       "properties": {},
       "type": "object",
     },
@@ -809,7 +800,6 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
     "description": "Resolve an ISIN to candidate listings (read-only). Call it before upsert_instrument and pass the chosen \`symbol\` as \`yahoo_symbol\`. An empty result means no source carries it. See get_portfolio \`conventions\`.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
-      "additionalProperties": false,
       "properties": {
         "isin": {
           "description": "ISIN to resolve, e.g. IE00B4L5Y983",
@@ -829,7 +819,6 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
     "description": "Append buy/sell rows to the brain-runner investment ledger. Pass top-level fields for one row, or \`transactions: [...]\` for a whole statement (all-or-nothing). Additive only; fix mistakes with edit_transaction. Call get_portfolio first; its \`conventions\` field explains the ledger.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
-      "additionalProperties": false,
       "properties": {
         "at": {
           "description": "Trade date, YYYY-MM-DD",
@@ -869,31 +858,46 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
         "transactions": {
           "description": "Batch of rows — use INSTEAD of the top-level fields, e.g. every operation on a statement",
           "items": {
-            "additionalProperties": false,
             "properties": {
               "at": {
-                "$ref": "#/properties/at",
+                "description": "Trade date, YYYY-MM-DD",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string",
               },
               "fees": {
-                "$ref": "#/properties/fees",
+                "default": 0,
+                "minimum": 0,
+                "type": "number",
               },
               "internal": {
-                "$ref": "#/properties/internal",
+                "description": "true = no money crossed the envelope (fee taken in units, reinvested coupon, arbitrage leg). Omitted: false on a new row, unchanged on an edit",
+                "type": "boolean",
               },
               "note": {
-                "$ref": "#/properties/note",
+                "default": "",
+                "description": "Free-form context, e.g. "DCA July"",
+                "type": "string",
               },
               "quantity": {
-                "$ref": "#/properties/quantity",
+                "exclusiveMinimum": 0,
+                "type": "number",
               },
               "side": {
-                "$ref": "#/properties/side",
+                "enum": [
+                  "buy",
+                  "sell",
+                ],
+                "type": "string",
               },
               "ticker": {
-                "$ref": "#/properties/ticker",
+                "description": "Instrument ticker as registered (e.g. PSP5) — add it with upsert_instrument first",
+                "minLength": 1,
+                "type": "string",
               },
               "unit_price": {
-                "$ref": "#/properties/unit_price",
+                "description": "Price per unit actually paid/received",
+                "minimum": 0,
+                "type": "number",
               },
             },
             "required": [
@@ -922,7 +926,6 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
     "description": "Rewrite an existing ledger row in place (all fields, not a patch — only \`internal\` keeps its value when omitted). Requires \`confirm: true\`. Row ids come from get_portfolio \`transactions\`.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
-      "additionalProperties": false,
       "properties": {
         "at": {
           "description": "Trade date, YYYY-MM-DD",
@@ -942,6 +945,7 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
         "id": {
           "description": "Ledger row id to rewrite",
           "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
           "type": "integer",
         },
         "internal": {
@@ -992,7 +996,6 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
     "description": "Register or update an instrument by ticker (partial update: omitted fields keep their value; \`name\` required only when creating; ledger rows untouched). \`watch: true\` = watchlist-only. \`account\` must already exist (upsert_account). \`watch_note\` replaces wholesale: resend it whole. Call get_portfolio first; its \`conventions\` field explains the ledger.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
-      "additionalProperties": false,
       "properties": {
         "account": {
           "description": "Owning account id (see get_portfolio.accounts) — must already exist",
@@ -1026,7 +1029,6 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
           "type": "boolean",
         },
         "watch_note": {
-          "additionalProperties": false,
           "description": "Watchlist memory for a \`watch: true\` line. Replaces the stored note wholesale — resend it whole, do not send only your change",
           "properties": {
             "confidence": {
@@ -1056,7 +1058,6 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
             "log": {
               "description": "Dated one-liners, newest last — resend the existing ones plus yours (oldest are dropped past 50)",
               "items": {
-                "additionalProperties": false,
                 "properties": {
                   "date": {
                     "type": "string",
@@ -1105,7 +1106,6 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
     "description": "Create or update an investment envelope (PEA, CTO, AV, PER…) by \`id\`; instruments and ledger rows are untouched. No apports field: net invested is derived from the ledger. \`managed: true\` = gestion pilotée. Call get_portfolio first; its \`conventions\` field explains the ledger.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
-      "additionalProperties": false,
       "properties": {
         "currency": {
           "default": "EUR",

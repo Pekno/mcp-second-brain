@@ -51,7 +51,7 @@ export const createNote: ToolFactory = (ctx: ServerContext): ToolDef => ({
       body: z.string().describe('Markdown body (no frontmatter — the server adds it)'),
       type: z.enum(['note', 'reference', 'idea', 'log', 'meta', 'reel', 'report', 'lesson']).optional(),
       tags: z.array(z.string()).optional(),
-      extra_frontmatter: z.record(z.unknown()).optional(),
+      extra_frontmatter: z.record(z.string(), z.unknown()).optional(),
     },
   },
   handler: (args) =>
@@ -79,7 +79,7 @@ export const updateNote: ToolFactory = (ctx: ServerContext): ToolDef => ({
     inputSchema: {
       path: z.string(),
       body: z.string().optional(),
-      frontmatter_patch: z.record(z.unknown()).optional(),
+      frontmatter_patch: z.record(z.string(), z.unknown()).optional(),
     },
   },
   handler: (args) =>

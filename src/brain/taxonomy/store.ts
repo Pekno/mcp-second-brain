@@ -195,6 +195,17 @@ export class TopicStore {
   }
 
   /**
+   * A scoped (managed) connection never reshapes the taxonomy: a topic's routes and sensitivity are
+   * what bound that connection, so letting it write them would let it widen its own scope
+   * (invariant #6). Label, routes_when, persona, tags and icon stay editable.
+   */
+  private refuseScoped(action: string): void {
+    if (this.scope) {
+      throw Object.assign(new Error(`${action} is not available to a topic-scoped connection`), { code: 'scope_blocked' });
+    }
+  }
+
+  /**
    * A view of this store restricted to `roots` and their descendants — out-of-scope topics behave
    * as if they don't exist, for reads AND writes. Sensitivity/persona lineage stays full-store
    * (`lineageOf` reads raw), so a scoped child of a `high` ancestor is still `high` (invariant #3).
@@ -355,25 +366,21 @@ export class TopicStore {
 
   /** Insert a topic. `now` is injected for testability (no clock in the store). */
   createTopic(input: CreateTopicInput, now: string): Topic {
+    this.refuseScoped('Creating a topic');
     checkPersona(input.persona);
     checkIcon(input.icon);
-    if (!this.visible(input.slug)) {
-      throw new Error(`Topic '${input.slug}' is outside this connection's topic scope`);
-    }
     const sources = input.sources ?? {};
     this.validateSources(sources);
     if (this.hasTopic(input.slug)) {
       throw new Error(`Topic '${input.slug}' already exists`);
     }
     // A sub-topic (slug with a parent path) may only be created under an existing parent — no orphans,
-    // so the sensitivity/persona lineage is always complete. Raw lookup: a scoped connection may
-    // create its allowed root under an existing out-of-scope parent.
+    // so the sensitivity/persona lineage is always complete.
     const parent = parentSlug(input.slug);
     if (parent && !this.getTopicRaw(parent)) {
       throw new Error(`Cannot create sub-topic '${input.slug}': parent topic '${parent}' does not exist`);
     }
-    // A main topic gets the least-used colour slot, counted over the whole store (a scoped view must not
-    // hand out a colour an out-of-scope topic already wears). Sub-topics inherit theirs: see topicColor.
+    // A main topic gets the least-used colour slot. Sub-topics inherit theirs: see topicColor.
     const used = (this.db.prepare('SELECT color FROM topics WHERE color IS NOT NULL').all() as { color: string }[]).map((r) => r.color);
     this.db
       .prepare(
@@ -399,6 +406,11 @@ export class TopicStore {
   updateTopic(slug: string, patch: UpdateTopicPatch, now: string): Topic {
     const existing = this.getTopic(slug);
     if (!existing) throw new Error(`Topic '${slug}' not found`);
+    // Key order counts as a change here: a scoped caller re-sends the stored map as it read it, or omits it.
+    const reroutes = patch.sources !== undefined && JSON.stringify(patch.sources) !== JSON.stringify(existing.sources);
+    if (reroutes || (patch.sensitivity !== undefined && patch.sensitivity !== existing.sensitivity)) {
+      this.refuseScoped("Changing a topic's sources or sensitivity");
+    }
     const sources = patch.sources ?? existing.sources;
     if (patch.sources) this.validateSources(patch.sources);
     checkPersona(patch.persona);
@@ -434,6 +446,7 @@ export class TopicStore {
 
   deleteTopic(slug: string): void {
     if (!this.visible(slug)) throw new Error(`Topic '${slug}' not found`);
+    this.refuseScoped('Deleting a topic');
     // ponytail: deletes only descendants of `slug` are NOT touched — fine today because the only
     // caller is scaffold rollback (a just-inserted leaf). If a delete_topic TOOL is ever added it
     // MUST refuse-or-cascade on a topic with descendants: orphaning a child whose deleted ancestor

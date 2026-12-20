@@ -1,4 +1,4 @@
-import { Agent, fetch as undiciFetch } from 'undici';
+import { type Agent, fetch as undiciFetch } from 'undici';
 import { z } from 'zod';
 import {
   type KnowledgeHit,
@@ -24,6 +24,7 @@ import { hybridSearch } from '../memory/search.js';
 import { isSafeVaultPath } from '../security.js';
 import { redact } from '../gates.js';
 import { tagMatches } from '../tags.js';
+import { vaultAgent } from '../vault-tls.js';
 
 const SIMILAR_MAX = 5;
 /** Notes that may hold an agenda item, for the plugin's JsonLogic search: a dated field or a 📅 anywhere.
@@ -100,6 +101,8 @@ export interface ObsidianAdapterOptions {
   embedder?: Embedder;
   /** Vault prefix that is never surfaced (config VAULT_PRIVATE_PREFIX). */
   privatePrefix?: string;
+  /** SHA-256 fingerprint the vault's certificate must have (config OBSIDIAN_CERT_SHA256); unset = any certificate. */
+  certSha256?: string;
 }
 
 interface SimpleSearchMatch {
@@ -136,8 +139,8 @@ export class ObsidianAdapter
     this.baseUrl = opts.baseUrl.replace(/\/+$/, '');
     this.apiKey = opts.apiKey;
     this.now = opts.now ?? (() => new Date().toISOString());
-    if (opts.allowSelfSigned ?? this.baseUrl.startsWith('https://')) {
-      this.dispatcher = new Agent({ connect: { rejectUnauthorized: false } });
+    if (opts.certSha256 || (opts.allowSelfSigned ?? this.baseUrl.startsWith('https://'))) {
+      this.dispatcher = vaultAgent(opts.certSha256);
     }
     this.fetchImpl =
       opts.fetchImpl ??

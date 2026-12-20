@@ -2,12 +2,10 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
-import { execFile, spawn } from 'node:child_process';
-import { promisify } from 'node:util';
+import { spawn } from 'node:child_process';
 import type { RunnerConfig } from './config.js';
+import { toolEnv, toolExec } from './exec.js';
 import { log } from './log.js';
-
-const execFileP = promisify(execFile);
 
 /**
  * Local, free transcription: ffmpeg extracts 16 kHz mono PCM, then whisper transcribes it through
@@ -31,7 +29,7 @@ const runWhisper: Whisper = (cfg, wav, onProgress) =>
     const child = spawn(
       cfg.PYTHON_BIN,
       [path.resolve('helpers/whisper_transcribe.py'), wav, '--model', cfg.WHISPER_MODEL, '--models', cfg.MODELS_DIR, '--threads', String(threads)],
-      { stdio: ['ignore', 'pipe', 'pipe'] },
+      { stdio: ['ignore', 'pipe', 'pipe'], env: toolEnv() },
     );
     let text: string | undefined;
     let stderr = '';
@@ -69,7 +67,7 @@ function oneAtATime<T>(fn: () => Promise<T>): Promise<T> {
 export type Exec = (file: string, args: string[], opts: { timeout: number }) => Promise<{ stdout: string }>;
 
 /** Some reels are video-only (silent clip, or music stripped by Instagram). */
-export async function hasAudioStream(videoPath: string, exec: Exec = execFileP): Promise<boolean> {
+export async function hasAudioStream(videoPath: string, exec: Exec = toolExec): Promise<boolean> {
   const { stdout } = await exec(
     'ffprobe',
     ['-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=index', '-of', 'csv=p=0', videoPath],
@@ -86,7 +84,7 @@ export async function transcribeVideo(
   videoPath: string,
   workDir: string,
   cfg: Cfg,
-  exec: Exec = execFileP,
+  exec: Exec = toolExec,
   whisper: Whisper = runWhisper,
 ): Promise<string> {
   // ffmpeg exits non-zero on a video-only file, which would leave the reel failing every cycle.

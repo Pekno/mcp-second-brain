@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { PaperlessAdapter } from '../src/brain/adapters/paperless.js';
-import { GitHubAdapter } from '../src/brain/adapters/github.js';
+import { GitHubAdapter, githubRouteSchema } from '../src/brain/adapters/github.js';
 import { ImmichAdapter } from '../src/brain/adapters/immich.js';
 import { isRelatable, isSearchable, isTaggable } from '../src/brain/adapters/types.js';
 import type { FetchLike } from '../src/brain/adapters/obsidian.js';
@@ -308,6 +308,14 @@ describe('ImmichAdapter', () => {
 });
 
 describe('GitHubAdapter', () => {
+  it('a route refuses a repo that is not a plain name or owner/name (it is put into API paths)', () => {
+    const ok = (repo: string) => githubRouteSchema.safeParse({ repos: [repo] }).success;
+    for (const repo of ['proj', 'me/proj', 'My-Org/my.repo_2', '.github']) expect(ok(repo), repo).toBe(true);
+    for (const repo of ['../../user', 'me/..', './proj', 'me/proj/issues', 'me/proj?x=1', 'me/proj#a', 'me proj', '%2e%2e/x', '']) {
+      expect(ok(repo), repo).toBe(false);
+    }
+  });
+
   it('returns a README hit and code-search hits with bearer auth', async () => {
     const readme = Buffer.from('# My Project\nDeals scraper.').toString('base64');
     const { fetchImpl, calls } = spy((rec) => {

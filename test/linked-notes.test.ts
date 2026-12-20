@@ -56,7 +56,7 @@ describe('searchKnowledge hands the topic and the high-topic folders to the vaul
     const vault: Searchable = {
       id: 'obsidian',
       external: false,
-      routeSchema: z.record(z.unknown()),
+      routeSchema: z.record(z.string(), z.unknown()),
       async healthcheck() {
         return { ok: true };
       },

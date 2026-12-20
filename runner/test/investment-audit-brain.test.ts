@@ -3,11 +3,23 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-// The Claude run is replaced by one that writes the day's report, like the real agent does.
+// The two Claude runs are replaced by ones that write what the real agents do: the collector its
+// facts file, the analyst the day's report. Each run records what it could see.
+const runs: Array<{ prompt: string; tools?: string; allowedTools?: string; mcp?: string; cwd: string; files: Record<string, string> }> = [];
 vi.mock('../src/claude.js', async (original) => ({
   ...(await original<typeof import('../src/claude.js')>()),
-  runClaude: vi.fn(async (_p: string, _c: unknown, _a: unknown, _t: unknown, opts: { cwd: string }) => {
-    await fs.writeFile(path.join(opts.cwd, 'reports', '2026-07-16.md'), '# Audit\n\n## 1. Resume executif\n\nRAS.\n');
+  runClaude: vi.fn(async (prompt: string, _c: unknown, _a: unknown, _t: unknown, opts: { cwd: string; tools?: string; allowedTools?: string; mcpConfigPath?: string }) => {
+    const files: Record<string, string> = {};
+    for (const f of (await fs.readdir(opts.cwd, { recursive: true })) as string[]) {
+      const full = path.join(opts.cwd, f);
+      if ((await fs.stat(full)).isFile()) files[f.replace(/\\/g, '/')] = await fs.readFile(full, 'utf8');
+    }
+    runs.push({ prompt, tools: opts.tools, allowedTools: opts.allowedTools, mcp: opts.mcpConfigPath, cwd: opts.cwd, files });
+    if (opts.tools?.includes('WebSearch')) {
+      await fs.writeFile(path.join(opts.cwd, 'facts', '2026-07-16.json'), JSON.stringify({ date: '2026-07-16', news: [{ title: 'a headline', link: 'https://news.example/a' }] }));
+    } else {
+      await fs.writeFile(path.join(opts.cwd, 'reports', '2026-07-16.md'), '# Audit\n\n## 1. Resume executif\n\nRAS.\n');
+    }
     return '';
   }),
 }));
@@ -18,7 +30,10 @@ import { ClaudeAuth } from '../src/claude.js';
 import { RunnerDb } from '../src/db.js';
 import type { VaultClient } from '../src/vault.js';
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  runs.length = 0;
+});
 
 /** A brain whose create_note answers per `create`; records every tool call. */
 async function run(create: { ok: true } | { code: string; message: string }, failUpdate = false) {
@@ -50,6 +65,31 @@ async function run(create: { ok: true } | { code: string; message: string }, fai
   const job = investmentAuditJob(cfg, {} as VaultClient, new ClaudeAuth(cfg.STATE_DIR), db, fetchImpl);
   return { job, calls };
 }
+
+describe('investment-audit: the run that reads the web never holds the portfolio', () => {
+  it('collects first in a folder with only the brief, then analyses with the facts and no web tool', async () => {
+    const { job } = await run({ ok: true });
+    await job.run();
+    expect(runs).toHaveLength(2);
+    const [collect, analysis] = runs as [(typeof runs)[0], (typeof runs)[0]];
+
+    // Run 1: the web, a folder of its own, no brain tool, and nothing in it but the brief.
+    expect(collect.tools).toBe('Read,Write,Glob,WebSearch,WebFetch');
+    expect(collect.mcp).toBeUndefined();
+    expect(collect.allowedTools).not.toMatch(/mcp__/);
+    expect(Object.keys(collect.files)).toEqual(['brief.json']);
+    const brief = JSON.parse(collect.files['brief.json']!) as { instruments: Array<Record<string, unknown>> };
+    expect(brief.instruments.map((i) => i.ticker)).toEqual(['PSP5']);
+    expect(collect.prompt).toContain('Date du jour : 2026-07-16');
+
+    // Run 2: the portfolio and the collected facts, and no way out.
+    expect(analysis.tools).toBe('Read,Write,Glob');
+    expect(analysis.allowedTools).toBe('Read,Write,Glob,mcp__brain__lookup_instrument,mcp__brain__upsert_instrument');
+    expect(analysis.cwd).toBe(path.dirname(collect.cwd));
+    expect(JSON.parse(analysis.files['portfolio.json']!).positions[0]).toMatchObject({ ticker: 'PSP5', quantite: 1, pru: 10 });
+    expect(JSON.parse(analysis.files['data/2026-07-16.json']!).news[0].title).toBe('a headline');
+  });
+});
 
 describe('investment-audit report through the brain', () => {
   it('creates the report note with create_note', async () => {

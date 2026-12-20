@@ -1,25 +1,27 @@
-import { Agent } from 'undici';
+import { vaultAgent } from './shared/vault-tls.js';
 
 /**
  * Minimal Obsidian Local REST API client — the runner's only write path into the vault.
- * Same posture as the server's Obsidian adapter: bearer key, and an undici Agent with
- * rejectUnauthorized:false because the plugin serves a self-signed cert on its HTTPS port.
+ * Same posture as the server's Obsidian adapter: bearer key, and an undici Agent that does not
+ * verify the chain because the plugin serves a self-signed cert on its HTTPS port; with a pin
+ * (OBSIDIAN_CERT_SHA256) only that certificate is accepted (`vaultAgent`).
  * Binary uploads ride the plugin's express.raw catch-all body parser (1 GB cap) —
  * any non-text content type is written byte-for-byte.
  */
 
 export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
-const insecureTlsAgent = new Agent({ connect: { rejectUnauthorized: false } });
-
-const defaultFetch: FetchLike = (url, init) =>
-  fetch(url, { ...init, dispatcher: insecureTlsAgent } as unknown as RequestInit);
+/** The default client: `fetch` through the vault's agent, pinned to `certSha256` when given. */
+export function vaultFetch(certSha256?: string): FetchLike {
+  const dispatcher = vaultAgent(certSha256);
+  return (url, init) => fetch(url, { ...init, dispatcher } as unknown as RequestInit);
+}
 
 export class VaultClient {
   constructor(
     private readonly baseUrl: string,
     private readonly apiKey: string,
-    private readonly fetchImpl: FetchLike = defaultFetch,
+    private readonly fetchImpl: FetchLike = vaultFetch(),
   ) {}
 
   private url(vaultPath: string, trailingSlash = false): string {

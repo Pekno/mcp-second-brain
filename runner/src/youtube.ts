@@ -1,7 +1,6 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { z } from 'zod';
 import type { RunnerConfig } from './config.js';
+import { toolExec } from './exec.js';
 import { log } from './log.js';
 import type { Exec } from './transcribe.js';
 
@@ -12,9 +11,8 @@ import type { Exec } from './transcribe.js';
  * 2026.12.12.
  */
 
-const execFileP = promisify(execFile);
 /** A video's JSON lists every caption track in ~150 languages: well past execFile's 1 MB default. */
-const run: Exec = (file, args, opts) => execFileP(file, args, { ...opts, maxBuffer: 64 * 1024 * 1024, encoding: 'utf8' });
+const run: Exec = (file, args, opts) => toolExec(file, args, { ...opts, maxBuffer: 64 * 1024 * 1024 });
 
 /** `--js-runtimes node`: yt-dlp needs a JavaScript runtime for YouTube and only looks for deno by default. */
 const JS = ['--js-runtimes', 'node'];
@@ -62,7 +60,7 @@ export async function listPlaylist(cfg: Cfg, playlist: string, exec: Exec = run)
   }
 }
 
-const tracks = z.record(z.array(z.object({ ext: z.string().optional(), url: z.string().optional() }))).nullish();
+const tracks = z.record(z.string(), z.array(z.object({ ext: z.string().optional(), url: z.string().optional() }))).nullish();
 const VideoSchema = z.object({
   title: z.string().nullish(),
   description: z.string().nullish(),

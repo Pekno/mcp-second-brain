@@ -60,6 +60,28 @@ describe('oauth token verifier', () => {
     expect(await verifier.verify('not-a-jwt')).toBeNull();
   });
 
+  it('refuses a token that never expires', async () => {
+    const { privateKey, jwks } = await localKeys();
+    const verifier = createVerifier({ issuer: ISSUER }, { jwks });
+    expect(await verifier.verify(await sign(privateKey).sign(privateKey))).toBeNull();
+  });
+
+  it('with an allowed-subjects list, only a listed sub verifies', async () => {
+    const { privateKey, jwks } = await localKeys();
+    const tokenFor = (sub?: string) => {
+      const jwt = sign(privateKey).setExpirationTime('1h');
+      return (sub ? jwt.setSubject(sub) : jwt).sign(privateKey);
+    };
+    const locked = createVerifier({ issuer: ISSUER, allowedSubjects: ['owner', 'runner-client'] }, { jwks });
+    expect(await locked.verify(await tokenFor('owner'))).toMatchObject({ sub: 'owner' });
+    expect(await locked.verify(await tokenFor('runner-client'))).not.toBeNull();
+    expect(await locked.verify(await tokenFor('stranger'))).toBeNull();
+    expect(await locked.verify(await tokenFor())).toBeNull(); // no sub at all
+    // Unset or empty = the IdP alone decides, as before.
+    const open = createVerifier({ issuer: ISSUER, allowedSubjects: [] }, { jwks });
+    expect(await open.verify(await tokenFor('stranger'))).not.toBeNull();
+  });
+
   it('enforces audience only when configured', async () => {
     const { privateKey, jwks } = await localKeys();
     const tokenForOtherAud = () =>

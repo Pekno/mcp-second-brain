@@ -58,15 +58,19 @@ export async function serveAsset(webDist: string, rawName: string, res: ServerRe
 }
 
 /**
- * Headers for the app shell (index.html). The CSP is report-only for now (browser console, no report endpoint).
+ * Headers for the app shell (index.html). The CSP is enforced: a script, style or request the app does
+ * not serve itself is blocked by the browser, so injected markup cannot run or send data out.
  * Everything is `'self'` but one frame: YouTube's no-cookie player, which the Veille screen loads when play is pressed.
+ * The one hash in `style-src` is that of an EMPTY <style> tag: the page transition (motion's `popLayout`) adds one and
+ * fills it through script, which the policy does not govern. A <style> tag that carries any text stays blocked.
  */
+const EMPTY_STYLE_TAG = "'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU='";
 export const APP_CSP =
-  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self'; " +
+  `default-src 'self'; script-src 'self'; style-src 'self' ${EMPTY_STYLE_TAG}; img-src 'self' data: blob:; media-src 'self'; ` +
   "font-src 'self'; connect-src 'self'; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; " +
   "frame-ancestors 'none'; form-action 'self'";
 export const APP_HEADERS = {
-  'Content-Security-Policy-Report-Only': APP_CSP,
+  'Content-Security-Policy': APP_CSP,
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'same-origin',
 };

@@ -41,6 +41,16 @@ describe('loadConfig', () => {
     );
   });
 
+  it('refuses an http issuer, except a loopback address', () => {
+    const issuer = (OAUTH_ISSUER: string) => () =>
+      loadConfig({ OAUTH_ISSUER, OAUTH_RESOURCE: 'https://brain.example.com/mcp' } as NodeJS.ProcessEnv);
+    expect(issuer('http://auth.example.com')).toThrow(/https/);
+    expect(issuer('http://localhost.evil.example')).toThrow(/https/);
+    expect(issuer('http://127.0.0.1:4000')).not.toThrow();
+    expect(issuer('http://localhost:4000/realms/x')).not.toThrow();
+    expect(issuer('https://auth.example.com')).not.toThrow();
+  });
+
   it('requires OAUTH_RESOURCE when OAUTH_ISSUER is set', () => {
     expect(() =>
       loadConfig({

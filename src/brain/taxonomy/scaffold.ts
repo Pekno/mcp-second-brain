@@ -2,6 +2,7 @@ import { hintVaultWrite } from '../memory/sync.js';
 import type { ServerContext } from '../context.js';
 import { serializeNote } from '../conventions.js';
 import { normalizeVaultPath } from '../security.js';
+import { BrainError } from '../gates.js';
 import { isSearchable, isTaggable } from '../adapters/types.js';
 import { normalizeTag } from '../tags.js';
 import { log } from '../logging.js';
@@ -116,6 +117,8 @@ export interface UnscaffoldResult {
  * Callers (the tool) must already have refused a topic with descendants (see store.deleteTopic).
  */
 export async function unscaffoldTopic(ctx: ServerContext, topic: Topic): Promise<UnscaffoldResult> {
+  // Before any vault move: the store refuses the row delete too, but only after the notes have gone to the root.
+  if (ctx.scope) throw new BrainError('scope_blocked', 'Deleting a topic is not available to a topic-scoped connection');
   const warnings: string[] = [];
   const movedToRoot: string[] = [];
 

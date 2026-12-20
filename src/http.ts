@@ -30,6 +30,22 @@ import { join } from 'node:path';
  */
 
 const MAX_BODY_BYTES = 4 * 1024 * 1024; // 4 MiB guard on request bodies
+// A validator builds one issue per bad array item, and two million items fit in one body (660 MB of
+// heap for a single request, measured), so the items of a request are counted before it is validated.
+const MAX_ARRAY_ITEMS = 10_000;
+
+/** Whether a parsed JSON body holds more array items, across every depth, than a tool call ever needs. */
+export function tooManyArrayItems(body: unknown): boolean {
+  let items = 0;
+  const stack = [body]; // a loop, not recursion: a body can nest deeper than the call stack
+  while (stack.length > 0) {
+    const value = stack.pop();
+    if (typeof value !== 'object' || value === null) continue;
+    if (Array.isArray(value) && (items += value.length) > MAX_ARRAY_ITEMS) return true;
+    for (const child of Object.values(value)) stack.push(child); // no spread: an object can hold more keys than a call takes arguments
+  }
+  return false;
+}
 
 /** Resolved auth gate, assembled once at startup from config. */
 interface HttpAuth {
@@ -82,30 +98,31 @@ async function verifyBearer(
 }
 
 /**
- * Managed-connection scope for a verified token. A `topic_scope` claim wins: absent = fall through,
- * a string is parsed as scope roots, any other shape is fail-safe — an empty view, never full
- * access. Otherwise the token's own OAuth `scope` decides, and it decides everything: bare
- * `mcp:access` is the global grant (unscoped), each `mcp:access:<root>` grants that topic subtree
- * (several union), and a token carrying NEITHER gets an empty view — no scope, no access. WHICH
- * client may hold which scope is the IdP's call (Pocket ID: permissions on the Brain MCP API
- * resource, granted per client), never a map in this server's env.
+ * Managed-connection scope for a verified token. The token's own OAuth `scope` decides the grant,
+ * and it decides everything: bare `mcp:access` is the global grant (unscoped), each
+ * `mcp:access:<root>` grants that topic subtree (several union), and a token carrying NEITHER gets
+ * an empty view — no scope, no access (so an ID token, which has no `scope`, reaches nothing). A
+ * `topic_scope` claim only NARROWS that grant, never grants by itself: a string keeps the roots
+ * at-or-under a granted one, any other shape is fail-safe — an empty view. WHICH client may hold
+ * which scope is the IdP's call (Pocket ID: permissions on the Brain MCP API resource, granted per
+ * client), never a map in this server's env.
  */
 function tokenScopeRoots(payload: JWTPayload): string[] | undefined {
-  const claim = payload['topic_scope'];
-  if (claim !== undefined) {
-    return typeof claim === 'string' ? parseScopeRoots(claim) : [];
-  }
   const scope = payload['scope'];
   const values = typeof scope === 'string' ? scope.split(/\s+/) : [];
-  if (values.includes(ACCESS_SCOPE)) return undefined;
-  return [
-    ...new Set(
-      values
-        .filter((s) => s.startsWith(`${ACCESS_SCOPE}:`))
-        .map((s) => s.slice(ACCESS_SCOPE.length + 1))
-        .filter(Boolean),
-    ),
-  ];
+  const granted = values.includes(ACCESS_SCOPE)
+    ? undefined
+    : [
+        ...new Set(
+          values
+            .filter((s) => s.startsWith(`${ACCESS_SCOPE}:`))
+            .map((s) => s.slice(ACCESS_SCOPE.length + 1))
+            .filter(Boolean),
+        ),
+      ];
+  const claim = payload['topic_scope'];
+  if (claim === undefined) return granted;
+  return typeof claim === 'string' ? narrowScope(granted, claim) : [];
 }
 
 /**
@@ -349,6 +366,10 @@ async function handle(
     sendJson(res, 400, { error: 'invalid JSON body' });
     return;
   }
+  if (tooManyArrayItems(body)) {
+    sendJson(res, 413, { error: 'too many array items in the request' });
+    return;
+  }
 
   // Fresh transport + server per request (stateless transports are single-use).
   const transport = new StreamableHTTPServerTransport({
@@ -384,6 +405,9 @@ function buildAuth(ctx: ServerContext): HttpAuth {
       audience: (config.OAUTH_AUDIENCE ?? config.OAUTH_RESOURCE)
         .split(',')
         .map((a) => a.trim())
+        .filter(Boolean),
+      allowedSubjects: config.OAUTH_ALLOWED_SUBS?.split(',')
+        .map((s) => s.trim())
         .filter(Boolean),
     });
     auth.resourceMetadata = {

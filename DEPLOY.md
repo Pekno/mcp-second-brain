@@ -217,6 +217,8 @@ OAUTH_RESOURCE=https://brain.<your-domain>/mcp   # this server's public https UR
 OBSIDIAN_API_URL=http://<host>:27123             # your Obsidian's Local REST API
 OBSIDIAN_API_KEY=<key from the plugin>           # the key shown in the plugin's settings
 # OAUTH_AUDIENCE=<client id(s)>                    # token aud; brain-web signs the browser in as the first client id
+# OAUTH_ALLOWED_SUBS=<sub>,<sub>                   # the only accounts let in (token `sub`); unset = every account the provider signs in
+# OBSIDIAN_CERT_SHA256=<fingerprint>               # pin the vault's self-signed certificate when OBSIDIAN_API_URL is https
 # RUNNER_URL=http://brain-runner:8766              # runner adapter (and brain-web's /ui/runner; compose defaults it; empty = off)
 # BRAIN_WEB_IMAGE=ghcr.io/<owner>/second-brain-web:latest     # the browser UI image
 # BRAIN_MCP_IMAGE=ghcr.io/<owner>/second-brain-mcp:latest   # override if your namespace differs

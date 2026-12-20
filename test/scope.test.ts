@@ -16,6 +16,8 @@ import { getNote } from '../src/mcp/tools/notes.js';
 import { searchDocumentsTool, getDocumentTool, getRelatedTool } from '../src/mcp/tools/search.js';
 import { tagResourceTool } from '../src/mcp/tools/resources.js';
 import { createReminder } from '../src/mcp/tools/agenda.js';
+import { createTopic, updateTopic, deleteTopic } from '../src/mcp/tools/topics.js';
+import type { ToolFactory } from '../src/mcp/tools/types.js';
 import type {
   KnowledgeHit,
   NoteContent,
@@ -158,18 +160,27 @@ describe('scoped TopicStore', () => {
     expect(persona).toContain('Work persona.');
   });
 
-  it('contains writes: create outside the scope refused, inside allowed', () => {
-    const scoped = seeded().scoped(['projects/work']);
-    expect(() => scoped.createTopic({ slug: 'personal/x', label: 'X' }, NOW)).toThrow(/scope/);
-    expect(() => scoped.createTopic({ slug: 'other', label: 'O' }, NOW)).toThrow(/scope/);
-    expect(scoped.createTopic({ slug: 'projects/work/y', label: 'Y' }, NOW).slug).toBe('projects/work/y');
-  });
-
-  it('can create its allowed root under an existing out-of-scope parent', () => {
-    const store = new TopicStore(':memory:', new AdapterRegistry());
-    store.createTopic({ slug: 'projects', label: 'Projects' }, NOW);
-    const scoped = store.scoped(['projects/work']);
-    expect(scoped.createTopic({ slug: 'projects/work', label: 'Work' }, NOW).slug).toBe('projects/work');
+  it('never reshapes the taxonomy: no create, no delete, no route or sensitivity change (invariant #6)', () => {
+    const base = seeded();
+    const scoped = base.scoped(['projects/work']);
+    const codeOf = (fn: () => unknown): unknown => {
+      try {
+        fn();
+      } catch (e) {
+        return (e as { code?: string }).code;
+      }
+      return 'no error';
+    };
+    expect(codeOf(() => scoped.createTopic({ slug: 'projects/work/y', label: 'Y' }, NOW))).toBe('scope_blocked');
+    expect(codeOf(() => scoped.createTopic({ slug: 'other', label: 'O' }, NOW))).toBe('scope_blocked');
+    expect(codeOf(() => scoped.updateTopic('projects/work', { sources: { obsidian: {} } }, NOW))).toBe('scope_blocked');
+    expect(codeOf(() => scoped.updateTopic('projects/work', { sensitivity: 'high' }, NOW))).toBe('scope_blocked');
+    expect(codeOf(() => scoped.deleteTopic('projects/work/x'))).toBe('scope_blocked');
+    expect(base.getTopic('projects/work/y')).toBeUndefined();
+    expect(base.getTopic('projects/work/x')).toBeDefined();
+    // What does not bound the connection stays editable, and re-sending the stored values is not a change.
+    const edited = scoped.updateTopic('projects/work', { label: 'Work 2', persona: 'New rules.', sources: {}, sensitivity: 'normal' }, NOW);
+    expect(edited).toMatchObject({ label: 'Work 2', persona: 'New rules.', sources: {}, sensitivity: 'normal' });
   });
 
   it('update/delete of out-of-scope topics behave as "not found"', () => {
@@ -266,6 +277,27 @@ describe('tool containment on a scoped connection', () => {
     expect(okRes.structuredContent).toMatchObject({ id: 10, tags: ['work'] });
   });
 
+  it('the topic tools cannot widen the scope: routes, sensitivity, create and delete are refused', async () => {
+    const { ctx, store, vault } = buildCtx();
+    const scoped = scopeContext(ctx, ['work']);
+    const code = async (tool: ToolFactory, args: Record<string, unknown>) => (await tool(scoped).handler(args)).structuredContent?.['code'];
+
+    // The escape this closes: a folderless vault route made the whole vault "in scope".
+    expect(await code(updateTopic, { slug: 'work', sources: { obsidian: {}, paperless: {} } })).toBe('scope_blocked');
+    expect(await code(updateTopic, { slug: 'work', sensitivity: 'high' })).toBe('scope_blocked');
+    expect(await code(createTopic, { slug: 'work/x', label: 'X', icon: 'folder', sources: { obsidian: { folder: 'Personal' } } })).toBe('scope_blocked');
+    vault.walk = async () => {
+      throw new Error('the vault was walked');
+    };
+    expect(await code(deleteTopic, { slug: 'work', confirm: true })).toBe('scope_blocked');
+
+    expect(store.getTopic('work')?.sources).toEqual({ obsidian: { folder: 'Work' }, paperless: { tags: ['work'] } });
+    expect(store.getTopic('work/x')).toBeUndefined();
+    expect((await getNote(scopeContext(ctx, ['work'])).handler({ path: 'Personal/secret.md' })).structuredContent).toMatchObject({ code: 'scope_blocked' });
+    // A persona edit, the one topic write a scoped client (the runner's persona review) makes, still works.
+    expect((await updateTopic(scoped).handler({ slug: 'work', persona: 'Short rules.' })).isError).toBeUndefined();
+  });
+
   it('vault tools refuse paths outside the in-scope topic folders', async () => {
     const { ctx } = buildCtx();
     const tool = getNote(scopeContext(ctx, ['work']));
@@ -330,6 +362,22 @@ describe('tool containment on a scoped connection', () => {
     expect(scoped.items.map((i) => i.uri)).toEqual(['Work/a.md']);
     const unscoped = await collectAgenda(ctx, '2026-06-13', 7);
     expect(unscoped.items).toHaveLength(3);
+  });
+
+  it('agenda: an entry outside the in-scope folders needs a readable linked note, never one under a high topic', async () => {
+    const { ctx, store, vault } = buildCtx();
+    store.createTopic({ slug: 'finance', label: 'Finance', sensitivity: 'high', sources: { obsidian: { folder: 'Finance' } } }, NOW);
+    const entry = (uri: string): AgendaEntry => ({ title: uri, text: 'do it', kind: 'task', date: '2026-06-14', uri, domain: ['work'] });
+    vault.entries = [entry('Work/a.md'), entry('Veille/linked.md'), entry('Finance/tax.md'), entry('Veille/trashed.md')];
+    // Every one of these notes names `work` in its domain; only where it sits and its state differ.
+    vault.readNote = async (path) => ({
+      path,
+      frontmatter: { domain: ['work'], ...(path === 'Veille/trashed.md' && { trashed_at: '2026-06-01' }) },
+      body: '',
+    });
+    const scoped = await collectAgenda(scopeContext(ctx, ['work']), '2026-06-13', 7);
+    expect(scoped.items.map((i) => i.uri)).toEqual(['Veille/linked.md', 'Work/a.md']);
+    expect((await collectAgenda(ctx, '2026-06-13', 7)).items).toHaveLength(4);
   });
 
   it('create_reminder: an out-of-scope topic is unknown_topic and the calendar is never called', async () => {

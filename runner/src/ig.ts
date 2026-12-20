@@ -1,12 +1,10 @@
 import path from 'node:path';
 import readline from 'node:readline';
-import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { promisify } from 'node:util';
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { z } from 'zod';
+import { toolEnv, toolExec } from './exec.js';
 import { log } from './log.js';
 import type { RunnerConfig } from './config.js';
-
-const execFileP = promisify(execFile);
 
 /**
  * TS side of the Python seam. helpers/ig_fetch.py owns Instagram (instagrapi); this module
@@ -46,7 +44,7 @@ export async function fetchReels(
 ): Promise<Reel[]> {
   let stdout: string;
   try {
-    ({ stdout } = await execFileP(
+    ({ stdout } = await toolExec(
       cfg.PYTHON_BIN,
       [
         helperPath(), 'fetch',
@@ -56,7 +54,7 @@ export async function fetchReels(
         '--max', String(cfg.SCAN_AMOUNT),
         '--max-pages', String(cfg.SCAN_MAX_PAGES),
       ],
-      { timeout: 45 * 60_000, maxBuffer: 10 * 1024 * 1024, encoding: 'utf8' },
+      { timeout: 45 * 60_000, maxBuffer: 10 * 1024 * 1024 },
     ));
   } catch (e) {
     throw new Error(describeHelperFailure(e as Parameters<typeof describeHelperFailure>[0]));
@@ -67,9 +65,8 @@ export async function fetchReels(
 /** One reel's caption, asked of Instagram by its code: what a re-import needs and the vault does not keep. */
 export async function reelCaption(cfg: Pick<RunnerConfig, 'PYTHON_BIN' | 'STATE_DIR'>, code: string): Promise<string> {
   try {
-    const { stdout } = await execFileP(cfg.PYTHON_BIN, [helperPath(), 'info', '--state', igStateDir(cfg), '--code', code], {
+    const { stdout } = await toolExec(cfg.PYTHON_BIN, [helperPath(), 'info', '--state', igStateDir(cfg), '--code', code], {
       timeout: 2 * 60_000,
-      encoding: 'utf8',
     });
     return z.object({ caption: z.string() }).parse(JSON.parse(stdout)).caption;
   } catch (e) {
@@ -82,9 +79,8 @@ export async function checkSession(
   cfg: Pick<RunnerConfig, 'PYTHON_BIN' | 'STATE_DIR'>,
 ): Promise<{ ok: boolean; username?: string }> {
   try {
-    const { stdout } = await execFileP(cfg.PYTHON_BIN, [helperPath(), 'check', '--state', igStateDir(cfg)], {
+    const { stdout } = await toolExec(cfg.PYTHON_BIN, [helperPath(), 'check', '--state', igStateDir(cfg)], {
       timeout: 60_000,
-      encoding: 'utf8',
     });
     return JSON.parse(stdout) as { ok: boolean; username?: string };
   } catch {
@@ -114,6 +110,7 @@ export class IgLoginSession {
     if (this.child) this.abort();
     const child = spawn(this.cfg.PYTHON_BIN, [helperPath(), 'login', '--state', igStateDir(this.cfg)], {
       stdio: ['pipe', 'pipe', 'pipe'],
+      env: toolEnv(),
     });
     this.child = child;
     child.stderr.on('data', (d: Buffer) =>

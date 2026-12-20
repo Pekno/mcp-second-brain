@@ -86,7 +86,7 @@ export const createTopic: ToolFactory = (ctx: ServerContext): ToolDef => ({
       label: z.string(),
       routes_when: z.string().optional(),
       sensitivity: z.enum(['normal', 'high']).optional(),
-      sources: z.record(z.unknown()).optional(),
+      sources: z.record(z.string(), z.unknown()).optional(),
       persona: z
         .string()
         .max(PERSONA_MAX)
@@ -135,7 +135,7 @@ export const updateTopic: ToolFactory = (ctx: ServerContext): ToolDef => ({
       label: z.string().optional(),
       routes_when: z.string().optional(),
       sensitivity: z.enum(['normal', 'high']).optional(),
-      sources: z.record(z.unknown()).optional(),
+      sources: z.record(z.string(), z.unknown()).optional(),
       persona: z.string().max(PERSONA_MAX).optional().describe('Replace the topic rules'),
       tags: z.array(z.string()).optional().describe('Replace the topic canonical tags'),
       icon: z.enum(TOPIC_ICONS).optional().describe('Replace the topic icon'),

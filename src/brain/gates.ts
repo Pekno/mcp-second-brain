@@ -60,3 +60,23 @@ export function externalBlocked(
 export function redact(text: string): string {
   return scanForSecrets(text).clean;
 }
+
+/**
+ * Invariant #2 for structured data (a note's frontmatter): every scalar at any depth is redacted,
+ * and also scanned as the `key: value` line it is in the note, so `api_key: abc123` is caught the
+ * way it would be in a body.
+ */
+export function redactDeep<T>(value: T, key = ''): T {
+  if (typeof value === 'string' || typeof value === 'number') {
+    const clean = redact(String(value));
+    const line = `${key}: ${clean}`;
+    const scanned = redact(line);
+    if (scanned === line) return (clean === String(value) ? value : clean) as T;
+    return (scanned.startsWith(`${key}: `) ? scanned.slice(key.length + 2) : scanned) as T;
+  }
+  if (Array.isArray(value)) return value.map((v) => redactDeep(v, key)) as T;
+  if (value && typeof value === 'object' && !(value instanceof Date)) {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, redactDeep(v, k)])) as T;
+  }
+  return value;
+}

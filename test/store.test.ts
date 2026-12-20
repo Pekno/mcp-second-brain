@@ -118,8 +118,7 @@ describe('TopicStore — icon & colour', () => {
     expect(store.getTopic('finance')!.color).toBe('orange');
     expect(store.getTopic('projects/a')!.color).toBeNull();
     expect(store.topicColor('projects/a/deep')).toBe('cyan');
-    // A scoped view still counts colours worn outside its scope.
-    store.scoped(['house']).createTopic({ slug: 'house', label: 'House' }, 'now');
+    store.createTopic({ slug: 'house', label: 'House' }, 'now');
     expect(store.getTopic('house')!.color).toBe('violet');
     store.close();
   });

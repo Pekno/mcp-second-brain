@@ -2,7 +2,12 @@ import { z } from 'zod';
 
 // Same env names as the brain where the meaning is the same, so moving the keys is a copy.
 const schema = z.object({
-  OAUTH_ISSUER: z.string().url(), // IdP issuer — authorize/token endpoints come from its discovery document
+  // IdP issuer — authorize/token endpoints come from its discovery document. https only (the sign-in and
+  // the tokens go through it), except a loopback address for local development and tests.
+  OAUTH_ISSUER: z
+    .string()
+    .url()
+    .refine((u) => /^https:\/\/|^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(u), 'OAUTH_ISSUER must be an https URL'),
   OAUTH_RESOURCE: z.string().url(), // the brain's canonical https URL (…/mcp): RFC 8707 resource + the public origin of /ui
   OAUTH_AUDIENCE: z.string().optional(), // comma list; the client-id entries are the clients the browser may sign in as (first = default)
   OAUTH_JWKS_URI: z.string().url().optional(), // override discovery's jwks_uri

@@ -33,6 +33,12 @@ export interface OAuthSettings {
    * unset (or an empty list) at this layer, audience is not enforced.
    */
   audience?: string | string[];
+  /**
+   * If set (OAUTH_ALLOWED_SUBS), only tokens whose `sub` is listed verify: a second lock behind the
+   * IdP, so a client or a sign-up opened there by mistake still reaches nothing here. Unset = every
+   * subject the IdP issues a token to for this audience.
+   */
+  allowedSubjects?: string[];
 }
 
 export interface TokenVerifier {
@@ -78,7 +84,12 @@ export function createVerifier(settings: OAuthSettings, deps: VerifierDeps = {})
         const { payload } = await jwtVerify(token, jwks, {
           issuer: settings.issuer,
           ...(hasAud ? { audience: aud } : {}),
+          requiredClaims: ['exp'], // a token that never expires is refused
         });
+        if (settings.allowedSubjects?.length && !settings.allowedSubjects.includes(payload.sub ?? '')) {
+          log.warn('oauth token refused: subject not in OAUTH_ALLOWED_SUBS', { sub: payload.sub });
+          return null;
+        }
         return payload;
       } catch (err) {
         log.debug('oauth token rejected', { error: (err as Error).message });
