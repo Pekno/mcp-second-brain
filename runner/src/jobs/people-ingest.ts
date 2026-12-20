@@ -14,10 +14,11 @@ import { firstJsonObject, itemHash, PROPOSAL_MAX_AGE_DAYS, sourceDate, type Brai
 /**
  * Fills the profiles (one note per person or pet, in the folder of the `people` topic) from notes
  * already in the vault: two manual jobs, like veille-link. The dry run reads THROUGH THE BRAIN, asks
- * Claude (no tools) for dated facts about the known profiles and for people not yet profiled, checks
+ * Claude (no tools) for dated facts about the known profiles and about people not yet profiled, checks
  * every answer in code (quotes are verbatim) and writes proposals to STATE_DIR; the apply never calls
- * Claude, it sends each fact to the brain's `remember_about` (which is idempotent and never creates).
- * `high` topics are never read, so nothing from them reaches Claude.
+ * Claude, it sends each fact to the brain's `remember_about` (idempotent), with `create` for a person
+ * the dry run proposed as a new profile. Someone named with no checked fact gets no profile: they stay
+ * a listed candidate. `high` topics are never read, so nothing from them reaches Claude.
  */
 
 /** Slug of the topic holding the profiles — must match `src/brain/people.ts`. */
@@ -37,10 +38,12 @@ interface Seen { [path: string]: { hash: string; names: string[] } }
 interface Candidates { [key: string]: { name: string; kind: 'person' | 'pet'; notes: { path: string; quote: string }[] } }
 interface Proposal {
   date: string;
-  facts: { profile: string; fact: string; date: string; source: string; quote: string }[];
+  /** `create`: the profile does not exist yet, the apply makes it as that kind. */
+  facts: { profile: string; fact: string; date: string; source: string; quote: string; create?: 'person' | 'pet' }[];
   read: { path: string; hash: string; names: string[] }[];
 }
-interface Pending { path: string; hash: string; date: string; text: string; profiles: Profile[] }
+/** `key`: the text as `keyOf` gives it, for name matching. */
+interface Pending { path: string; hash: string; date: string; text: string; key: string; profiles: Profile[] }
 
 export interface PeopleDeps {
   brain: Brain;
@@ -93,9 +96,18 @@ export async function ingestPeople(deps: PeopleDeps): Promise<JobResult> {
     const refused = new Set<string>();
     let added = 0;
     let already = 0;
+    let created = 0;
     for (const f of stored.facts) {
       try {
-        const r = await brain.call<{ added?: boolean }>('remember_about', { name: f.profile, fact: f.fact, date: f.date, source: f.source });
+        // `create` on every fact of a new profile: the first one makes it, the brain then finds it for the others.
+        const r = await brain.call<{ added?: boolean; created?: boolean }>('remember_about', {
+          name: f.profile,
+          fact: f.fact,
+          date: f.date,
+          source: f.source,
+          ...(f.create && { create: true, kind: f.create }),
+        });
+        if (r.created) created++;
         if (r.added) {
           added++;
           profiles.add(f.profile);
@@ -114,7 +126,7 @@ export async function ingestPeople(deps: PeopleDeps): Promise<JobResult> {
     return {
       ok: true,
       items: added,
-      message: `${added} fact(s) written to ${profiles.size} profile(s), ${already} already there`,
+      message: `${added} fact(s) written to ${profiles.size} profile(s)${created ? ` (${created} new)` : ''}, ${already} already there`,
       ...(warnings.length && { warnings }),
     };
   }
@@ -161,7 +173,7 @@ export async function ingestPeople(deps: PeopleDeps): Promise<JobResult> {
     });
   }
   const rosterTerms = new Set(roster.flatMap(keysOf));
-  /** What a note is recorded as checked against: every name AND alias, so an alias added later sends old notes again. */
+  /** Every profile name AND alias, so an alias added later sends old notes again. */
   const checked = [...rosterTerms];
 
   // Candidates already known: drop those who have a profile now.
@@ -169,6 +181,8 @@ export async function ingestPeople(deps: PeopleDeps): Promise<JobResult> {
   // No prototype: a candidate may be called "constructor".
   const candidates: Candidates = Object.assign(Object.create(null), await loadJson<Candidates>(candFile, {}));
   for (const k of Object.keys(candidates)) if (rosterTerms.has(k)) delete candidates[k];
+  /** What a note is recorded as checked against: the profiles and the people noticed so far. */
+  const known = (): string[] => [...checked, ...Object.keys(candidates)];
 
   // Notes to read.
   const paths = new Set<string>();
@@ -198,13 +212,16 @@ export async function ingestPeople(deps: PeopleDeps): Promise<JobResult> {
       const textKey = keyOf(text);
       const prior = seen[p];
       const fresh = !prior || prior.hash !== hash;
-      // An unchanged note is only looked at for the names and aliases it was never checked against.
-      const hit = roster.filter((r) => mentions(textKey, fresh ? keysOf(r) : keysOf(r).filter((k) => !prior.names.includes(k))));
-      if (!fresh && hit.length === 0) {
-        seen[p] = { hash, names: checked }; // nothing new to look for in an unchanged note
+      // An unchanged note is only looked at for the names it was never checked against: a new profile
+      // or alias, or someone noticed since in another note.
+      const old = fresh ? [] : prior.names;
+      const unchecked = (keys: string[]): string[] => keys.filter((k) => !old.includes(k));
+      const hit = roster.filter((r) => mentions(textKey, unchecked(keysOf(r))));
+      if (!fresh && hit.length === 0 && !mentions(textKey, unchecked(Object.keys(candidates)))) {
+        seen[p] = { hash, names: known() }; // nothing new to look for in an unchanged note
         continue;
       }
-      pending.push({ path: p, hash, date: sourceDate(p, fm) ?? today, text, profiles: hit });
+      pending.push({ path: p, hash, date: sourceDate(p, fm) ?? today, text, key: textKey, profiles: hit });
     } catch (e) {
       warnings.push(`${p}: ${(e as Error).message}`);
     }
@@ -215,6 +232,9 @@ export async function ingestPeople(deps: PeopleDeps): Promise<JobResult> {
   const render = (batch: Pending[], keep: number): string => {
     const shown = new Map<string, Profile>();
     for (const n of batch) for (const p of n.profiles) shown.set(keyOf(p.name), p);
+    // People without a profile whom these notes name: the same person must keep the same name.
+    const all = batch.map((n) => n.key).join('\n');
+    const noticed = Object.entries(candidates).filter(([k]) => mentions(all, [k])).map(([, c]) => c.name);
     return [
       deps.rules!.trim(),
       '',
@@ -223,6 +243,10 @@ export async function ingestPeople(deps: PeopleDeps): Promise<JobResult> {
         [`## ${p.name}${p.aliases.length ? ` (aliases: ${p.aliases.join(', ')})` : ''}`, ...(keep ? p.facts.slice(-keep) : [])].join('\n'),
       ),
       '</profiles>',
+      '',
+      '<noticed>',
+      ...noticed,
+      '</noticed>',
       '',
       '<notes>',
       ...batch.map((n, i) => `<note number=${i + 1} path=${JSON.stringify(n.path)} date=${n.date} profiles=${JSON.stringify(n.profiles.map((p) => p.name))}>\n${n.text}\n</note>`),
@@ -255,24 +279,6 @@ export async function ingestPeople(deps: PeopleDeps): Promise<JobResult> {
     let dropped = 0;
     const perNote = new Map<number, number>();
     const quoted = (n: Pending | undefined, q: string): n is Pending => !!n && q.length >= MIN_QUOTE && q.length <= 300 && !q.includes('\n') && n.text.includes(q);
-    for (const raw of answer.facts) {
-      const f = factSchema.safeParse(raw);
-      const n = f.success ? batch[f.data.note - 1] : undefined;
-      const profile = f.success ? n?.profiles.find((p) => keyOf(p.name) === keyOf(f.data.profile)) : undefined;
-      const fact = f.success ? oneLine(f.data.fact) : '';
-      if (!f.success || !profile || !quoted(n, f.data.quote) || !fact || fact.length > 500 || (perNote.get(f.data.note) ?? 0) >= MAX_FACTS_PER_NOTE) {
-        dropped++;
-        continue;
-      }
-      const link = `([[${noExt(n!.path)}]])`;
-      const dup = profile.facts.some((l) => l.endsWith(` — ${fact} ${link}`)) || proposal.facts.some((x) => x.profile === profile.name && x.fact === fact && x.source === n!.path);
-      if (dup) {
-        dropped++;
-        continue;
-      }
-      perNote.set(f.data.note, (perNote.get(f.data.note) ?? 0) + 1);
-      proposal.facts.push({ profile: profile.name, fact, date: n!.date, source: n!.path, quote: f.data.quote });
-    }
     for (const raw of answer.candidates) {
       const c = candSchema.safeParse(raw);
       const n = c.success ? batch[c.data.note - 1] : undefined;
@@ -286,11 +292,34 @@ export async function ingestPeople(deps: PeopleDeps): Promise<JobResult> {
       const entry = (candidates[k] ??= { name, kind: c.data.kind, notes: [] });
       if (!entry.notes.some((x) => x.path === n!.path)) entry.notes.push({ path: n!.path, quote: entry.notes.length < 3 ? c.data.quote : '' });
     }
+    for (const raw of answer.facts) {
+      const f = factSchema.safeParse(raw);
+      const n = f.success ? batch[f.data.note - 1] : undefined;
+      const k = f.success ? keyOf(f.data.profile) : '';
+      const profile = n?.profiles.find((p) => keyOf(p.name) === k);
+      // No profile yet: someone noticed (in this run or an earlier one) whom this note names.
+      const newcomer = !profile && n && candidates[k] && mentions(n.key, [k]) ? candidates[k] : undefined;
+      const name = profile?.name ?? newcomer?.name;
+      const fact = f.success ? oneLine(f.data.fact) : '';
+      if (!f.success || !name || !quoted(n, f.data.quote) || !fact || fact.length > 500 || (perNote.get(f.data.note) ?? 0) >= MAX_FACTS_PER_NOTE) {
+        dropped++;
+        continue;
+      }
+      const link = `([[${noExt(n!.path)}]])`;
+      const dup = profile?.facts.some((l) => l.endsWith(` — ${fact} ${link}`)) || proposal.facts.some((x) => x.profile === name && x.fact === fact && x.source === n!.path);
+      if (dup) {
+        dropped++;
+        continue;
+      }
+      perNote.set(f.data.note, (perNote.get(f.data.note) ?? 0) + 1);
+      proposal.facts.push({ profile: name, fact, date: n!.date, source: n!.path, quote: f.data.quote, ...(newcomer && { create: newcomer.kind }) });
+    }
     if (dropped) warnings.push(`batch from ${batch[0]!.path}: ${dropped} item(s) dropped by the checks`);
 
+    const names = known(); // this batch's own candidates included: its notes were read with them in mind
     batch.forEach((n, k) => {
-      if (perNote.get(k + 1)) proposal.read.push({ path: n.path, hash: n.hash, names: checked });
-      else seen[n.path] = { hash: n.hash, names: checked };
+      if (perNote.get(k + 1)) proposal.read.push({ path: n.path, hash: n.hash, names });
+      else seen[n.path] = { hash: n.hash, names };
     });
   }
 
@@ -300,16 +329,20 @@ export async function ingestPeople(deps: PeopleDeps): Promise<JobResult> {
 
   const byProfile = new Map<string, Proposal['facts']>();
   for (const f of proposal.facts) byProfile.set(f.profile, [...(byProfile.get(f.profile) ?? []), f]);
-  const cands = Object.values(candidates).sort((a, b) => b.notes.length - a.notes.length || a.name.localeCompare(b.name));
+  // shortcut: a profile deleted after the apply is proposed again when a later note gives a fact about that person, upgrade with an ignore list if that happens.
+  const created = new Set(proposal.facts.filter((f) => f.create).map((f) => keyOf(f.profile)));
+  const cands = Object.values(candidates)
+    .filter((c) => !created.has(keyOf(c.name)))
+    .sort((a, b) => b.notes.length - a.notes.length || a.name.localeCompare(b.name));
   await fs.writeFile(
     path.join(dryDir, 'proposals.md'),
     [
       `<!-- dry run ${today} -->`,
       `${proposal.facts.length} fact(s) for ${byProfile.size} profile(s) from ${batchNotes.length} note(s).`,
       '',
-      ...[...byProfile].flatMap(([name, fs_]) => [`## ${name}`, ...fs_.flatMap((f) => [`- ${f.date} — ${f.fact}`, `  > "${f.quote}" — ${f.source}`]), '']),
+      ...[...byProfile].flatMap(([name, fs_]) => [`## ${name}${fs_[0]?.create ? ` (new profile, ${fs_[0].create})` : ''}`, ...fs_.flatMap((f) => [`- ${f.date} — ${f.fact}`, `  > "${f.quote}" — ${f.source}`]), '']),
       '## Candidates',
-      'A profile is created by asking an agent to call `remember_about` with `create: true`.',
+      'Named in the notes, with no lasting fact found: no profile is created for them. To make one anyway, ask an agent to call `remember_about` with `create: true`.',
       ...cands.map((c) => `- ${c.name} (${c.kind}), ${c.notes.length} note(s): "${c.notes[0]?.quote ?? ''}" — ${c.notes[0]?.path ?? ''}`),
       '',
       `${left} note(s) left for the next run.`,
@@ -321,7 +354,7 @@ export async function ingestPeople(deps: PeopleDeps): Promise<JobResult> {
     ok: true,
     items: proposal.facts.length,
     message:
-      `${proposal.facts.length} fact(s) for ${byProfile.size} profile(s), ${cands.length} candidate(s)${left ? `, ${left} note(s) left for the next run` : ''}` +
+      `${proposal.facts.length} fact(s) for ${byProfile.size} profile(s)${created.size ? ` (${created.size} new)` : ''}, ${cands.length} candidate(s)${left ? `, ${left} note(s) left for the next run` : ''}` +
       (proposal.facts.length ? ` — read ${DRY_DIR}/proposals.md, then run people-ingest-apply` : cands.length ? ` — candidates are listed in ${DRY_DIR}/proposals.md` : ''),
     notes: [`${DRY_DIR}/proposals.md`],
     ...(warnings.length && { warnings }),
@@ -333,8 +366,8 @@ export function peopleIngestJobs(cfg: RunnerConfig, auth: ClaudeAuth, fetchImpl:
   const make = (apply: boolean): Job => ({
     id: apply ? 'people-ingest-apply' : 'people-ingest',
     description: apply
-      ? 'write the proposed facts to the profiles (through the brain) · manual, run the dry run first'
-      : 'dry run: facts about the people and pets of your notes, and who lacks a profile → state volume, nothing written to the brain · manual',
+      ? 'write the proposed facts to the profiles and create the new ones (through the brain) · manual, run the dry run first'
+      : 'dry run: facts about the people and pets of your notes, new profiles included → state volume, nothing written to the brain · manual',
     intervalMinutes: 7 * 24 * 60,
     jitterMinutes: 0,
     manual: true,
