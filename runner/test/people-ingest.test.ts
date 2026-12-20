@@ -345,6 +345,59 @@ describe('people-ingest dry run', () => {
     expect((JSON.parse(await fs.readFile(dry('proposals.json'), 'utf8')) as { date: string }).date).toBe('2026-12-20');
   });
 
+  it('proposes a new profile for someone named with a checked fact; a name alone stays a candidate', async () => {
+    const notes = new Map<string, N>([
+      ['Family/a.md', note('Lola est ma femme. Lola aime le thé.')],
+      ['Family/b.md', note('Rex est un chien.')],
+    ]);
+    const { go, dry, json } = await setup({ notes, people: new Map() }, () => ({
+      candidates: [
+        { note: 1, name: 'Lola', kind: 'person', quote: 'Lola est ma femme.' },
+        { note: 2, name: 'Rex', kind: 'pet', quote: 'Rex est un chien.' },
+      ],
+      facts: [
+        { note: 1, profile: 'lola', fact: 'est la femme de l’auteur', quote: 'Lola est ma femme.' },
+        { note: 2, profile: 'Lola', fact: 'a un chien', quote: 'Rex est un chien.' }, // that note does not name her
+        { note: 1, profile: 'Inconnue', fact: 'aime le thé', quote: 'Lola aime le thé.' }, // neither a profile nor a candidate
+      ],
+    }));
+    const r = await go(false);
+    expect((await json(dry('proposals.json'))).facts).toEqual([
+      { profile: 'Lola', fact: 'est la femme de l’auteur', date: '2026-11-02', source: 'Family/a.md', quote: 'Lola est ma femme.', create: 'person' },
+    ]);
+    expect(r.message).toContain('1 fact(s) for 1 profile(s) (1 new), 1 candidate(s)');
+    expect(r.warnings?.join()).toContain('2 item(s) dropped');
+    const md = await fs.readFile(dry('proposals.md'), 'utf8');
+    expect(md).toContain('## Lola (new profile, person)\n- 2026-11-02 — est la femme de l’auteur');
+    expect(md).toContain('- Rex (pet), 1 note(s)');
+    expect(md).not.toContain('- Lola (person)');
+  });
+
+  it('reads an unchanged note again for someone noticed since, creates the profile at apply, then leaves the note alone', async () => {
+    const notes = new Map<string, N>([['Family/a.md', note('Lola aime le thé.')], ['Family/b.md', note('Rien ici')]]);
+    const people = new Map<string, N>();
+    let reply: unknown = { facts: [], candidates: [] };
+    const s = await setup({ notes, people, remember: () => ({ added: true, created: true }) }, () => reply);
+    await s.go(false); // read with nobody in mind: what a run of the first version left behind
+    await fs.writeFile(s.state('candidates.json'), JSON.stringify({ lola: { name: 'Lola', kind: 'person', notes: [] } }));
+    reply = { candidates: [], facts: [{ note: 1, profile: 'Lola', fact: 'aime le thé', quote: 'Lola aime le thé.' }] };
+    await s.go(false);
+    expect(s.prompts).toHaveLength(2);
+    expect(s.prompts[1]).toContain('<noticed>\nLola\n</noticed>');
+    expect(s.prompts[1]).not.toContain('Rien ici');
+
+    const r = await s.go(true);
+    expect(s.calls.filter((c) => c.name === 'remember_about').map((c) => c.args)).toEqual([
+      { name: 'Lola', fact: 'aime le thé', date: '2026-11-02', source: 'Family/a.md', create: true, kind: 'person' },
+    ]);
+    expect(r.message).toBe('1 fact(s) written to 1 profile(s) (1 new), 0 already there');
+
+    people.set('People/Lola.md', profile([], ['- 2026-11-02 — aime le thé ([[Family/a]])']));
+    await s.go(false);
+    expect(s.prompts).toHaveLength(2); // her notes were read with her in mind: not sent a third time
+    expect(await s.json(s.state('candidates.json'))).toEqual({});
+  });
+
   it('candidates persist across runs and go once the profile exists', async () => {
     const notes = new Map<string, N>([['Family/a.md', note('Rex est un chien.')], ['Family/b.md', note('Rex dort. Paul aussi')]]);
     const people = marie();
