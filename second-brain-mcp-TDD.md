@@ -201,6 +201,7 @@ All inputs validated with zod. All file-mutating tools require the path to resol
 - `update_note({ path, body?, frontmatter_patch? })`
 - `append_to_note({ path, content })`
 - `move_note({ path, topic })` → moves to topic folder, updates `domain`.
+- `remember_about({ name, fact, date?, source?, create?, kind? })` → appends one dated fact (`- YYYY-MM-DD — fact`) under `## Facts` in the person/pet profile in the `people` topic's folder; creates the profile only with `create: true`.
 
 **Taxonomy**
 - `list_topics()` → all rows.

@@ -35,7 +35,7 @@ describe('dry-run viewer routes', () => {
 
   it('lists .md files per allowed folder, newest first; a missing folder is empty', async () => {
     const body = (await (await fetch(`${base}/dry-runs.json`)).json()) as { dirs: Array<{ dir: string; files: Array<{ name: string; size: number }> }> };
-    expect(body.dirs.map((d) => d.dir)).toEqual(['persona-review-dry', 'consolidate-dry', 'veille-link-dry']);
+    expect(body.dirs.map((d) => d.dir)).toEqual(['persona-review-dry', 'consolidate-dry', 'veille-link-dry', 'people-ingest-dry']);
     expect(body.dirs[0]?.files.map((f) => f.name)).toEqual(['new__sub.md', 'old.md']);
     expect(body.dirs[0]?.files[1]?.size).toBe(5);
     expect(body.dirs[2]?.files).toEqual([]);

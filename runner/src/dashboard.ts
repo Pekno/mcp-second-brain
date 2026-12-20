@@ -36,7 +36,7 @@ function claudeState(token: Awaited<ReturnType<ClaudeAuth['load']>>) {
 }
 
 /** The only folders under STATE_DIR the dry-run viewer may read: what the manual dry-run jobs write. */
-const DRY_DIRS = ['persona-review-dry', 'consolidate-dry', 'veille-link-dry'];
+const DRY_DIRS = ['persona-review-dry', 'consolidate-dry', 'veille-link-dry', 'people-ingest-dry'];
 /** Flat file names only: no separator, no leading dot, ends in .md. */
 const DRY_FILE = /^[A-Za-z0-9][A-Za-z0-9 _.\-]{0,200}\.md$/;
 const DRY_MAX_BYTES = 512 * 1024;

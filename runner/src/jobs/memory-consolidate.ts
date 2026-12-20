@@ -122,7 +122,7 @@ interface Item {
 }
 
 const DAY = /^\d{4}-\d{2}-\d{2}/;
-const sourceDate = (p: string, front: Record<string, unknown>): string | undefined => {
+export const sourceDate = (p: string, front: Record<string, unknown>): string | undefined => {
   const c = front.created;
   // Each candidate is checked on its own: a bad `created` falls through to the file name.
   const fromCreated =

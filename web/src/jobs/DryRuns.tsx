@@ -11,6 +11,7 @@ const DIRS: Record<string, string> = {
   'persona-review-dry': 'Revue des personas',
   'consolidate-dry': 'Consolidation de la mémoire',
   'veille-link-dry': 'Liens de veille',
+  'people-ingest-dry': 'Profils des proches',
 };
 export interface DryRef { dir: string; name: string }
 interface DryList { dirs: Array<{ dir: string; files: Array<{ name: string; size: number; mtime: string }> }> }

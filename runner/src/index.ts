@@ -18,6 +18,7 @@ import { quotesJob } from './jobs/quotes.js';
 import { memoryConsolidateJobs } from './jobs/memory-consolidate.js';
 import { personaReviewJobs } from './jobs/persona-review.js';
 import { veilleLinkJobs } from './jobs/veille-link.js';
+import { peopleIngestJobs } from './jobs/people-ingest.js';
 import { veilleReingestJob } from './jobs/veille-reingest.js';
 
 /**
@@ -49,7 +50,7 @@ scheduler.register(reingest);
 if (cfg.BRIEFING_TIME) scheduler.register(dailyBriefingJob(cfg, auth));
 if (cfg.INVEST_TIME) scheduler.register(investmentAuditJob(cfg, vault, auth, db));
 // Memory consolidation (dry run + apply): manual only, and only when the brain is reachable.
-if (hasBrainMcp(cfg)) for (const job of [...memoryConsolidateJobs(cfg, auth), ...personaReviewJobs(cfg, auth), ...veilleLinkJobs(cfg, auth)]) scheduler.register(job);
+if (hasBrainMcp(cfg)) for (const job of [...memoryConsolidateJobs(cfg, auth), ...personaReviewJobs(cfg, auth), ...veilleLinkJobs(cfg, auth), ...peopleIngestJobs(cfg, auth)]) scheduler.register(job);
 // Job #4 is deterministic (no Claude) and self-dormant without instruments — on unless disabled.
 if (cfg.QUOTES_INTERVAL_MINUTES > 0) scheduler.register(quotesJob(cfg, db));
 
