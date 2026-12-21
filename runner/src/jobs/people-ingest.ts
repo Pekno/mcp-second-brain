@@ -18,7 +18,9 @@ import { firstJsonObject, itemHash, PROPOSAL_MAX_AGE_DAYS, sourceDate, type Brai
  * every answer in code (quotes are verbatim) and writes proposals to STATE_DIR; the apply never calls
  * Claude, it sends each fact to the brain's `remember_about` (idempotent), with `create` for a person
  * the dry run proposed as a new profile. Someone named with no checked fact gets no profile: they stay
- * a listed candidate. `high` topics are never read, so nothing from them reaches Claude.
+ * a listed candidate. Who is who is Claude's call, from what is known about each person: the code only
+ * picks whom to show for a note (by name, alias or first name), checks the answer and falls back on the
+ * name when Claude does not say. `high` topics are never read, so nothing from them reaches Claude.
  */
 
 /** Slug of the topic holding the profiles — must match `src/brain/people.ts`. */
@@ -35,7 +37,12 @@ const STATE = 'people-ingest';
 
 interface Profile { name: string; aliases: string[]; facts: string[] }
 interface Seen { [path: string]: { hash: string; names: string[] } }
-interface Candidates { [key: string]: { name: string; kind: 'person' | 'pet'; notes: { path: string; quote: string }[] } }
+/**
+ * Someone the notes name who has no profile. `apart`: Claude judged them a different person from the names
+ * that resemble theirs, so the name alone never merges them.
+ */
+interface Candidate { name: string; kind: 'person' | 'pet'; notes: { path: string; quote: string }[]; apart?: boolean }
+interface Candidates { [key: string]: Candidate }
 interface Proposal {
   date: string;
   /** `create`: the profile does not exist yet, the apply makes it as that kind. */
@@ -56,7 +63,7 @@ export interface PeopleDeps {
 
 const answerSchema = z.object({ facts: z.array(z.unknown()).default([]), candidates: z.array(z.unknown()).default([]) });
 const factSchema = z.object({ note: z.number(), profile: z.string(), fact: z.string(), quote: z.string() });
-const candSchema = z.object({ note: z.number(), name: z.string(), kind: z.enum(['person', 'pet']), quote: z.string() });
+const candSchema = z.object({ note: z.number(), name: z.string(), kind: z.enum(['person', 'pet']), quote: z.string(), same_as: z.string().nullish() });
 
 const daysBetween = (a: string, b: string): number => (Date.parse(b) - Date.parse(a)) / 86_400_000;
 /** Same key as the brain's `nameKey`: accents, case and spacing do not matter. */
@@ -67,6 +74,13 @@ const noExt = (p: string): string => p.replace(/\.md$/, '');
 /** A frontmatter list, or its one-string form (`domain: health` marks a note as surely as `domain: [health]`). */
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v : [v]).filter((x): x is string => typeof x === 'string');
 const keysOf = (p: Profile): string[] => [p.name, ...p.aliases].map(keyOf).filter((k) => [...k].length >= 2);
+/** Name keys plus each one's first word: a note often gives a first name alone ("Léa" for "Léa Martin"). */
+const withFirst = (keys: string[]): string[] => [...new Set(keys.flatMap((k) => [k, k.split(' ')[0]!]))].filter((k) => [...k].length >= 2);
+const termsOf = (p: Profile): string[] => withFirst(keysOf(p));
+/** Two name keys resemble each other when one is the leading words of the other ("lea" and "lea martin"). */
+const same = (a: string, b: string): boolean => a === b || a.startsWith(`${b} `) || b.startsWith(`${a} `);
+/** Who a name is: a profile, or a candidate (by key). */
+type Who = { profile: Profile; cand?: undefined } | { cand: string; profile?: undefined };
 
 /** Whole-word, accent- and case-insensitive: one of the terms (name or alias keys) occurs in the (already normalised) text. */
 function mentions(textKey: string, terms: string[]): boolean {
@@ -172,17 +186,61 @@ export async function ingestPeople(deps: PeopleDeps): Promise<JobResult> {
       facts: (note.body ?? '').split('\n').map((l) => l.trimEnd()).filter((l) => /^- \d{4}-\d{2}-\d{2} — /.test(l)),
     });
   }
-  const rosterTerms = new Set(roster.flatMap(keysOf));
-  /** Every profile name AND alias, so an alias added later sends old notes again. */
-  const checked = [...rosterTerms];
+  /** Every profile name, alias and first name, so one added later sends old notes again. */
+  const rosterTerms = roster.flatMap(termsOf);
 
-  // Candidates already known: drop those who have a profile now.
   const candFile = path.join(stateDir, STATE, 'candidates.json');
   // No prototype: a candidate may be called "constructor".
   const candidates: Candidates = Object.assign(Object.create(null), await loadJson<Candidates>(candFile, {}));
-  for (const k of Object.keys(candidates)) if (rosterTerms.has(k)) delete candidates[k];
+  const proposal: Proposal = { date: today, facts: [], read: [] };
+  /** Names given up during this run (one person under two names): the old key leads to who they are now. */
+  const alias = new Map<string, Who>();
+  /** Makes two candidates one, under `into`'s name; what was proposed for `from` follows. */
+  const fold = (from: string, into: string): void => {
+    const a = candidates[from];
+    const b = candidates[into];
+    if (!a || !b || a === b) return;
+    for (const n of a.notes) if (!b.notes.some((x) => x.path === n.path)) b.notes.push(n);
+    for (const x of proposal.facts) if (x.create && x.profile === a.name) x.profile = b.name;
+    delete candidates[from];
+    alias.set(from, { cand: into });
+  };
+  // What is left of runs that had the name alone to go by, or a profile made by hand since: a candidate whose
+  // name fits a profile, or one fuller candidate, is that person. Never one Claude judged apart: only a
+  // profile under their exact name ends that.
+  for (const k of Object.keys(candidates)) {
+    const apart = candidates[k]!.apart;
+    if (roster.some((r) => keysOf(r).some((x) => (apart ? x === k : same(k, x))))) delete candidates[k];
+  }
+  // Longest first, so a chain folds in one pass; a first name that fits two fuller names is left alone.
+  for (const k of Object.keys(candidates).sort((a, b) => b.length - a.length)) {
+    if (candidates[k]!.apart) continue;
+    const fuller = Object.keys(candidates).filter((x) => x.startsWith(`${k} `) && !candidates[x]!.apart);
+    if (fuller.length === 1) fold(k, fuller[0]!);
+  }
   /** What a note is recorded as checked against: the profiles and the people noticed so far. */
-  const known = (): string[] => [...checked, ...Object.keys(candidates)];
+  const known = (): string[] => [...new Set([...rosterTerms, ...withFirst(Object.keys(candidates))])];
+  /** The profile or candidate that has exactly this name, or had it earlier in this run. */
+  const exact = (k: string): Who | undefined => {
+    const profile = roster.find((r) => keysOf(r).includes(k));
+    if (profile) return { profile };
+    if (candidates[k]) return { cand: k };
+    const now = alias.get(k);
+    return now && (now.profile ? now : exact(now.cand));
+  };
+  /**
+   * Who a name is when Claude did not say: the one known person it fits (the same name, a fuller or a
+   * shorter one), `'several'` when it fits more than one, undefined for someone new.
+   */
+  const who = (k: string): Who | 'several' | undefined => {
+    const found = exact(k);
+    if (found) return found;
+    const near: Who[] = [
+      ...roster.filter((r) => keysOf(r).some((x) => same(k, x))).map((profile) => ({ profile })),
+      ...Object.keys(candidates).filter((x) => same(k, x)).map((cand) => ({ cand })),
+    ];
+    return near.length > 1 ? 'several' : near[0];
+  };
 
   // Notes to read.
   const paths = new Set<string>();
@@ -212,12 +270,12 @@ export async function ingestPeople(deps: PeopleDeps): Promise<JobResult> {
       const textKey = keyOf(text);
       const prior = seen[p];
       const fresh = !prior || prior.hash !== hash;
-      // An unchanged note is only looked at for the names it was never checked against: a new profile
-      // or alias, or someone noticed since in another note.
+      // An unchanged note is only looked at for the names it was never checked against: a new profile,
+      // alias or first name, or someone noticed since in another note.
       const old = fresh ? [] : prior.names;
       const unchecked = (keys: string[]): string[] => keys.filter((k) => !old.includes(k));
-      const hit = roster.filter((r) => mentions(textKey, unchecked(keysOf(r))));
-      if (!fresh && hit.length === 0 && !mentions(textKey, unchecked(Object.keys(candidates)))) {
+      const hit = roster.filter((r) => mentions(textKey, unchecked(termsOf(r))));
+      if (!fresh && hit.length === 0 && !mentions(textKey, unchecked(withFirst(Object.keys(candidates))))) {
         seen[p] = { hash, names: known() }; // nothing new to look for in an unchanged note
         continue;
       }
@@ -232,9 +290,25 @@ export async function ingestPeople(deps: PeopleDeps): Promise<JobResult> {
   const render = (batch: Pending[], keep: number): string => {
     const shown = new Map<string, Profile>();
     for (const n of batch) for (const p of n.profiles) shown.set(keyOf(p.name), p);
-    // People without a profile whom these notes name: the same person must keep the same name.
+    // People without a profile whose name, or first name, these notes use, with what is known about them:
+    // Claude decides from it whether a note speaks of them or of someone else. The facts are those this run
+    // has already proposed (earlier batches), so Claude may skip them; what an earlier, unapplied run found is
+    // never shown, or Claude would skip it too and it would leave the proposal. The quotes are from other notes.
     const all = batch.map((n) => n.key).join('\n');
-    const noticed = Object.entries(candidates).filter(([k]) => mentions(all, [k])).map(([, c]) => c.name);
+    const here = new Set(batch.map((n) => n.path));
+    const noticed = Object.entries(candidates)
+      .filter(([k]) => mentions(all, withFirst([k])))
+      .map(([, c]) =>
+        [
+          `## ${c.name}`,
+          ...(keep
+            ? [
+                ...proposal.facts.filter((x) => x.create && x.profile === c.name).slice(-keep).map((x) => `- ${x.fact}`),
+                ...c.notes.filter((x) => x.quote && !here.has(x.path)).map((x) => `> "${x.quote}"`),
+              ]
+            : []),
+        ].join('\n'),
+      );
     return [
       deps.rules!.trim(),
       '',
@@ -254,7 +328,6 @@ export async function ingestPeople(deps: PeopleDeps): Promise<JobResult> {
     ].join('\n');
   };
 
-  const proposal: Proposal = { date: today, facts: [], read: [] };
   for (let i = 0; i < batchNotes.length; ) {
     const batch: Pending[] = [];
     let size = 0;
@@ -285,20 +358,66 @@ export async function ingestPeople(deps: PeopleDeps): Promise<JobResult> {
       const name = c.success ? oneLine(c.data.name) : '';
       const k = keyOf(name);
       // The quote must name the candidate: a name that is not in the note is an invention.
-      if (!c.success || !quoted(n, c.data.quote) || [...name].length < 2 || name.length > 80 || rosterTerms.has(k) || !mentions(keyOf(c.data.quote), [k])) {
+      if (!c.success || !quoted(n, c.data.quote) || [...name].length < 2 || name.length > 80 || !mentions(keyOf(c.data.quote), [k])) {
         dropped++;
         continue;
       }
-      const entry = (candidates[k] ??= { name, kind: c.data.kind, notes: [] });
+      // Who they are is Claude's call, made from what is known about each person: `same_as` names someone
+      // known, "none" says a different person. Without it the name decides.
+      const said = keyOf(c.data.same_as ?? '');
+      const apart = said === 'none';
+      let key = k;
+      if (apart) {
+        // A different person needs a different name: a profile already has exactly this one.
+        if (exact(k)?.profile) {
+          dropped++;
+          continue;
+        }
+      } else {
+        const w = said ? exact(said) : who(k);
+        // `same_as` names nobody known; or the name fits several people, or a profile, and Claude did not say who.
+        if (w === 'several' || (said ? !w : w?.profile)) {
+          dropped++;
+          continue;
+        }
+        if (w?.profile) {
+          // Noticed earlier as someone new, and they are that profile: what was proposed for them goes to it.
+          const was = candidates[k];
+          if (was) {
+            for (const x of proposal.facts) {
+              if (x.create && x.profile === was.name) {
+                x.profile = w.profile.name;
+                delete x.create;
+              }
+            }
+            delete candidates[k];
+            alias.set(k, w);
+          }
+          continue;
+        }
+        if (w && w.cand !== k) {
+          // One person under two names: the fuller one is kept, else the one noticed first.
+          if (k.startsWith(`${w.cand} `)) {
+            candidates[k] ??= { name, kind: c.data.kind, notes: [] };
+            fold(w.cand, k);
+          } else {
+            fold(k, w.cand);
+            key = w.cand;
+          }
+        }
+      }
+      const entry = (candidates[key] ??= { name, kind: c.data.kind, notes: [] });
+      if (apart) entry.apart = true;
       if (!entry.notes.some((x) => x.path === n!.path)) entry.notes.push({ path: n!.path, quote: entry.notes.length < 3 ? c.data.quote : '' });
     }
     for (const raw of answer.facts) {
       const f = factSchema.safeParse(raw);
       const n = f.success ? batch[f.data.note - 1] : undefined;
       const k = f.success ? keyOf(f.data.profile) : '';
-      const profile = n?.profiles.find((p) => keyOf(p.name) === k);
+      const w = n ? who(k) : undefined;
+      const profile = w && w !== 'several' && w.profile && n!.profiles.includes(w.profile) ? w.profile : undefined;
       // No profile yet: someone noticed (in this run or an earlier one) whom this note names.
-      const newcomer = !profile && n && candidates[k] && mentions(n.key, [k]) ? candidates[k] : undefined;
+      const newcomer = w && w !== 'several' && w.cand !== undefined && mentions(n!.key, withFirst([w.cand])) ? candidates[w.cand] : undefined;
       const name = profile?.name ?? newcomer?.name;
       const fact = f.success ? oneLine(f.data.fact) : '';
       if (!f.success || !name || !quoted(n, f.data.quote) || !fact || fact.length > 500 || (perNote.get(f.data.note) ?? 0) >= MAX_FACTS_PER_NOTE) {
@@ -339,6 +458,7 @@ export async function ingestPeople(deps: PeopleDeps): Promise<JobResult> {
     [
       `<!-- dry run ${today} -->`,
       `${proposal.facts.length} fact(s) for ${byProfile.size} profile(s) from ${batchNotes.length} note(s).`,
+      'Who is who was decided from what the notes say about each person, not from the name alone: check that each profile below is one person. A nickname used alone in a note is not linked to its profile: add it to the `aliases` of that profile and run the dry run again, instead of applying.',
       '',
       ...[...byProfile].flatMap(([name, fs_]) => [`## ${name}${fs_[0]?.create ? ` (new profile, ${fs_[0].create})` : ''}`, ...fs_.flatMap((f) => [`- ${f.date} — ${f.fact}`, `  > "${f.quote}" — ${f.source}`]), '']),
       '## Candidates',

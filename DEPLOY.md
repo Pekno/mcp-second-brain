@@ -288,7 +288,10 @@ the repo.
    Likewise for profiles (one note per person or pet in the `people` topic): `people-ingest` (dry run:
    read `proposals.md` under `STATE_DIR/people-ingest-dry/`: facts per profile, the new profiles it would
    create, and the names it found no fact about), then `people-ingest-apply` (within 7 days), which creates
-   those profiles and writes the facts through `remember_about`. Delete a profile you do not want.
+   those profiles and writes the facts through `remember_about`. Delete a profile you do not want. Who is
+   who is decided from what the notes say about each person (two people may share a first name, one may
+   appear under two names), with the name as the fallback; a nickname used alone in a note needs an entry
+   in the `aliases` of the profile's frontmatter, then another dry run.
 
 7. **More veille sources** (optional): set `YOUTUBE_PLAYLIST` (a public or unlisted playlist you save
    videos and shorts into) and/or `GITHUB_STARS_USER` (the account whose starred repositories to

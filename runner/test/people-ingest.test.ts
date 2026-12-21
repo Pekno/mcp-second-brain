@@ -383,7 +383,7 @@ describe('people-ingest dry run', () => {
     reply = { candidates: [], facts: [{ note: 1, profile: 'Lola', fact: 'aime le thé', quote: 'Lola aime le thé.' }] };
     await s.go(false);
     expect(s.prompts).toHaveLength(2);
-    expect(s.prompts[1]).toContain('<noticed>\nLola\n</noticed>');
+    expect(s.prompts[1]).toContain('<noticed>\n## Lola\n</noticed>');
     expect(s.prompts[1]).not.toContain('Rien ici');
 
     const r = await s.go(true);
@@ -396,6 +396,167 @@ describe('people-ingest dry run', () => {
     await s.go(false);
     expect(s.prompts).toHaveLength(2); // her notes were read with her in mind: not sent a third time
     expect(await s.json(s.state('candidates.json'))).toEqual({});
+  });
+
+  it('a first name alone and the full name are one person: one candidate, one new profile', async () => {
+    // Two batches (the first note fills one alone): the first name is noticed first, the full name after.
+    const notes = new Map<string, N>([['Family/a.md', note(`Léa adore le judo. ${'x '.repeat(10_000)}`)], ['Family/b.md', note('Léa Martin est ma fille. Léa a un vélo.')]]);
+    const { go, prompts, dry, json, state } = await setup({ notes, people: new Map() }, (p) =>
+      p.includes('path="Family/a.md"')
+        ? { candidates: [{ note: 1, name: 'Léa', kind: 'person', quote: 'Léa adore le judo.' }], facts: [{ note: 1, profile: 'Léa', fact: 'adore le judo', quote: 'Léa adore le judo.' }] }
+        : {
+            candidates: [{ note: 1, name: 'Léa Martin', kind: 'person', quote: 'Léa Martin est ma fille.' }],
+            facts: [
+              { note: 1, profile: 'Léa Martin', fact: 'est la fille de l’auteur', quote: 'Léa Martin est ma fille.' },
+              { note: 1, profile: 'Léa', fact: 'a un vélo', quote: 'Léa a un vélo.' },
+            ],
+          },
+    );
+    await go(false);
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain('<noticed>\n## Léa\n- adore le judo\n> "Léa adore le judo."\n</noticed>'); // what is known about her, for Claude to compare
+    const cands = await json(state('candidates.json'));
+    expect(Object.keys(cands)).toEqual(['lea martin']);
+    expect(cands['lea martin'].notes.map((x: { path: string }) => x.path)).toEqual(['Family/a.md', 'Family/b.md']);
+    expect((await json(dry('proposals.json'))).facts.map((f: { profile: string; create?: string }) => [f.profile, f.create])).toEqual([
+      ['Léa Martin', 'person'],
+      ['Léa Martin', 'person'],
+      ['Léa Martin', 'person'],
+    ]);
+    expect((await fs.readFile(dry('proposals.md'), 'utf8')).match(/new profile/g)).toHaveLength(1);
+  });
+
+  it('two names kept for one person by an earlier run are folded into the fuller one', async () => {
+    const s = await setup({ notes: new Map(), people: new Map([['People/Paul Petit.md', profile()]]) });
+    await fs.mkdir(path.dirname(s.state('x')), { recursive: true });
+    await fs.writeFile(
+      s.state('candidates.json'),
+      JSON.stringify({
+        lea: { name: 'Léa', kind: 'person', notes: [{ path: 'Family/a.md', quote: 'q' }] },
+        'lea martin': { name: 'Léa Martin', kind: 'person', notes: [{ path: 'Family/b.md', quote: 'q' }] },
+        paul: { name: 'Paul', kind: 'person', notes: [] }, // has a profile under his full name
+        tom: { name: 'Tom', kind: 'person', notes: [] }, // fits two fuller names: left alone
+        'tom a': { name: 'Tom A', kind: 'person', notes: [] },
+        'tom b': { name: 'Tom B', kind: 'person', notes: [] },
+      }),
+    );
+    await s.go(false);
+    const cands = await s.json(s.state('candidates.json'));
+    expect(Object.keys(cands).sort()).toEqual(['lea martin', 'tom', 'tom a', 'tom b']);
+    expect(cands['lea martin'].notes.map((x: { path: string }) => x.path)).toEqual(['Family/b.md', 'Family/a.md']);
+  });
+
+  it('a first name is matched to the profile that has the full name, and never becomes a second profile', async () => {
+    const notes = new Map<string, N>([['Family/a.md', note('Léa adore le judo. Léa a un vélo rouge.')]]);
+    const people = new Map([['People/Léa Martin.md', profile()]]);
+    const { go, prompts, dry, json, state } = await setup({ notes, people }, () => ({
+      candidates: [{ note: 1, name: 'Léa', kind: 'person', quote: 'Léa adore le judo.' }],
+      facts: [
+        { note: 1, profile: 'Léa', fact: 'adore le judo', quote: 'Léa adore le judo.' },
+        { note: 1, profile: 'Léa Martin', fact: 'a un vélo rouge', quote: 'Léa a un vélo rouge.' },
+      ],
+    }));
+    await go(false);
+    expect(prompts[0]).toContain('profiles=["Léa Martin"]');
+    expect((await json(dry('proposals.json'))).facts.map((f: { profile: string; create?: string }) => [f.profile, f.create])).toEqual([
+      ['Léa Martin', undefined],
+      ['Léa Martin', undefined],
+    ]);
+    expect(await json(state('candidates.json'))).toEqual({});
+  });
+
+  it('a first name that fits two profiles is nobody: no fact, no candidate', async () => {
+    const notes = new Map<string, N>([['Family/a.md', note('Marie aime le thé. Marie Martin aime le café.')]]);
+    const people = new Map([['People/Marie Dupré.md', profile()], ['People/Marie Martin.md', profile()]]);
+    const { go, prompts, dry, json, state } = await setup({ notes, people }, () => ({
+      candidates: [{ note: 1, name: 'Marie', kind: 'person', quote: 'Marie aime le thé.' }],
+      facts: [
+        { note: 1, profile: 'Marie', fact: 'aime le thé', quote: 'Marie aime le thé.' },
+        { note: 1, profile: 'Marie Martin', fact: 'aime le café', quote: 'Marie Martin aime le café.' },
+      ],
+    }));
+    await go(false);
+    expect(prompts[0]).toContain('profiles=["Marie Dupré","Marie Martin"]');
+    expect((await json(dry('proposals.json'))).facts.map((f: { profile: string; fact: string }) => [f.profile, f.fact])).toEqual([['Marie Martin', 'aime le café']]);
+    expect(await json(state('candidates.json'))).toEqual({});
+  });
+
+  it('Claude says who is who from the context: a fuller name joins the one noticed, a look-alike stays apart', async () => {
+    const notes = new Map<string, N>([['Family/a.md', note('Alex Durand adore son chat Pixel.')], ['Family/b.md', note('Alex Petit adore les chiens.')]]);
+    const s = await setup({ notes, people: new Map() }, () => ({
+      candidates: [
+        { note: 1, name: 'Alex Durand', kind: 'person', quote: 'Alex Durand adore son chat Pixel.', same_as: 'Alex' },
+        { note: 2, name: 'Alex Petit', kind: 'person', quote: 'Alex Petit adore les chiens.', same_as: 'none' },
+      ],
+      facts: [
+        { note: 1, profile: 'Alex Durand', fact: 'adore son chat Pixel', quote: 'Alex Durand adore son chat Pixel.' },
+        { note: 2, profile: 'Alex Petit', fact: 'adore les chiens', quote: 'Alex Petit adore les chiens.' },
+      ],
+    }));
+    await fs.mkdir(path.dirname(s.state('x')), { recursive: true });
+    await fs.writeFile(s.state('candidates.json'), JSON.stringify({ alex: { name: 'Alex', kind: 'person', notes: [{ path: 'Family/z.md', quote: 'Alex aime les chats.' }] } }));
+    await s.go(false);
+    expect(s.prompts[0]).toContain('<noticed>\n## Alex\n> "Alex aime les chats."\n</noticed>'); // what another note says of him, for Claude to compare
+    const cands = await s.json(s.state('candidates.json'));
+    expect(Object.keys(cands)).toEqual(['alex durand', 'alex petit']);
+    expect(cands['alex durand'].notes.map((x: { path: string }) => x.path)).toEqual(['Family/z.md', 'Family/a.md']);
+    expect(cands['alex petit'].apart).toBe(true);
+    expect((await s.json(s.dry('proposals.json'))).facts.map((f: { profile: string; create?: string }) => [f.profile, f.create])).toEqual([
+      ['Alex Durand', 'person'],
+      ['Alex Petit', 'person'],
+    ]);
+  });
+
+  it('a name given up in an answer still leads to the person; an unapplied run is never shown as known', async () => {
+    const notes = new Map<string, N>([['Family/a.md', note('Alex aime les chats.')]]);
+    let reply: unknown = { candidates: [{ note: 1, name: 'Alex', kind: 'person', quote: 'Alex aime les chats.' }], facts: [{ note: 1, profile: 'Alex', fact: 'aime les chats', quote: 'Alex aime les chats.' }] };
+    const s = await setup({ notes, people: new Map() }, () => reply);
+    await s.go(false); // proposed, not applied
+    notes.set('Family/b.md', note('Alex Durand a un chat, Pixel. Alex Petit a un chien.'));
+    reply = {
+      candidates: [
+        { note: 2, name: 'Alex Durand', kind: 'person', quote: 'Alex Durand a un chat, Pixel.', same_as: 'Alex' },
+        { note: 2, name: 'Alex Petit', kind: 'person', quote: 'Alex Petit a un chien.', same_as: 'none' },
+      ],
+      // "Alex" is the name Claude was shown: it fits two people by now, and still means the one it was.
+      facts: [{ note: 1, profile: 'Alex', fact: 'aime les chats', quote: 'Alex aime les chats.' }],
+    };
+    const r = await s.go(false);
+    expect(s.prompts[1]).toContain('<noticed>\n## Alex\n</noticed>'); // no fact, no quote of a note that is read again
+    expect(r.warnings).toBeUndefined();
+    expect((await s.json(s.dry('proposals.json'))).facts.map((f: { profile: string; fact: string }) => [f.profile, f.fact])).toEqual([['Alex Durand', 'aime les chats']]);
+  });
+
+  it('someone Claude judged apart from a profile with a fuller name gets a profile of their own, and stays apart', async () => {
+    const notes = new Map<string, N>([['Family/a.md', note('Alex aime les chats.')]]);
+    const people = new Map([['People/Alex Petit.md', profile([], ['- 2026-01-01 — adore les chiens ([[Family/z]])'])]]);
+    const s = await setup({ notes, people }, () => ({
+      candidates: [{ note: 1, name: 'Alex', kind: 'person', quote: 'Alex aime les chats.', same_as: 'none' }],
+      facts: [{ note: 1, profile: 'Alex', fact: 'aime les chats', quote: 'Alex aime les chats.' }],
+    }));
+    await s.go(false);
+    expect(s.prompts[0]).toContain('profiles=["Alex Petit"]'); // shown, with what is known, for Claude to compare
+    expect(s.prompts[0]).toContain('adore les chiens');
+    expect((await s.json(s.dry('proposals.json'))).facts).toEqual([expect.objectContaining({ profile: 'Alex', fact: 'aime les chats', create: 'person' })]);
+    await s.go(false); // the name alone does not fold him into Alex Petit at the next run
+    expect((await s.json(s.state('candidates.json'))).alex.apart).toBe(true);
+  });
+
+  it('a nickname Claude ties to a profile is that profile: no candidate left, the fact goes to it', async () => {
+    const notes = new Map<string, N>([['Family/a.md', note('Marie est venue. Mamie Jo aime le thé.')]]);
+    const s = await setup({ notes, people: marie() }, () => ({
+      candidates: [
+        { note: 1, name: 'Mamie Jo', kind: 'person', quote: 'Mamie Jo aime le thé.', same_as: 'Marie' },
+        { note: 1, name: 'Mamie Jo', kind: 'person', quote: 'Mamie Jo aime le thé.', same_as: 'Personne' }, // names nobody known
+      ],
+      facts: [{ note: 1, profile: 'Marie', fact: 'aime le thé', quote: 'Mamie Jo aime le thé.' }],
+    }));
+    await fs.mkdir(path.dirname(s.state('x')), { recursive: true });
+    await fs.writeFile(s.state('candidates.json'), JSON.stringify({ 'mamie jo': { name: 'Mamie Jo', kind: 'person', notes: [] } }));
+    const r = await s.go(false);
+    expect(await s.json(s.state('candidates.json'))).toEqual({});
+    expect((await s.json(s.dry('proposals.json'))).facts.map((f: { profile: string; create?: string }) => [f.profile, f.create])).toEqual([['Marie', undefined]]);
+    expect(r.warnings?.join()).toContain('1 item(s) dropped');
   });
 
   it('candidates persist across runs and go once the profile exists', async () => {
