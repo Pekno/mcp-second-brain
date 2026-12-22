@@ -289,6 +289,14 @@ holds what every veille import shares (prompt format, summary check, `create_not
    lives in the vault and survives the trash.
 3. `register()` it in `src/index.ts` behind its env key. No server changes.
 
+## Language
+
+`APP_LANGUAGE` (`en` by default, or `fr`, the same key as the brain and the web app) sets the language
+of what the runner has Claude write (veille summaries, briefing, audit, learned notes) and of its push
+titles. A topic's own `language`, when set, is what persona review and memory consolidation write that topic in. The summary
+headings, category word, slugs and tags stay as specified whatever the language, since
+`src/note.ts` parses them.
+
 ## Dev
 
 ```

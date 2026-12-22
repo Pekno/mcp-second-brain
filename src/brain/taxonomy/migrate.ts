@@ -56,7 +56,7 @@ export const SEED_TOPICS: CreateTopicInput[] = [
     slug: 'projects',
     icon: 'folderGit',
     label: 'Projects',
-    routes_when: 'software projects, code, repos, SideApp, side projects',
+    routes_when: 'software projects, code, repos, side projects',
     tags: ['projects'],
     persona:
       'You support software projects. Reference the linked repos, prefer idiomatic solutions, cite commits and files, and never invent APIs.',
