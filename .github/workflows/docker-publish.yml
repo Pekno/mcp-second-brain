@@ -1,28 +1,17 @@
-name: Publish image
+name: Publish images
 
-# Builds the Second Brain MCP container and pushes it to the GitHub Container
-# Registry (ghcr.io). The package inherits the repository's visibility — a private
-# repo yields a private package. Multi-arch (amd64 + arm64) so it runs on either NAS.
+# Builds the three images (brain, runner, web) and pushes them to the GitHub Container Registry
+# (ghcr.io). Called only by release.yml, with the release's version: every image gets :<version>,
+# :<major>.<minor>, :<major> and :latest. The packages inherit the repository's visibility — a private
+# repo yields private packages. Multi-arch (amd64 + arm64) so they run on either NAS.
 
 on:
-  push:
-    branches: [main]
-    # Only rebuild when something that affects the image changes — not on docs-only
-    # commits. NOTE: this filter also applies to the v* tag pushes below, so tag a
-    # commit that touches one of these paths (or use the manual workflow_dispatch).
-    paths:
-      - 'src/**'
-      - 'package.json'
-      - 'package-lock.json'
-      - 'tsconfig.json'
-      - 'Dockerfile'
-      - '.dockerignore'
-      - 'runner/**'
-      - 'web/**'
-      - '.github/workflows/docker-publish.yml'
-      - '.github/workflows/tests.yml'
-    tags: ['v*']
-  workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        description: 'Version to publish, without the v (e.g. 1.2.3)'
+        required: true
+        type: string
 
 env:
   REGISTRY: ghcr.io
@@ -39,6 +28,19 @@ jobs:
     permissions:
       contents: read
       packages: write
+    strategy:
+      matrix:
+        include:
+          - image: second-brain-mcp
+            context: .
+            build-args: APP_VERSION=${{ inputs.version }}
+          - image: second-brain-runner
+            context: runner
+            # A new value at each build, so the yt-dlp layer is rebuilt and takes the latest version.
+            build-args: YTDLP_FRESH=${{ github.run_id }}
+          - image: second-brain-web
+            context: web
+            build-args: ''
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -61,126 +63,23 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           # metadata-action lowercases the image name, so a mixed-case owner is fine.
-          images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/second-brain-mcp
-          # latest=auto attaches :latest only to a STABLE semver tag. metadata-action
-          # only expands a pre-release (v1.2.3-beta.1) to its full {{version}} — it skips
-          # {{major}}.{{minor}} and :latest — so betas never poison the stable channel.
-          flavor: latest=auto
+          images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ matrix.image }}
+          # :latest is set explicitly below: the run is not on a tag ref, so latest=auto would not apply.
+          flavor: latest=false
           tags: |
-            # main src builds → rolling bleeding-edge channel
-            type=raw,value=edge,enable={{is_default_branch}}
-            # every semver tag gets its exact version (stable AND -beta)
-            type=semver,pattern={{version}}
-            # stable-only truncation (auto-skipped for pre-releases)
-            type=semver,pattern={{major}}.{{minor}}
-            # floating :beta → most recent v*-beta* pre-release tag (mirror of :latest)
-            type=raw,value=beta,enable=${{ startsWith(github.ref, 'refs/tags/') && contains(github.ref, '-beta') }}
-            # immutable provenance tag on every build
-            type=sha
+            type=semver,pattern={{version}},value=${{ inputs.version }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ inputs.version }}
+            type=semver,pattern={{major}},value=${{ inputs.version }}
+            type=raw,value=latest
 
       - name: Build and push
         uses: docker/build-push-action@v6
         with:
-          context: .
+          context: ${{ matrix.context }}
           platforms: linux/amd64,linux/arm64
+          build-args: ${{ matrix.build-args }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-  # brain-runner — the runner/ subpackage ships as its own image (second-brain-runner).
-  build-and-push-runner:
-    needs: tests
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
-
-      - name: Set up Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Log in to GHCR
-        uses: docker/login-action@v3
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Derive image metadata
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/second-brain-runner
-          flavor: latest=auto
-          tags: |
-            type=raw,value=edge,enable={{is_default_branch}}
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=sha
-
-      - name: Build and push
-        uses: docker/build-push-action@v6
-        with:
-          context: runner
-          platforms: linux/amd64,linux/arm64
-          # A new value at each build, so the yt-dlp layer is rebuilt and takes the latest version.
-          build-args: YTDLP_FRESH=${{ github.run_id }}
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=runner
-          cache-to: type=gha,mode=max,scope=runner
-
-  # second-brain-web — the web/ subpackage (React app + its Node server) ships as its own image.
-  build-and-push-web:
-    needs: tests
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
-
-      - name: Set up Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Log in to GHCR
-        uses: docker/login-action@v3
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Derive image metadata
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/second-brain-web
-          flavor: latest=auto
-          tags: |
-            type=raw,value=edge,enable={{is_default_branch}}
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=sha
-
-      - name: Build and push
-        uses: docker/build-push-action@v6
-        with:
-          context: web
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=web
-          cache-to: type=gha,mode=max,scope=web
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}

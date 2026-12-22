@@ -101,7 +101,7 @@ No secret lives in it: the sign-in is a public PKCE client.
 
 1. **Portainer, stack editor** — paste the new [`docker/docker-compose.yml`](docker/docker-compose.yml)
    (it adds the `brain-web` service), or add by hand to the pasted compose:
-   - the `brain-web` service as in the file (image `ghcr.io/pekno/second-brain-web:<edge|latest>`,
+   - the `brain-web` service as in the file (image `ghcr.io/pekno/second-brain-web:latest`,
      `ports: "${BIND_ADDR:-127.0.0.1}:8780:8780"`, `depends_on: brain-mcp`);
    - its `environment`: `OAUTH_ISSUER`, `OAUTH_RESOURCE`, `OAUTH_AUDIENCE`, `OAUTH_JWKS_URI`,
      `BRAIN_URL=http://brain-mcp:8765`, `RUNNER_URL=http://brain-runner:8766`, `WEB_PORT=8780`.
@@ -178,27 +178,24 @@ either is configured in this server's `.env`, the IdP owns it:
 
 ## 1 · Publish the image to GHCR
 
-A src change on `main` (or a `v*` tag, or a manual run) makes GitHub Actions build a **multi-arch**
-image (`linux/amd64` + `linux/arm64`). Three channels, newest-wins like Docker's own `:latest`:
+Images are published only by a release. On GitHub, **Actions ▸ Release ▸ Run workflow** on `main`, and
+pick the bump (`patch`, `minor` or `major`). The workflow ([`release.yml`](.github/workflows/release.yml))
+takes the newest `vX.Y.Z` tag and raises it (the first release is `1.0.0`, whatever the bump). It runs the
+tests, builds the three **multi-arch** images (`linux/amd64` + `linux/arm64`), and only then tags the
+commit and writes a GitHub release with generated notes:
 
 ```
-# main builds (src/** changed)        → bleeding edge
-ghcr.io/<owner>/second-brain-mcp:edge          # + :sha-<short>
-# pre-release tag (e.g. v1.2.3-beta.1) → floating :beta
-ghcr.io/<owner>/second-brain-mcp:beta          # + :1.2.3-beta.1, :sha-<short>
-# release tag (e.g. v1.2.3)            → floating :latest
-ghcr.io/<owner>/second-brain-mcp:latest        # + :1.2.3, :1.2, :sha-<short>
+ghcr.io/<owner>/second-brain-mcp:latest        # + :1.2.3, :1.2, :1
 ```
 
-`:edge` moves on every src commit to `main`; `:beta` floats to the newest `v*-beta*` tag; `:latest`
-floats to the newest stable `v*` tag (pre-releases are excluded automatically). Pick a channel via
-`BRAIN_MCP_IMAGE`. Docs-only commits don't rebuild at all.
+`:latest` is the newest release; `:1.2` and `:1` float inside their line; `:1.2.3` never moves. The
+brain reports its version on the web app's Status screen (`dev` for a local build).
+Commits to `main` no longer build anything.
 
 The package inherits the repository's visibility (private repo → **private** package). Confirm it
 appears under your account's **Packages** after the first successful run.
 
-The web UI ships as its own image, `ghcr.io/<owner>/second-brain-web` (same `:edge` / `:latest` / semver
-channels, built from [`web/Dockerfile`](web/Dockerfile) by the same workflow); the runner as `second-brain-runner`.
+The web UI ships as its own image, `ghcr.io/<owner>/second-brain-web` (same `:latest` / version tags, built from [`web/Dockerfile`](web/Dockerfile) by the same workflow); the runner as `second-brain-runner`.
 
 The [`Dockerfile`](Dockerfile) is multi-stage on `node:22-bookworm-slim` (glibc, **not** alpine —
 `better-sqlite3` is a native module). The builder compiles and prunes dev dependencies while keeping
@@ -304,10 +301,10 @@ match the mount). Back it up with the rest of the stack's volumes. The container
 that mount to the unprivileged `node` user (UID 1000) on start, then drops privileges — so a
 root-owned bind mount won't trip SQLite's "unable to open database file". No host chown needed.
 
-**Updating:** the stack default is `:latest` (newest stable release). To ship one, push a `v*` tag,
-then *pull and redeploy* in Portainer. For a release candidate, push a `v*-beta*` tag and run the
-`:beta` channel; to track every `main` commit, run `:edge`. Pin a specific `:1.2.3` for controlled
-rollouts. Set the channel via `BRAIN_MCP_IMAGE=ghcr.io/<owner>/second-brain-mcp:<channel>`.
+**Updating:** the stack default is `:latest` (newest release). To ship one, run the **Release**
+workflow (§1), then *pull and redeploy* in Portainer. Pin a version (`:1.2.3`, or `:1` to take only
+non-breaking releases) for controlled rollouts, via
+`BRAIN_MCP_IMAGE=ghcr.io/<owner>/second-brain-mcp:<tag>` (and `BRAIN_WEB_IMAGE`, `BRAIN_RUNNER_IMAGE`).
 
 ---
 

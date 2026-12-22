@@ -72,6 +72,10 @@ COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 # DATA_DIR (topics.db) is provided at runtime and must be a writable mounted volume.
 # The entrypoint runs as root only to chown that mount, then execs the app as `node`.
+# Set by the release build (.github/workflows/docker-publish.yml); shown as the brain version on Status.
+# Last, so a new version reuses every layer above.
+ARG APP_VERSION=dev
+ENV APP_VERSION=$APP_VERSION
 EXPOSE 8765
 ENTRYPOINT ["docker-entrypoint.sh"]
 CMD ["node", "dist/src/index.js"]

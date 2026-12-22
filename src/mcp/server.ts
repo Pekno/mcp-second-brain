@@ -171,7 +171,8 @@ function argSummary(args: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
-export const SERVER_VERSION = '0.1.0';
+// Stamped into the image by the release build (Dockerfile ARG APP_VERSION); `dev` elsewhere.
+export const SERVER_VERSION = process.env.APP_VERSION ?? 'dev';
 
 export function createServer(ctx: ServerContext): McpServer {
   const server = new McpServer(
