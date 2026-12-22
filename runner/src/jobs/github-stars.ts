@@ -217,7 +217,7 @@ export function githubStarsJob(
       const res = await github(`/repos/${fullName}`, 'application/vnd.github+json', 'repository lookup');
       if (!res.ok) throw new Error(`GitHub repository ${fullName} not found (deleted or made private)`);
       const r = StarSchema.shape.repo.parse(await res.json());
-      const summary = await veille.summarize(await loadSummaryPrompt('summarize-repo.md'), { description: facts(r), readme: await readme(r.full_name) });
+      const summary = await veille.summarize(await loadSummaryPrompt('summarize-repo.md', cfg.APP_LANGUAGE), { description: facts(r), readme: await readme(r.full_name) });
       // The picture the note embeds is kept as it is; a note without one stays without.
       const file = `gh-${r.id}.jpg`;
       return { summary, body: repoBody(r, summary.body, note.includes(`![[${file}]]`) ? file : null) };
@@ -227,7 +227,7 @@ export function githubStarsJob(
     jitterMinutes: cfg.JITTER_MINUTES,
     async run(): Promise<JobResult> {
       const veille = await openVeille(cfg, vault, auth, fetchImpl, 'repo');
-      const template = await loadSummaryPrompt('summarize-repo.md');
+      const template = await loadSummaryPrompt('summarize-repo.md', cfg.APP_LANGUAGE);
       const done = new Set(await loadJson<string[]>(doneFile, []));
       const settled = new Set(await loadJson<string[]>(settledFile, []));
       const settle = async (s: Star): Promise<void> => {

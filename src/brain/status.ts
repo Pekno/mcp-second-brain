@@ -14,6 +14,7 @@ import {
 import { TOOL_STATS_DAYS } from './taxonomy/store.js';
 import { redact } from './gates.js';
 import { log } from './logging.js';
+import { pick, type Lang } from './lang.js';
 import { recordServiceEvent, safeDetail, serviceEvents, type ServiceEvent } from './service-log.js';
 
 export const PROBE_TIMEOUT_MS = 5_000;
@@ -61,13 +62,13 @@ const inflight = new WeakMap<Adapter, Promise<ServiceCheck>>();
 /** Last probe outcome per source, so the journal records changes, not every check. */
 const lastState = new Map<string, string>();
 
-async function runCheck(a: Adapter, timeoutMs: number, at: string): Promise<ServiceCheck> {
+async function runCheck(a: Adapter, timeoutMs: number, at: string, lang: Lang): Promise<ServiceCheck> {
   const signal = AbortSignal.timeout(timeoutMs);
   const t0 = performance.now();
   const fail = (detail: string | undefined): ServiceCheck => ({
     ok: false,
     ms: Math.round(performance.now() - t0),
-    detail: safeDetail(detail, signal.aborted ? 'délai dépassé' : 'injoignable'),
+    detail: safeDetail(detail, signal.aborted ? pick(lang, 'délai dépassé', 'timed out') : pick(lang, 'injoignable', 'unreachable')),
     at,
   });
   try {
@@ -84,19 +85,19 @@ async function runCheck(a: Adapter, timeoutMs: number, at: string): Promise<Serv
 }
 
 /** One adapter's healthcheck: 5 s abort, cached 60 s, and concurrent callers share one in-flight check. */
-export function checkAdapter(a: Adapter, nowMs: number, timeoutMs = PROBE_TIMEOUT_MS): Promise<ServiceCheck> {
+export function checkAdapter(a: Adapter, nowMs: number, timeoutMs = PROBE_TIMEOUT_MS, lang: Lang = 'en'): Promise<ServiceCheck> {
   const hit = checkCache.get(a);
   if (hit && nowMs - hit.at < PROBE_TTL_MS) return Promise.resolve(hit.result);
   const running = inflight.get(a);
   if (running) return running;
-  const p = runCheck(a, timeoutMs, new Date(nowMs).toISOString())
+  const p = runCheck(a, timeoutMs, new Date(nowMs).toISOString(), lang)
     .then((result) => {
       checkCache.set(a, { at: nowMs, result });
       const state = result.ok ? 'ok' : (result.detail ?? '');
       const prev = lastState.get(a.id);
       // A first probe that passes is not news; a failure or any change is.
       if (prev !== state && (prev !== undefined || !result.ok)) {
-        recordServiceEvent(a.id, { at: result.at, kind: 'probe', ok: result.ok, detail: result.ok ? 'rétabli' : (result.detail ?? 'erreur') });
+        recordServiceEvent(a.id, { at: result.at, kind: 'probe', ok: result.ok, detail: result.ok ? pick(lang, 'rétabli', 'recovered') : (result.detail ?? pick(lang, 'erreur', 'error')) });
       }
       lastState.set(a.id, state);
       return result;
@@ -130,7 +131,7 @@ export async function statusView(ctx: ServerContext, opts: { version: string; st
       id: a.id,
       external: isExternalAdapter(a),
       capabilities: CAPABILITIES.filter(([, g]) => g(a)).map(([n]) => n),
-      probe: await checkAdapter(a, nowMs),
+      probe: await checkAdapter(a, nowMs, PROBE_TIMEOUT_MS, ctx.config.APP_LANGUAGE),
       events: serviceEvents(a.id),
     })),
   );

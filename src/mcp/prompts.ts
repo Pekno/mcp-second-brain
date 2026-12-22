@@ -2,6 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { ServerContext } from '../brain/context.js';
 import { DIGEST_HORIZON_DAYS } from '../brain/agenda.js';
 import { agendaDigest } from '../brain/core.js';
+import { languageName } from '../brain/lang.js';
 
 /**
  * Invocable prompts the server exposes (clients surface these as slash commands).
@@ -63,7 +64,7 @@ export function registerPrompts(server: McpServer, ctx: ServerContext): void {
         '1. For each item, read its source note (`get_note`) and pull related context (`get_related`)',
         '   where useful — say where things stand and the concrete next step, from the note content.',
         '2. Lead with overdue and today, then the week ahead.',
-        '3. Keep it short and factual, in French.',
+        `3. Keep it short and factual, in ${languageName(ctx.config.APP_LANGUAGE)}.`,
       ].join('\n');
       return { messages: [{ role: 'user', content: { type: 'text', text } }] };
     },

@@ -15,6 +15,7 @@ const schema = z.object({
   RUNNER_URL: z.string().url().optional(), // internal address of the runner console; unset = no /ui/runner
   WEB_PORT: z.coerce.number().int().min(0).max(65535).default(8780),
   WEB_DIST: z.string().min(1).default('dist'), // the built app (Vite output)
+  APP_LANGUAGE: z.enum(['fr', 'en']).default('en'), // the app's language, the same key as the brain and runner
 });
 
 export interface WebConfig {
@@ -29,6 +30,7 @@ export interface WebConfig {
   runnerUrl?: string;
   port: number;
   webDist: string;
+  lang: 'fr' | 'en';
 }
 
 export function loadWebConfig(env: NodeJS.ProcessEnv): WebConfig {
@@ -57,5 +59,6 @@ export function loadWebConfig(env: NodeJS.ProcessEnv): WebConfig {
     runnerUrl: e.RUNNER_URL?.replace(/\/+$/, ''),
     port: e.WEB_PORT,
     webDist: e.WEB_DIST,
+    lang: e.APP_LANGUAGE,
   };
 }

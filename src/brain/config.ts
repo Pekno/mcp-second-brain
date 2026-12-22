@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CERT_SHA256 } from './vault-tls.js';
+import { LANGS } from './lang.js';
 
 /**
  * Env loading + validation. Fail fast with a clear message on a missing/invalid
@@ -95,6 +96,9 @@ const schema = z.object({
   VAULT_PRIVATE_PREFIX: z.string().default('_Private/'),
 
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
+
+  // language of what the brain writes itself (digest, pushes, status details) and the agents' default
+  APP_LANGUAGE: z.enum(LANGS).default('en'),
 }).transform((c) => ({ ...c, DIGEST_SUMMARY: c.DIGEST_SUMMARY ?? !c.BRIEFING_TIME }));
 
 export type Config = z.infer<typeof schema>;

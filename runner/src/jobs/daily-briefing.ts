@@ -3,6 +3,7 @@ import { hasBrainMcp, runClaude, writeBrainMcpConfig } from '../claude.js';
 import type { ClaudeAuth } from '../claude.js';
 import { notify } from '../scheduler.js';
 import type { RunnerConfig } from '../config.js';
+import { languageName, pick, type Lang } from '../lang.js';
 
 /**
  * Job #2: the enriched daily recap — the "external agentic runtime firing daily_briefing"
@@ -20,11 +21,11 @@ import type { RunnerConfig } from '../config.js';
  *   prompt and this drift.
  */
 
-const BRIEFING_PROMPT = `You are connected to the user's second-brain MCP server (tools prefixed mcp__brain__).
+const briefingPrompt = (lang: Lang): string => `You are connected to the user's second-brain MCP server (tools prefixed mcp__brain__).
 Produce today's daily briefing:
 1. Call get_agenda to fetch upcoming/overdue items.
 2. For each item, when a source note exists, use get_note (and get_related when useful) to pull the one or two details that make the item actionable.
-3. Write a compact briefing in French: overdue items first, then today's (with times), then the days ahead. One line per item with its crucial context. If the agenda is empty, say so in one friendly line.
+3. Write a compact briefing in ${languageName(lang)}: overdue items first, then today's (with times), then the days ahead. One line per item with its crucial context. If the agenda is empty, say so in one friendly line.
 Rules: never invent items; include no credentials or tokens; output ONLY the briefing text as plain text suitable for a phone push notification — no markdown headers, no preamble.`;
 
 /**
@@ -52,7 +53,7 @@ export function dailyBriefingJob(cfg: RunnerConfig, auth: ClaudeAuth): Job {
         return { ok: true, items: 0, message: 'dormant — set NTFY_URL (nowhere to push the briefing)' };
       }
 
-      const briefing = await runClaude(BRIEFING_PROMPT, cfg, auth, 300_000, {
+      const briefing = await runClaude(briefingPrompt(cfg.APP_LANGUAGE), cfg, auth, 300_000, {
         mcpConfigPath: await writeBrainMcpConfig(cfg),
         allowedTools: BRIEFING_TOOLS,
       });
@@ -60,7 +61,7 @@ export function dailyBriefingJob(cfg: RunnerConfig, auth: ClaudeAuth): Job {
       const today = new Date().toISOString().slice(0, 10);
       await notify(
         { url: cfg.NTFY_URL, token: cfg.NTFY_TOKEN },
-        `Briefing du ${today}`,
+        `${pick(cfg.APP_LANGUAGE, 'Briefing du', 'Briefing for')} ${today}`,
         briefing,
         fetch,
         'brain,sunrise',

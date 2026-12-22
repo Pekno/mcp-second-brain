@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
+import { t } from './i18n';
 import { RANGES, clipSeries, eur, niceTicks, periodChange, rangeStart, shortDate, shortEur, signedEur, totalSeries, type PfSeries, type Range } from './portfolio-kit';
 
 // Theme tokens only (light and dark follow the theme); identity is also in the legend, never colour alone.
@@ -28,7 +29,7 @@ export function ValueChart({ series: all, order = [] }: { series: PfSeries[]; or
   const real = all.filter((s) => s.points.length > 0);
   const total = totalSeries(real);
   if (total.points.length < 2) {
-    return <p className="p-6 text-center text-sm text-muted">Pas encore assez d’historique : le graphique apparaît dès que des cours ont été relevés sur deux jours différents.</p>;
+    return <p className="p-6 text-center text-sm text-muted">{t('Pas encore assez d’historique : le graphique apparaît dès que des cours ont été relevés sur deux jours différents.', 'Not enough history yet: the chart appears once prices have been recorded on two different days.')}</p>;
   }
   const from = rangeStart(range, total.points[total.points.length - 1]!.date);
   const clipped = clipSeries(total, from);
@@ -39,16 +40,16 @@ export function ValueChart({ series: all, order = [] }: { series: PfSeries[]; or
   const change = periodChange(clipped);
   const controls = (
     <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-      <div role="group" aria-label="Période" className="flex gap-1.5">
+      <div role="group" aria-label={t('Période', 'Period')} className="flex gap-1.5">
         {RANGES.map((r) => (
           <button key={r} type="button" aria-pressed={range === r} className={chip(range === r)} onClick={() => { setRange(r); setHover(null); }}>{r}</button>
         ))}
       </div>
-      <button type="button" aria-pressed={byAccount} className={chip(byAccount)} onClick={() => { setByAccount((b) => !b); setHover(null); }}>Par compte</button>
+      <button type="button" aria-pressed={byAccount} className={chip(byAccount)} onClick={() => { setByAccount((b) => !b); setHover(null); }}>{t('Par compte', 'By account')}</button>
     </div>
   );
   if (dates.length < 2) {
-    return <div>{controls}<p className="p-6 text-center text-sm text-muted">Pas assez de relevés sur cette période.</p></div>;
+    return <div>{controls}<p className="p-6 text-center text-sm text-muted">{t('Pas assez de relevés sur cette période.', 'Not enough readings in this period.')}</p></div>;
   }
   const values = series.flatMap((s) => [...s.points, ...s.invested]).map((p) => p.total);
   const vMin = Math.min(...values);
@@ -65,8 +66,8 @@ export function ValueChart({ series: all, order = [] }: { series: PfSeries[]; or
   const h = hover === null ? null : Math.min(hover, dates.length - 1); // the date list may have shrunk since
   const date = h === null ? null : dates[h]!;
   const label = byAccount
-    ? `Valeur dans le temps, une ligne par compte (${series.map((s) => s.label).join(', ')}), du ${day(dates[0]!)} au ${day(dates[dates.length - 1]!)}`
-    : `Valeur totale et versé net dans le temps, du ${day(dates[0]!)} au ${day(dates[dates.length - 1]!)}`;
+    ? t(`Valeur dans le temps, une ligne par compte (${series.map((s) => s.label).join(', ')}), du ${day(dates[0]!)} au ${day(dates[dates.length - 1]!)}`, `Value over time, one line per account (${series.map((s) => s.label).join(', ')}), from ${day(dates[0]!)} to ${day(dates[dates.length - 1]!)}`)
+    : t(`Valeur totale et versé net dans le temps, du ${day(dates[0]!)} au ${day(dates[dates.length - 1]!)}`, `Total value and net contributions over time, from ${day(dates[0]!)} to ${day(dates[dates.length - 1]!)}`);
   const move = (e: KeyboardEvent) => {
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
     e.preventDefault();
@@ -95,9 +96,9 @@ export function ValueChart({ series: all, order = [] }: { series: PfSeries[]; or
                 </div>
               ) : (
                 <div key={s.id} className="space-y-0.5">
-                  <div>Valeur <span className="font-medium">{eur(v)}</span></div>
-                  {inv !== undefined && <div>Versé net <span className="font-medium">{eur(inv)}</span></div>}
-                  {inv !== undefined && <div>Gain <span className={`font-medium ${tone(v - inv)}`}>{signedEur(v - inv)}</span></div>}
+                  <div>{t('Valeur', 'Value')} <span className="font-medium">{eur(v)}</span></div>
+                  {inv !== undefined && <div>{t('Versé net', 'Net contributions')} <span className="font-medium">{eur(inv)}</span></div>}
+                  {inv !== undefined && <div>{t('Gain', 'Gain')} <span className={`font-medium ${tone(v - inv)}`}>{signedEur(v - inv)}</span></div>}
                 </div>
               );
             })}
@@ -159,9 +160,9 @@ export function ValueChart({ series: all, order = [] }: { series: PfSeries[]; or
         </svg>
         <figcaption className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-2 text-xs text-muted">
           <span>
-            <svg width="16" height="8" className="mr-1 inline" aria-hidden><line x1="0" y1="4" x2="16" y2="4" className="stroke-muted" strokeWidth={2} /></svg>{byAccount ? 'valeur' : 'valeur totale'}
-            <svg width="16" height="8" className="mr-1 ml-3 inline" aria-hidden><line x1="0" y1="4" x2="16" y2="4" className="stroke-muted" strokeWidth={1.5} strokeDasharray="4 4" /></svg>versé net
-            {!byAccount && <><span aria-hidden className="mr-1 ml-3 inline-block h-2 w-3 rounded-sm bg-accent/20 align-middle" />écart = gain</>}
+            <svg width="16" height="8" className="mr-1 inline" aria-hidden><line x1="0" y1="4" x2="16" y2="4" className="stroke-muted" strokeWidth={2} /></svg>{byAccount ? t('valeur', 'value') : t('valeur totale', 'total value')}
+            <svg width="16" height="8" className="mr-1 ml-3 inline" aria-hidden><line x1="0" y1="4" x2="16" y2="4" className="stroke-muted" strokeWidth={1.5} strokeDasharray="4 4" /></svg>{t('versé net', 'net contributions')}
+            {!byAccount && <><span aria-hidden className="mr-1 ml-3 inline-block h-2 w-3 rounded-sm bg-accent/20 align-middle" />{t('écart = gain', 'gap = gain')}</>}
           </span>
           {byAccount && series.map((s) => (
             <span key={s.id} className="inline-flex items-center gap-1.5 text-fg">
@@ -173,9 +174,9 @@ export function ValueChart({ series: all, order = [] }: { series: PfSeries[]; or
       </figure>
       {change && (
         <p className="mt-2 text-sm text-muted" data-testid="period-change">
-          Du {shortDate(change.from)} au {shortDate(change.to)} : valeur <span className="font-medium text-fg">{signedEur(change.dValue)}</span>
-          , dont versements <span className="font-medium text-fg">{signedEur(change.dDeposits)}</span>
-          , soit un gain de <span className={`font-medium ${tone(change.dGain)}`}>{signedEur(change.dGain)}</span>.
+          {t('Du', 'From')} {shortDate(change.from)} {t('au', 'to')} {shortDate(change.to)} : {t('valeur', 'value')} <span className="font-medium text-fg">{signedEur(change.dValue)}</span>
+          , {t('dont versements', 'of which contributions')} <span className="font-medium text-fg">{signedEur(change.dDeposits)}</span>
+          , {t('soit un gain de', 'for a gain of')} <span className={`font-medium ${tone(change.dGain)}`}>{signedEur(change.dGain)}</span>.
         </p>
       )}
     </div>

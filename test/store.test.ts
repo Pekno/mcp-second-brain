@@ -81,6 +81,21 @@ describe('TopicStore — persona & canonical tags', () => {
     store.close();
   });
 
+  it('a topic language is inherited down the lineage and rides on the layered persona', () => {
+    const store = new TopicStore(':memory:', new AdapterRegistry());
+    store.createTopic({ slug: 'dev', label: 'Developer', persona: 'Be terse.', language: 'en' }, 'now');
+    store.createTopic({ slug: 'dev/proj', label: 'Project' }, 'now');
+    store.createTopic({ slug: 'other', label: 'Other' }, 'now');
+    expect(store.effectiveLanguage('dev/proj')).toBe('en');
+    expect(store.layeredPersona('dev')).toBe('Be terse.\n\nAnswer in English.');
+    expect(store.layeredPersona('dev/proj')).toBe('Be terse.\n\nAnswer in English.');
+    expect(store.effectiveLanguage('other')).toBeNull();
+    expect(store.layeredPersona('other')).toBeNull();
+    store.updateTopic('dev/proj', { language: 'fr' }, 'now2'); // a sub-topic may override its parent
+    expect(store.layeredPersona('dev/proj')).toBe('Be terse.\n\nRéponds en français.');
+    store.close();
+  });
+
   it('migrates a pre-existing topics.db that lacks the persona/tags columns', () => {
     const dir = mkdtempSync(join(tmpdir(), 'sb-store-'));
     const dbPath = join(dir, 'topics.db');

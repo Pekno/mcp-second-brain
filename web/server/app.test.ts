@@ -16,7 +16,7 @@ const RESOURCE = `${ORIGIN}/mcp`;
 // A built app, as Vite would leave it: index.html, one asset, one file outside assets/.
 const dist = mkdtempSync(join(tmpdir(), 'web-dist-'));
 mkdirSync(join(dist, 'assets'));
-writeFileSync(join(dist, 'index.html'), '<!doctype html><title>NEW-APP</title>');
+writeFileSync(join(dist, 'index.html'), '<!doctype html><html lang="en"><title>NEW-APP</title>');
 writeFileSync(join(dist, 'assets', 'app-abc.js'), 'console.log(1)');
 writeFileSync(join(dist, 'assets', 'notes.txt'), 'nope');
 writeFileSync(join(dist, 'secret.js'), 'SECRET');
@@ -36,7 +36,7 @@ interface Boot {
   login(search?: string): Promise<string>;
 }
 
-async function boot(o: { clients?: Record<string, string>; refresh?: boolean; expiresIn?: number; runner?: boolean; webDist?: string; audience?: string; badIdToken?: boolean } = {}): Promise<Boot> {
+async function boot(o: { clients?: Record<string, string>; refresh?: boolean; expiresIn?: number; runner?: boolean; webDist?: string; audience?: string; badIdToken?: boolean; lang?: string } = {}): Promise<Boot> {
   const idp = await startIdp({
     clients: o.clients ?? { [CLIENT]: 'openid mcp:access', 'work-ui': 'openid mcp:access:work' },
     refresh: o.refresh,
@@ -53,6 +53,7 @@ async function boot(o: { clients?: Record<string, string>; refresh?: boolean; ex
     BRAIN_URL: brain.url,
     RUNNER_URL: o.runner === false ? '' : runner.url,
     WEB_DIST: o.webDist ?? dist,
+    APP_LANGUAGE: o.lang ?? '',
   } as NodeJS.ProcessEnv);
   const server = http.createServer(createApp(cfg, { now: () => clock.t }));
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
@@ -116,6 +117,13 @@ describe('sign-in', () => {
     expect(everything).not.toMatch(/at-\d|rt-\d/);
     const app = await fetch(`${base}/ui`, { headers: { cookie: await login() } });
     expect(JSON.stringify([...app.headers.entries()]) + (await app.text())).not.toMatch(/at-\d|rt-\d/);
+  });
+
+  it('serves the app in APP_LANGUAGE (English by default) through <html lang>', async () => {
+    const en = await boot();
+    expect(await (await fetch(`${en.base}/ui`, { headers: { cookie: await en.login() } })).text()).toContain('<html lang="en">');
+    const fr = await boot({ lang: 'fr' });
+    expect(await (await fetch(`${fr.base}/ui`, { headers: { cookie: await fr.login() } })).text()).toContain('<html lang="fr">');
   });
 
   it('serves the app behind the session, with the CSP and security headers', async () => {

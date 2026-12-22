@@ -158,7 +158,7 @@ export function instagramBookmarksJob(
       const file = path.join(stagingDir, `again-${code}.mp4`);
       try {
         await fs.writeFile(file, await vault.getBinary(`${mediaFolder}/${code}.mp4`));
-        const { transcript, onscreen, summary, title } = await digest(file, caption, await loadSummaryPrompt('summarize.md'), veille);
+        const { transcript, onscreen, summary, title } = await digest(file, caption, await loadSummaryPrompt('summarize.md', cfg.APP_LANGUAGE), veille);
         return { summary, body: reelBody({ code, title, body: summary.body, onscreen, transcript }) };
       } finally {
         await fs.unlink(file).catch(() => {});
@@ -169,7 +169,7 @@ export function instagramBookmarksJob(
     jitterMinutes: cfg.JITTER_MINUTES,
     async run(): Promise<JobResult> {
       const veille = await openVeille(cfg, vault, auth, fetchImpl, 'reel');
-      const template = await loadSummaryPrompt('summarize.md');
+      const template = await loadSummaryPrompt('summarize.md', cfg.APP_LANGUAGE);
       await fs.mkdir(stagingDir, { recursive: true });
       const processed = await loadJson<string[]>(processedFile, []);
       // Idempotence: the vault's media folder (one `{code}.mp4` per imported reel) is the durable

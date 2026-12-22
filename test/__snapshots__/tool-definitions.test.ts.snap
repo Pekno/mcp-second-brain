@@ -10,6 +10,7 @@ When the user corrects you or states a lasting preference, save a \`lesson\` not
 
 Before answering a topic-scoped request, follow the topic rules (\`persona\`) returned by
 \`search_knowledge\` or \`describe_topic\`.
+Answer in French unless the topic rules say otherwise.
 
 Topics and when to route to them:
 
@@ -357,6 +358,14 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
         "label": {
           "type": "string",
         },
+        "language": {
+          "description": "Language to answer in for this topic and its sub-topics; omit to inherit",
+          "enum": [
+            "fr",
+            "en",
+          ],
+          "type": "string",
+        },
         "persona": {
           "description": "Topic rules the agent follows here (3 to 8 short rules + guide-note pointers); else a template is used",
           "maxLength": 1200,
@@ -402,7 +411,7 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
     "title": "Create topic",
   },
   {
-    "description": "Patch an existing topic (label, routes_when, sensitivity, sources, persona, tags, icon). Replacing an existing \`persona\` (max 1200 chars) requires \`confirm: true\`; the old text is kept in history. To LINK a source to this topic, set its \`sources\` slice — do NOT create a note for it. GitHub repos: \`sources: { github: { repos: ["owner/repo", ...] } }\`. Paperless: \`sources: { paperless: { tags: [...], doc_types: [...], correspondents: [...] } }\`. Obsidian folder: \`sources: { obsidian: { folder: "Path/To/Folder" } }\`. \`sources\` replaces the whole map, so include slices you want to keep. Each slice is validated against the adapter (an unconfigured adapter is rejected).",
+    "description": "Patch an existing topic (label, routes_when, sensitivity, sources, persona, tags, icon, language). Replacing an existing \`persona\` (max 1200 chars) requires \`confirm: true\`; the old text is kept in history. To LINK a source to this topic, set its \`sources\` slice — do NOT create a note for it. GitHub repos: \`sources: { github: { repos: ["owner/repo", ...] } }\`. Paperless: \`sources: { paperless: { tags: [...], doc_types: [...], correspondents: [...] } }\`. Obsidian folder: \`sources: { obsidian: { folder: "Path/To/Folder" } }\`. \`sources\` replaces the whole map, so include slices you want to keep. Each slice is validated against the adapter (an unconfigured adapter is rejected).",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "properties": {
@@ -465,6 +474,14 @@ exports[`tool definitions are frozen > tool names, titles, descriptions and inpu
           "type": "string",
         },
         "label": {
+          "type": "string",
+        },
+        "language": {
+          "description": "Language to answer in for this topic and its sub-topics",
+          "enum": [
+            "fr",
+            "en",
+          ],
           "type": "string",
         },
         "persona": {

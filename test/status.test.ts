@@ -104,7 +104,7 @@ describe('service checks', () => {
     expect(healthcheck).toHaveBeenCalledTimes(2);
   });
 
-  it('really aborts: the signal reaches fetch and a hung service reads "délai dépassé"', async () => {
+  it('really aborts: the signal reaches fetch and a hung service reads "timed out"', async () => {
     let seen: AbortSignal | undefined | null;
     const fetchImpl: FetchLike = (_url, init) =>
       new Promise((_res, rej) => {
@@ -115,16 +115,16 @@ describe('service checks', () => {
     const r = await checkAdapter(a, 0, 20);
     expect(seen).toBeInstanceOf(AbortSignal);
     expect(seen?.aborted).toBe(true);
-    expect(r).toMatchObject({ ok: false, detail: 'délai dépassé' });
+    expect(r).toMatchObject({ ok: false, detail: 'timed out' });
   });
 
-  it('shows only HTTP <n>, délai dépassé or injoignable on failure, never a raw error', async () => {
+  it('shows only HTTP <n>, timed out or unreachable on failure, never a raw error', async () => {
     const net = { id: 'n', healthcheck: async () => { throw new Error('connect ECONNREFUSED 10.0.0.5:443'); } };
     const http = { id: 'h', healthcheck: async () => ({ ok: false, detail: 'HTTP 502' }) };
     const raw = { id: 'r', healthcheck: async () => ({ ok: false, detail: 'getaddrinfo ENOTFOUND nas.lan' }) };
-    expect(await checkAdapter(net, 0)).toMatchObject({ ok: false, detail: 'injoignable' });
+    expect(await checkAdapter(net, 0)).toMatchObject({ ok: false, detail: 'unreachable' });
     expect(await checkAdapter(http, 0)).toMatchObject({ ok: false, detail: 'HTTP 502' });
-    expect(await checkAdapter(raw, 0)).toMatchObject({ ok: false, detail: 'injoignable' });
+    expect(await checkAdapter(raw, 0)).toMatchObject({ ok: false, detail: 'unreachable' });
   });
 
   const spyFetch = (body: unknown = {}, status = 200) => {
@@ -182,7 +182,7 @@ describe('service checks', () => {
     ok = true;
     await checkAdapter(a, 2 * PROBE_TTL_MS);
     expect(serviceEvents('k')).toEqual([]);
-    expect(serviceEvents('j').map((e) => [e.kind, e.ok, e.detail])).toEqual([['probe', true, 'rétabli'], ['probe', false, 'HTTP 403']]);
+    expect(serviceEvents('j').map((e) => [e.kind, e.ok, e.detail])).toEqual([['probe', true, 'recovered'], ['probe', false, 'HTTP 403']]);
     expect(safeDetail('Immich search failed (403)')).toBe('HTTP 403');
     expect(safeDetail('Obsidian read failed (404) for Notes/secret.md')).toBe('HTTP 404');
     expect(safeDetail('getaddrinfo ENOTFOUND nas.lan')).toBe('erreur');

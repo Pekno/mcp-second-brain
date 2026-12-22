@@ -1,6 +1,7 @@
 import { useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react';
 import { action, safeHttpUrl, type RunnerStatus } from '../api';
 import { Icon, type IconName } from '../icons';
+import { t } from '../i18n';
 import { Confirm, Dialog, ToneBadge as Badge, claudeTone, igState, type Tone } from '../runner-kit';
 
 const BASE = '/ui/runner/auth';
@@ -14,8 +15,8 @@ function ErrorLine({ message }: { message: string | null }) {
   if (/plain http/i.test(message)) {
     return (
       <div role="alert" className="pop-in rounded-lg border border-warn bg-surface-2 p-3 text-sm">
-        <p className="font-medium">Connexion non chiffrée : le runner refuse de recevoir des identifiants en HTTP.</p>
-        <p className="mt-1 text-muted">Ouvrez cette interface en HTTPS (via le proxy) pour vous connecter. {message}</p>
+        <p className="font-medium">{t('Connexion non chiffrée : le runner refuse de recevoir des identifiants en HTTP.', 'Unencrypted connection: the runner refuses to receive credentials over HTTP.')}</p>
+        <p className="mt-1 text-muted">{t('Ouvrez cette interface en HTTPS (via le proxy) pour vous connecter.', 'Open this interface over HTTPS (through the proxy) to sign in.')} {message}</p>
       </div>
     );
   }
@@ -54,8 +55,8 @@ function Tile({ id, glyph, name, state, onOpen }: { id: string; glyph: IconName;
   );
 }
 
-export const ClaudeTile = ({ claude, onOpen }: { claude: RunnerStatus['claude']; onOpen: () => void }) => <Tile id="claude-account" glyph="claude" name="Compte Claude" state={claudeState(claude)} onOpen={onOpen} />;
-export const InstagramTile = ({ ig, onOpen }: { ig: RunnerStatus['instagram']; onOpen: () => void }) => <Tile id="instagram-account" glyph="instagram" name="Compte Instagram" state={igState(ig)} onOpen={onOpen} />;
+export const ClaudeTile = ({ claude, onOpen }: { claude: RunnerStatus['claude']; onOpen: () => void }) => <Tile id="claude-account" glyph="claude" name={t('Compte Claude', 'Claude account')} state={claudeState(claude)} onOpen={onOpen} />;
+export const InstagramTile = ({ ig, onOpen }: { ig: RunnerStatus['instagram']; onOpen: () => void }) => <Tile id="instagram-account" glyph="instagram" name={t('Compte Instagram', 'Instagram account')} state={igState(ig)} onOpen={onOpen} />;
 
 /** Modal shell + header. Mounted only while open, so the step, typed values and error are gone on close. */
 function AccountDialog({ name, glyph, state, onClose, initialFocus, children }: { name: string; glyph: IconName; state: State; onClose: () => void; initialFocus: RefObject<HTMLElement | null>; children: ReactNode }) {
@@ -68,7 +69,7 @@ function AccountDialog({ name, glyph, state, onClose, initialFocus, children }: 
             <h2 className="text-lg">{name}</h2>
             <p aria-live="polite" className="text-sm text-muted">{state.text}</p>
           </div>
-          <button type="button" aria-label="Fermer" onClick={onClose} className="btn rounded-full p-1 text-muted hover:text-fg"><Icon name="x" /></button>
+          <button type="button" aria-label={t('Fermer', 'Close')} onClick={onClose} className="btn rounded-full p-1 text-muted hover:text-fg"><Icon name="x" /></button>
         </div>
         {children}
       </div>
@@ -104,7 +105,7 @@ export function ClaudeDialog({ claude, onChange, onClose }: { claude: RunnerStat
   const start = () =>
     run('start', async () => {
       const r = await action<{ url?: string }>(`${BASE}/claude/start`);
-      if (!r.url) throw new Error('Pas d’adresse de connexion reçue.');
+      if (!r.url) throw new Error(t('Pas d’adresse de connexion reçue.', 'No sign-in address received.'));
       setUrl(r.url);
       setStep('link');
     });
@@ -129,57 +130,57 @@ export function ClaudeDialog({ claude, onChange, onClose }: { claude: RunnerStat
 
   return (
     <>
-      <AccountDialog name="Compte Claude" glyph="claude" state={claudeState(claude)} onClose={onClose} initialFocus={firstRef}>
+      <AccountDialog name={t('Compte Claude', 'Claude account')} glyph="claude" state={claudeState(claude)} onClose={onClose} initialFocus={firstRef}>
         {step === 'idle' && (
           <div className="flex flex-wrap gap-2">
-            <button type="button" ref={firstRef} autoFocus className={btn} disabled={!!busy} onClick={start}><Spin on={busy === 'start'} icon="refresh" />{claude.signedIn ? 'Se reconnecter' : 'Se connecter'}</button>
-            {claude.signedIn && <button type="button" className={ghost} disabled={!!busy} onClick={() => setConfirmOut(true)}><Spin on={busy === 'signout'} icon="logOut" />Se déconnecter</button>}
+            <button type="button" ref={firstRef} autoFocus className={btn} disabled={!!busy} onClick={start}><Spin on={busy === 'start'} icon="refresh" />{claude.signedIn ? t('Se reconnecter', 'Reconnect') : t('Se connecter', 'Sign in')}</button>
+            {claude.signedIn && <button type="button" className={ghost} disabled={!!busy} onClick={() => setConfirmOut(true)}><Spin on={busy === 'signout'} icon="logOut" />{t('Se déconnecter', 'Sign out')}</button>}
           </div>
         )}
         {step === 'link' && (
           <div className="space-y-2 text-sm">
-            <p>1. Ouvrez la page de connexion Claude, autorisez l’accès, puis copiez le code affiché.</p>
+            <p>{t('1. Ouvrez la page de connexion Claude, autorisez l’accès, puis copiez le code affiché.', '1. Open the Claude sign-in page, authorise access, then copy the code shown.')}</p>
             {safe ? (
               <a href={safe} target="_blank" rel="noopener noreferrer" className="break-all text-accent hover:underline">{safe}</a>
             ) : (
-              <p className="text-danger">L’adresse reçue n’est pas une adresse web valide.</p>
+              <p className="text-danger">{t('L’adresse reçue n’est pas une adresse web valide.', 'The address received is not a valid web address.')}</p>
             )}
             <div className="flex gap-2">
-              <button type="button" autoFocus className={btn} onClick={() => setStep('code')}>J’ai le code</button>
-              <button type="button" className={ghost} onClick={() => setStep('idle')}>Annuler</button>
+              <button type="button" autoFocus className={btn} onClick={() => setStep('code')}>{t('J’ai le code', 'I have the code')}</button>
+              <button type="button" className={ghost} onClick={() => setStep('idle')}>{t('Annuler', 'Cancel')}</button>
             </div>
           </div>
         )}
         {step === 'code' && (
           <form onSubmit={submit('code')} className="space-y-2 text-sm">
-            <label htmlFor="claude-code" className="block">2. Collez le code de connexion</label>
+            <label htmlFor="claude-code" className="block">{t('2. Collez le code de connexion', '2. Paste the sign-in code')}</label>
             <input id="claude-code" ref={codeRef} autoFocus type="password" autoComplete="off" spellCheck={false} className={input} />
             <div className="flex gap-2">
-              <button type="submit" className={btn} disabled={!!busy}><Spin on={busy === 'code'} />Valider</button>
-              <button type="button" className={ghost} onClick={() => setStep('idle')}>Annuler</button>
+              <button type="submit" className={btn} disabled={!!busy}><Spin on={busy === 'code'} />{t('Valider', 'Confirm')}</button>
+              <button type="button" className={ghost} onClick={() => setStep('idle')}>{t('Annuler', 'Cancel')}</button>
             </div>
           </form>
         )}
         <ErrorLine message={error} />
-        <Fallback label="Jeton manuel (claude setup-token)">
-          <p className="text-muted">Lancez <code>claude setup-token</code> sur n’importe quelle machine et collez le jeton ici.</p>
+        <Fallback label={t('Jeton manuel (claude setup-token)', 'Manual token (claude setup-token)')}>
+          <p className="text-muted">{t('Lancez ', 'Run ')}<code>claude setup-token</code>{t(' sur n’importe quelle machine et collez le jeton ici.', ' on any machine and paste the token here.')}</p>
           <form onSubmit={submit('token')} className="flex gap-2">
-            <input aria-label="Jeton setup-token" ref={tokenRef} type="password" autoComplete="off" spellCheck={false} placeholder="sk-ant-oat01-…" className={input} />
-            <button type="submit" className={btn} disabled={!!busy}><Spin on={busy === 'token'} />Enregistrer</button>
+            <input aria-label={t('Jeton setup-token', 'setup-token token')} ref={tokenRef} type="password" autoComplete="off" spellCheck={false} placeholder="sk-ant-oat01-…" className={input} />
+            <button type="submit" className={btn} disabled={!!busy}><Spin on={busy === 'token'} />{t('Enregistrer', 'Save')}</button>
           </form>
         </Fallback>
       </AccountDialog>
       {confirmOut && (
         <Confirm
-          title="Se déconnecter de Claude ?"
-          confirmLabel="Se déconnecter"
+          title={t('Se déconnecter de Claude ?', 'Sign out of Claude?')}
+          confirmLabel={t('Se déconnecter', 'Sign out')}
           onCancel={() => setConfirmOut(false)}
           onConfirm={() => {
             setConfirmOut(false);
             void run('signout', () => action(`${BASE}/claude/signout`), () => { onChange(); onClose(); });
           }}
         >
-          Les jobs qui appellent Claude échoueront tant que vous ne vous reconnectez pas.
+          {t('Les jobs qui appellent Claude échoueront tant que vous ne vous reconnectez pas.', 'Jobs that call Claude will fail until you sign in again.')}
         </Confirm>
       )}
     </>
@@ -213,7 +214,7 @@ export function InstagramDialog({ ig, onChange, onClose }: { ig: RunnerStatus['i
     } else if (r.status === 'code_required') {
       setCodeKind(r.kind === '2fa' ? '2fa' : 'challenge');
     } else {
-      setError(r.message || 'Connexion impossible.');
+      setError(r.message || t('Connexion impossible.', 'Cannot sign in.'));
     }
   };
   const run = async (key: string, fn: () => Promise<IgLine | unknown>, then?: (r: IgLine) => void) => {
@@ -252,58 +253,58 @@ export function InstagramDialog({ ig, onChange, onClose }: { ig: RunnerStatus['i
 
   return (
     <>
-      <AccountDialog name="Compte Instagram" glyph="instagram" state={igState(ig)} onClose={onClose} initialFocus={ig.ok && !reconnect ? checkRef : userRef}>
+      <AccountDialog name={t('Compte Instagram', 'Instagram account')} glyph="instagram" state={igState(ig)} onClose={onClose} initialFocus={ig.ok && !reconnect ? checkRef : userRef}>
         <div className="flex flex-wrap gap-2">
-          <button type="button" ref={checkRef} className={ghost} disabled={!!busy} onClick={() => void run('check', () => action(`${BASE}/ig/check`), onChange)}><Spin on={busy === 'check'} />Vérifier maintenant</button>
-          {ig.ok && !reconnect && <button type="button" className={ghost} disabled={!!busy} onClick={() => setReconnect(true)}><Icon name="refresh" size={14} />Se reconnecter</button>}
-          {ig.ok && <button type="button" className={ghost} disabled={!!busy} onClick={() => setConfirmForget(true)}><Spin on={busy === 'forget'} icon="logOut" />Oublier la session</button>}
+          <button type="button" ref={checkRef} className={ghost} disabled={!!busy} onClick={() => void run('check', () => action(`${BASE}/ig/check`), onChange)}><Spin on={busy === 'check'} />{t('Vérifier maintenant', 'Check now')}</button>
+          {ig.ok && !reconnect && <button type="button" className={ghost} disabled={!!busy} onClick={() => setReconnect(true)}><Icon name="refresh" size={14} />{t('Se reconnecter', 'Reconnect')}</button>}
+          {ig.ok && <button type="button" className={ghost} disabled={!!busy} onClick={() => setConfirmForget(true)}><Spin on={busy === 'forget'} icon="logOut" />{t('Oublier la session', 'Forget the session')}</button>}
         </div>
         {codeKind ? (
           <form onSubmit={code} className="space-y-2 text-sm">
             <label htmlFor="ig-code" className="block">
-              {codeKind === '2fa' ? 'Double authentification activée : saisissez le code de votre application.' : 'Instagram vous a envoyé un code de sécurité par e-mail ou SMS : saisissez-le.'}
+              {codeKind === '2fa' ? t('Double authentification activée : saisissez le code de votre application.', 'Two-factor authentication is on: enter the code from your app.') : t('Instagram vous a envoyé un code de sécurité par e-mail ou SMS : saisissez-le.', 'Instagram sent you a security code by email or SMS: enter it.')}
             </label>
             <input id="ig-code" ref={codeRef} autoFocus type="password" autoComplete="off" inputMode="numeric" className={input} />
             <div className="flex gap-2">
-              <button type="submit" className={btn} disabled={!!busy}><Spin on={busy === 'code'} />Valider</button>
-              <button type="button" className={ghost} onClick={() => setCodeKind(null)}>Recommencer</button>
+              <button type="submit" className={btn} disabled={!!busy}><Spin on={busy === 'code'} />{t('Valider', 'Confirm')}</button>
+              <button type="button" className={ghost} onClick={() => setCodeKind(null)}>{t('Recommencer', 'Start over')}</button>
             </div>
           </form>
         ) : (!ig.ok || reconnect) && (
           <form onSubmit={login} className="grid gap-2 text-sm sm:grid-cols-2">
             <label className="space-y-1">
-              <span className="text-muted">Nom d’utilisateur</span>
+              <span className="text-muted">{t('Nom d’utilisateur', 'Username')}</span>
               <input ref={userRef} autoFocus type="text" autoComplete="off" autoCapitalize="none" spellCheck={false} className={input} />
             </label>
             <label className="space-y-1">
-              <span className="text-muted">Mot de passe</span>
+              <span className="text-muted">{t('Mot de passe', 'Password')}</span>
               <input ref={passRef} type="password" autoComplete="off" className={input} />
             </label>
             <div className="sm:col-span-2">
-              <button type="submit" className={btn} disabled={!!busy}><Spin on={busy === 'login'} icon="refresh" />Se connecter</button>
+              <button type="submit" className={btn} disabled={!!busy}><Spin on={busy === 'login'} icon="refresh" />{t('Se connecter', 'Sign in')}</button>
             </div>
           </form>
         )}
         <ErrorLine message={error} />
-        <Fallback label="Coller le cookie sessionid">
-          <p className="text-muted">Copiez le cookie <code>sessionid</code> d’un navigateur connecté à Instagram.</p>
+        <Fallback label={t('Coller le cookie sessionid', 'Paste the sessionid cookie')}>
+          <p className="text-muted">{t('Copiez le cookie ', 'Copy the ')}<code>sessionid</code>{t(' d’un navigateur connecté à Instagram.', ' cookie from a browser signed in to Instagram.')}</p>
           <form onSubmit={cookie} className="flex gap-2">
-            <input aria-label="Cookie sessionid" ref={cookieRef} type="password" autoComplete="off" spellCheck={false} className={input} />
-            <button type="submit" className={btn} disabled={!!busy}><Spin on={busy === 'cookie'} />Enregistrer</button>
+            <input aria-label={t('Cookie sessionid', 'sessionid cookie')} ref={cookieRef} type="password" autoComplete="off" spellCheck={false} className={input} />
+            <button type="submit" className={btn} disabled={!!busy}><Spin on={busy === 'cookie'} />{t('Enregistrer', 'Save')}</button>
           </form>
         </Fallback>
       </AccountDialog>
       {confirmForget && (
         <Confirm
-          title="Oublier la session Instagram ?"
-          confirmLabel="Oublier"
+          title={t('Oublier la session Instagram ?', 'Forget the Instagram session?')}
+          confirmLabel={t('Oublier', 'Forget')}
           onCancel={() => setConfirmForget(false)}
           onConfirm={() => {
             setConfirmForget(false);
             void run('forget', () => action(`${BASE}/ig/forget`), () => { onChange(); onClose(); });
           }}
         >
-          La session enregistrée est supprimée ; il faudra se reconnecter pour relire les reels.
+          {t('La session enregistrée est supprimée ; il faudra se reconnecter pour relire les reels.', 'The saved session is deleted; you will need to sign in again to read reels.')}
         </Confirm>
       )}
     </>

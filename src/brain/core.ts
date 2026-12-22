@@ -323,7 +323,7 @@ export async function getAgenda(ctx: ServerContext, days: number, topic?: string
 export async function agendaDigest(ctx: ServerContext) {
   const today = localYMD(ctx.now());
   const { items, warnings } = await collectAgenda(ctx, today, DIGEST_HORIZON_DAYS);
-  return { today, digest: redact(formatDigest(items)), warnings };
+  return { today, digest: redact(formatDigest(items, ctx.config.APP_LANGUAGE)), warnings };
 }
 
 export async function createReminder(

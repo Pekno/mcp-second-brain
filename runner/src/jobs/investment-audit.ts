@@ -9,6 +9,7 @@ import { composePortfolioJson } from '../portfolio.js';
 import type { RunnerDb } from '../db.js';
 import type { VaultClient } from '../vault.js';
 import type { RunnerConfig } from '../config.js';
+import { pick, type Lang } from '../lang.js';
 import { log } from '../log.js';
 
 /**
@@ -30,7 +31,7 @@ import { log } from '../log.js';
 /** Section 1 of a report (Resume executif, <=5 lines) — heads the web app's Portfolio screen; its line 1 is the next best action. */
 export function summaryFromReport(report: string): string {
   const lines = report.split('\n');
-  const start = lines.findIndex((l) => /r[eé]sum[eé] ex[eé]cutif/i.test(l));
+  const start = lines.findIndex((l) => /r[eé]sum[eé] ex[eé]cutif|executive summary/i.test(l));
   if (start === -1) return '';
   const body: string[] = [];
   for (const line of lines.slice(start + 1)) {
@@ -47,8 +48,8 @@ export function summaryFromReport(report: string): string {
  * card; the full report is read in the vault. A report missing its section 1 pushes a pointer to
  * the note rather than the whole report.
  */
-export function auditPushBody(summary: string, notePath: string): string {
-  return summary || `Résumé exécutif introuvable — rapport complet dans le vault : ${notePath}`;
+export function auditPushBody(summary: string, notePath: string, lang: Lang = 'en'): string {
+  return summary || pick(lang, `Résumé exécutif introuvable — rapport complet dans le vault : ${notePath}`, `No executive summary found — full report in the vault: ${notePath}`);
 }
 
 /** Topic stamped into each report's `domain:` — a fixed taxonomy slug, not deploy config. */
@@ -184,7 +185,7 @@ export function investmentAuditJob(
       await fs.writeFile(path.join(workDir, 'data', `${today}.json`), JSON.stringify(facts, null, 2), 'utf8');
 
       // Run 2 — analysis: the portfolio, the facts, no web.
-      await runClaude(await dated('investment-audit.md'), cfg, auth, 1_200_000, auditClaudeOptions(workDir, brainMcp));
+      await runClaude(`${await dated('investment-audit.md')}${cfg.APP_LANGUAGE === 'en' ? 'Write the report in English.\n' : ''}`, cfg, auth, 1_200_000, auditClaudeOptions(workDir, brainMcp));
 
       let report: string;
       try {
@@ -233,8 +234,8 @@ export function investmentAuditJob(
       log.info('audit note written', { note: notePath });
       const pushFailed = await notify(
         { url: cfg.NTFY_URL, token: cfg.NTFY_TOKEN },
-        `Audit portefeuille — ${today}`,
-        auditPushBody(summary, notePath),
+        `${pick(cfg.APP_LANGUAGE, 'Audit portefeuille', 'Portfolio audit')} — ${today}`,
+        auditPushBody(summary, notePath, cfg.APP_LANGUAGE),
         fetch,
         'brain,chart_with_upwards_trend',
       );

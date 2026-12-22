@@ -20,17 +20,18 @@ import { Loading } from '../Loading';
 import { Stagger, Title } from '../motion-kit';
 import { Confirm } from '../runner-kit';
 import { TopicChip, lookCss } from '../topic';
+import { LOCALE, t } from '../i18n';
 
 // Each category wears the colour of the topic it is about (the brain's counts say which); the four that are all
 // about Projects are told apart as stepped shades of its colour.
 const CATEGORY: Record<VeilleCategory, { label: string; shade: number }> = {
-  'ai-agents': { label: 'IA & agents', shade: 0 },
-  'dev-tools': { label: 'Outils dev', shade: 0.14 },
+  'ai-agents': { label: t('IA & agents', 'AI & agents'), shade: 0 },
+  'dev-tools': { label: t('Outils dev', 'Dev tools'), shade: 0.14 },
   'self-hosting': { label: 'Self-hosting', shade: 0.28 },
-  'web-design': { label: 'Web design', shade: 0.42 },
+  'web-design': { label: t('Web design', 'Web design'), shade: 0.42 },
   finance: { label: 'Finance', shade: 0 },
-  home: { label: 'Maison', shade: 0 },
-  other: { label: 'Autre', shade: 0 },
+  home: { label: t('Maison', 'Home'), shade: 0 },
+  other: { label: t('Autre', 'Other'), shade: 0 },
 };
 const CategoryTopics = createContext<VeilleCounts['topics']>(undefined);
 const categoryColor = (topics: VeilleCounts['topics'], c: VeilleCategory) => lookCss(topics?.[c], CATEGORY[c].shade);
@@ -41,9 +42,9 @@ function useTint() {
 
 /** Where a card comes from, read off its source URL; anything else is a reel. The keys are the brain's `origin` filter values. */
 const ORIGINS = [
-  { key: 'github', label: 'GitHub', icon: 'github', host: /(^|\.)github\.com$/, open: 'Ouvrir sur GitHub' },
-  { key: 'youtube', label: 'YouTube', icon: 'youtube', host: /(^|\.)youtube\.com$/, open: 'Ouvrir sur YouTube' },
-  { key: 'instagram', label: 'Instagram', icon: 'instagram', host: /^/, open: 'Ouvrir le reel' },
+  { key: 'github', label: 'GitHub', icon: 'github', host: /(^|\.)github\.com$/, open: t('Ouvrir sur GitHub', 'Open on GitHub') },
+  { key: 'youtube', label: 'YouTube', icon: 'youtube', host: /(^|\.)youtube\.com$/, open: t('Ouvrir sur YouTube', 'Open on YouTube') },
+  { key: 'instagram', label: 'Instagram', icon: 'instagram', host: /^/, open: t('Ouvrir le reel', 'Open the reel') },
 ] as const;
 type Origin = (typeof ORIGINS)[number]['key'];
 function origin(card: VeilleCard) {
@@ -76,7 +77,7 @@ const saveSeen = (s: Set<string>) => {
 
 const fmtDate = (d: string) => {
   const t = new Date(`${d}T00:00:00`);
-  return Number.isNaN(t.getTime()) ? d : t.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
+  return Number.isNaN(t.getTime()) ? d : t.toLocaleDateString(LOCALE, { day: 'numeric', month: 'short', year: 'numeric' });
 };
 
 function Picture({ card, className = '' }: { card: VeilleCard; className?: string }) {
@@ -130,7 +131,7 @@ function YouTubePlayer({ card, id }: { card: VeilleCard; id: string }) {
   const [playing, setPlaying] = useState(false);
   if (!playing) {
     return (
-      <button type="button" onClick={() => setPlaying(true)} aria-label="Lire la vidéo" className="relative block aspect-video w-full">
+      <button type="button" onClick={() => setPlaying(true)} aria-label={t('Lire la vidéo', 'Play the video')} className="relative block aspect-video w-full">
         <Picture card={card} className="h-full w-full" />
         {card.media && (
           <span aria-hidden className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
@@ -175,7 +176,7 @@ function Tile({ card, seen, hidden, layoutId, onOpen }: {
         {seen && (
           <span className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-full bg-surface/90 px-2 py-0.5 text-[11px] text-muted">
             <Icon name="check" size={11} />
-            <span>vu</span>
+            <span>{t('vu', 'seen')}</span>
           </span>
         )}
       </div>
@@ -186,7 +187,7 @@ function Tile({ card, seen, hidden, layoutId, onOpen }: {
           {[card.author && `@${card.author}`, fmtDate(card.saved)].filter(Boolean).join(' · ')}
         </p>
         {card.captionOnly && (
-          <span className="inline-block rounded-full bg-warn/15 px-2 py-0.5 text-[11px] text-warn">résumé tiré de la légende</span>
+          <span className="inline-block rounded-full bg-warn/15 px-2 py-0.5 text-[11px] text-warn">{t('résumé tiré de la légende', 'summary taken from the caption')}</span>
         )}
       </div>
     </motion.button>
@@ -255,7 +256,7 @@ function Detail({ card, layoutId, onClose, actions, notice, locked }: { card: Ve
         <div className="overflow-y-auto p-6">
           <div className="flex items-start justify-between gap-4">
             <h2 className="text-2xl leading-tight font-light">{card.title}</h2>
-            <button type="button" onClick={onClose} aria-label="Fermer" className="btn flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted hover:bg-surface-2 hover:text-fg">
+            <button type="button" onClick={onClose} aria-label={t('Fermer', 'Close')} className="btn flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted hover:bg-surface-2 hover:text-fg">
               <Icon name="x" size={18} />
             </button>
           </div>
@@ -263,9 +264,9 @@ function Detail({ card, layoutId, onClose, actions, notice, locked }: { card: Ve
             {[card.author && `@${card.author}`, fmtDate(card.saved)].filter(Boolean).join(' · ')}
           </p>
           {card.description && <p className="mt-4 font-medium">{renderInline(card.description)}</p>}
-          {card.captionOnly && <p className="mt-2 text-xs text-muted">Résumé tiré de la légende (pas de parole détectée).</p>}
-          <Bullets title="Idées & actions" items={card.ideas} />
-          <Bullets title="À savoir" items={card.worthKnowing} />
+          {card.captionOnly && <p className="mt-2 text-xs text-muted">{t('Résumé tiré de la légende (pas de parole détectée).', 'Summary taken from the caption (no speech detected).')}</p>}
+          <Bullets title={t('Idées & actions', 'Ideas & actions')} items={card.ideas} />
+          <Bullets title={t('À savoir', 'Good to know')} items={card.worthKnowing} />
           <div className="mt-5 flex flex-wrap items-center gap-2">
             <span style={tint(card.category)} className="cat-pill rounded-full px-3 py-1 text-xs font-medium">{CATEGORY[card.category].label}</span>
             {card.tags.map((t) => (
@@ -400,7 +401,7 @@ export function VeilleScreen({ canTrash = false, canReingest = false }: { canTra
       });
     } catch (e) {
       setConfirming(null);
-      setActionError(e instanceof ActionError || e instanceof Error ? e.message : 'Échec');
+      setActionError(e instanceof ActionError || e instanceof Error ? e.message : t('Échec', 'Failed'));
     } finally {
       setBusy(false);
     }
@@ -414,7 +415,7 @@ export function VeilleScreen({ canTrash = false, canReingest = false }: { canTra
       await action('/ui/runner/veille/reingest', { path: card.path });
       setStarted(true);
     } catch (e) {
-      setActionError(e instanceof ActionError || e instanceof Error ? e.message : 'Échec');
+      setActionError(e instanceof ActionError || e instanceof Error ? e.message : t('Échec', 'Failed'));
     } finally {
       setBusy(false);
     }
@@ -428,7 +429,7 @@ export function VeilleScreen({ canTrash = false, canReingest = false }: { canTra
   }, []);
   const chipLabel = (c: VeilleCategory | null) => {
     const n = c ? counts?.categories[c] : counts?.total;
-    return `${c ? CATEGORY[c].label : 'Tout'}${n === undefined ? '' : ` · ${n}`}`;
+    return `${c ? CATEGORY[c].label : t('Tout', 'All')}${n === undefined ? '' : ` · ${n}`}`;
   };
   const sentinel = useRef<HTMLDivElement>(null);
   const hasIO = typeof IntersectionObserver !== 'undefined';
@@ -450,9 +451,9 @@ export function VeilleScreen({ canTrash = false, canReingest = false }: { canTra
     <CategoryTopics.Provider value={counts?.topics}>
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <Title text={trashView ? 'La' : 'Votre'} accent={trashView ? 'corbeille' : 'veille'} />
+        <Title text={trashView ? t('La', 'The') : t('Votre', 'Your')} accent={trashView ? t('corbeille', 'trash') : t('veille', 'feed')} />
         <div className="flex flex-col gap-2">
-        <div className="flex flex-wrap gap-2" role="group" aria-label="Filtrer par catégorie">
+        <div className="flex flex-wrap gap-2" role="group" aria-label={t('Filtrer par catégorie', 'Filter by category')}>
           {canTrash && (
             <button
               type="button"
@@ -461,7 +462,7 @@ export function VeilleScreen({ canTrash = false, canReingest = false }: { canTra
               className={chip(trashView)}
             >
               <Icon name="trash" size={14} />
-              Corbeille
+              {t('Corbeille', 'Trash')}
             </button>
           )}
           {(trashView ? [] : [null, ...cats]).map((c) => (
@@ -480,7 +481,7 @@ export function VeilleScreen({ canTrash = false, canReingest = false }: { canTra
         {/* One source alone is nothing to choose from. Pressing the chosen one again lifts the filter.
             shortcut: each chip counts the whole veille, not what the other filter leaves; have the brain count per pair if empty combinations get in the way. */}
         {!trashView && (origins.length > 1 || from) && (
-          <div className="flex flex-wrap gap-2" role="group" aria-label="Filtrer par source">
+          <div className="flex flex-wrap gap-2" role="group" aria-label={t('Filtrer par source', 'Filter by source')}>
             {origins.map((o) => (
               <button key={o.key} type="button" aria-pressed={from === o.key} onClick={() => setFrom(from === o.key ? null : o.key)} className={chip(from === o.key)}>
                 <Icon name={o.icon} size={14} />
@@ -495,13 +496,13 @@ export function VeilleScreen({ canTrash = false, canReingest = false }: { canTra
       {error && (
         <p role="alert" className="flex items-center gap-2">
           <Icon name="alert" size={16} className="text-warn" />
-          Veille indisponible ({error}).
+          {t(`Veille indisponible (${error}).`, `Feed unavailable (${error}).`)}
         </p>
       )}
       {!loading && !error && !cursor && cards.length === 0 && (
         <p className="glass-card flex flex-col items-center gap-3 p-10 text-center text-muted">
           <Icon name={trashView ? 'trash' : 'inbox'} size={28} className="opacity-70" />
-          {trashView ? 'La corbeille est vide.' : 'Rien à afficher.'}
+          {trashView ? t('La corbeille est vide.', 'The trash is empty.') : t('Rien à afficher.', 'Nothing to show.')}
         </p>
       )}
       {loading && cards.length === 0 && (
@@ -520,7 +521,7 @@ export function VeilleScreen({ canTrash = false, canReingest = false }: { canTra
       {cursor && <div ref={sentinel} aria-hidden className="h-px" />}
       {cursor && !loading && !hasIO && (
         <button type="button" onClick={more} className="btn mx-auto block rounded-full border border-border px-4 py-1.5 text-xs text-muted hover:border-accent hover:text-accent">
-          Charger la suite
+          {t('Charger la suite', 'Load more')}
         </button>
       )}
       <AnimatePresence>
@@ -534,7 +535,7 @@ export function VeilleScreen({ canTrash = false, canReingest = false }: { canTra
             notice={
               <>
                 {actionError && <p role="alert" className="mb-2 text-sm text-danger">{actionError}</p>}
-                {started && <p role="status" className="mb-2 text-sm text-muted">Réimport lancé : la note sera à jour dans quelques minutes. Le suivi est dans Jobs.</p>}
+                {started && <p role="status" className="mb-2 text-sm text-muted">{t('Réimport lancé : la note sera à jour dans quelques minutes. Le suivi est dans Jobs.', 'Re-import started: the note will be up to date in a few minutes. Progress is in Jobs.')}</p>}
               </>
             }
             actions={
@@ -544,7 +545,7 @@ export function VeilleScreen({ canTrash = false, canReingest = false }: { canTra
                     canTrash && (
                       <button type="button" disabled={busy} onClick={() => void move(current, 'restore')} className="btn inline-flex items-center gap-2 rounded-full border border-border px-4 py-1.5 text-sm hover:border-accent hover:text-accent">
                         {busy ? <Icon name="loader" size={14} className="animate-spin motion-reduce:animate-none" /> : <Icon name="restore" size={14} />}
-                        Restaurer
+                        {t('Restaurer', 'Restore')}
                       </button>
                     )
                   ) : (
@@ -552,13 +553,13 @@ export function VeilleScreen({ canTrash = false, canReingest = false }: { canTra
                       {canReingest && (
                         <button type="button" disabled={busy || started} onClick={() => setConfirming('reingest')} className="btn inline-flex items-center gap-2 rounded-full border border-border px-4 py-1.5 text-sm hover:border-accent hover:text-accent">
                           <Icon name="refresh" size={14} />
-                          Réimporter
+                          {t('Réimporter', 'Re-import')}
                         </button>
                       )}
                       {canTrash && (
                         <button type="button" disabled={busy} onClick={() => setConfirming('trash')} className="btn inline-flex items-center gap-2 rounded-full border border-border px-4 py-1.5 text-sm text-danger hover:border-danger">
                           <Icon name="trash" size={14} />
-                          Mettre à la corbeille
+                          {t('Mettre à la corbeille', 'Move to trash')}
                         </button>
                       )}
                     </>
@@ -570,16 +571,16 @@ export function VeilleScreen({ canTrash = false, canReingest = false }: { canTra
         )}
       </AnimatePresence>
       {confirming === 'trash' && current && (
-        <Confirm title="Mettre cette note à la corbeille ?" confirmLabel="Mettre à la corbeille" onCancel={() => setConfirming(null)} onConfirm={() => void move(current, 'trash')}>
+        <Confirm title={t('Mettre cette note à la corbeille ?', 'Move this note to the trash?')} confirmLabel={t('Mettre à la corbeille', 'Move to trash')} onCancel={() => setConfirming(null)} onConfirm={() => void move(current, 'trash')}>
           <p className="text-sm text-muted">
-            La note passe dans la corbeille. Sa vidéo et son image sont conservées et elle ne sera pas réimportée. Vous pourrez la restaurer depuis l’onglet Corbeille.
+            {t('La note passe dans la corbeille. Sa vidéo et son image sont conservées et elle ne sera pas réimportée. Vous pourrez la restaurer depuis l’onglet Corbeille.', 'The note moves to the trash. Its video and image are kept and it will not be re-imported. You can restore it from the Trash tab.')}
           </p>
         </Confirm>
       )}
       {confirming === 'reingest' && current && (
-        <Confirm title="Réimporter cette note ?" confirmLabel="Réimporter" onCancel={() => setConfirming(null)} onConfirm={() => void reingest(current)}>
+        <Confirm title={t('Réimporter cette note ?', 'Re-import this note?')} confirmLabel={t('Réimporter', 'Re-import')} onCancel={() => setConfirming(null)} onConfirm={() => void reingest(current)}>
           <p className="text-sm text-muted">
-            Le contenu est relu à sa source, puis le résumé, la transcription et les tags de la note sont réécrits. Ce que vous avez modifié à la main dans la note est perdu.
+            {t('Le contenu est relu à sa source, puis le résumé, la transcription et les tags de la note sont réécrits. Ce que vous avez modifié à la main dans la note est perdu.', 'The content is read again from its source, then the note’s summary, transcript and tags are rewritten. Anything you edited by hand in the note is lost.')}
           </p>
         </Confirm>
       )}

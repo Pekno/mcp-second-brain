@@ -1,6 +1,9 @@
 import { afterEach, vi } from 'vitest';
 import { cleanup } from '@testing-library/react';
 
+// The UI tests assert the French strings: the language is read once, when a test file imports i18n.
+document.documentElement.lang = 'fr';
+
 // jsdom has no matchMedia. Tests run with reduced motion unless a file sets window.__reduceMotion = false
 // BEFORE the first render (motion reads the preference once).
 declare global {

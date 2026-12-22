@@ -1,23 +1,24 @@
 import { useRef, useState, type UIEvent } from 'react';
+import { t } from '../i18n';
 import { Card } from '../motion-kit';
 import { agoText, daysBetween, eur, longDate, pct, qty, type PfInstrument, type PfPosition, type PfTx, type PfView } from '../portfolio-kit';
 import { Icon, type IconName } from '../icons';
 import { renderInline } from '../inline-md';
 import { Badge, DETAILS, EditButton, Empty, Section, Summary, ghostBtn } from './ui';
 
-const STATUS: Record<string, string> = { watching: 'en suivi' };
+const STATUS: Record<string, string> = { watching: t('en suivi', 'watching') };
 /** The audit's read of the thesis. Icon and words carry it, colour only reinforces. */
 const CONFIDENCE: Record<string, { label: string; icon: IconName; tone: string }> = {
-  high: { label: 'Confiance forte', icon: 'circleCheck', tone: 'text-ok' },
-  medium: { label: 'Confiance moyenne', icon: 'eye', tone: 'text-warn' },
-  low: { label: 'Confiance faible', icon: 'circleAlert', tone: 'text-danger' },
+  high: { label: t('Confiance forte', 'High confidence'), icon: 'circleCheck', tone: 'text-ok' },
+  medium: { label: t('Confiance moyenne', 'Medium confidence'), icon: 'eye', tone: 'text-warn' },
+  low: { label: t('Confiance faible', 'Low confidence'), icon: 'circleAlert', tone: 'text-danger' },
 };
 const navBtn = 'btn inline-flex rounded-full border border-border p-1.5 text-fg hover:border-accent hover:text-accent disabled:hover:border-border disabled:hover:text-fg';
 
 function Countdown({ date, now, watching }: { date: string; now: string; watching: boolean }) {
   const d = daysBetween(now, date);
-  if (d >= 0) return <span>{d === 0 ? 'aujourd’hui' : `dans ${d} j`}</span>;
-  return <span className={watching ? 'font-medium text-warn' : ''}>en retard de {-d} j</span>;
+  if (d >= 0) return <span>{d === 0 ? t('aujourd’hui', 'today') : t(`dans ${d} j`, `in ${d} d`)}</span>;
+  return <span className={watching ? 'font-medium text-warn' : ''}>{t(`en retard de ${-d} j`, `${-d} d overdue`)}</span>;
 }
 
 /** Past this, a thesis or an entry condition may run over the 4 lines a card shows. */
@@ -40,30 +41,30 @@ function PisteCard({ i, p, now, solo, onEdit }: { i: PfInstrument; p: PfPosition
           <p className="font-medium">{i.name}</p>
           <p className="text-xs text-muted"><span className="font-mono">{i.ticker}</span>{n?.status && <> · <Badge>{Object.hasOwn(STATUS, n.status) ? STATUS[n.status] : n.status}</Badge></>}</p>
         </div>
-        <EditButton label={`Modifier l’instrument ${i.ticker}`} onClick={() => onEdit(i.ticker)} />
+        <EditButton label={t(`Modifier l’instrument ${i.ticker}`, `Edit instrument ${i.ticker}`)} onClick={() => onEdit(i.ticker)} />
       </div>
       {conf && <p className={`inline-flex items-center gap-1.5 rounded-full border border-current/30 px-2.5 py-0.5 text-xs font-medium ${conf.tone}`}><Icon name={conf.icon} size={14} />{conf.label}</p>}
       <div className="flex flex-wrap gap-x-6 gap-y-1">
         {price !== null && (
           <p className="tabular-nums">
             {eur(price)}
-            {perf !== null && n?.intro_price != null && <span className="text-muted"> · {pct(perf)} depuis l’introduction ({eur(n.intro_price)})</span>}
+            {perf !== null && n?.intro_price != null && <span className="text-muted"> · {pct(perf)} {t('depuis l’introduction', 'since introduction')} ({eur(n.intro_price)})</span>}
           </p>
         )}
         {n?.review_by && (
-          <p><span className="text-muted">L’audit tranche avant le</span> {longDate(n.review_by)} · <Countdown date={n.review_by} now={now} watching={n.status === 'watching'} /></p>
+          <p><span className="text-muted">{t('L’audit tranche avant le', 'The audit decides by')}</span> {longDate(n.review_by)} · <Countdown date={n.review_by} now={now} watching={n.status === 'watching'} /></p>
         )}
       </div>
       {(n?.thesis || n?.entry_condition) && (
         <div className="grid gap-x-8 gap-y-1.5 lg:grid-cols-2">
-          {n.thesis && <p className={clamp}><span className="text-muted">Thèse :</span> {n.thesis}</p>}
-          {n.entry_condition && <p className={clamp}><span className="text-muted">Entrée :</span> {n.entry_condition}</p>}
+          {n.thesis && <p className={clamp}><span className="text-muted">{t('Thèse :', 'Thesis:')}</span> {n.thesis}</p>}
+          {n.entry_condition && <p className={clamp}><span className="text-muted">{t('Entrée :', 'Entry:')}</span> {n.entry_condition}</p>}
         </div>
       )}
-      {long && <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="btn inline-flex items-center gap-1 text-accent hover:underline"><Icon name="chevronRight" size={14} className={`transition-transform duration-200 ease-out motion-reduce:transition-none ${open ? '-rotate-90' : 'rotate-90'}`} />{open ? 'Réduire' : 'Lire la suite'}</button>}
+      {long && <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="btn inline-flex items-center gap-1 text-accent hover:underline"><Icon name="chevronRight" size={14} className={`transition-transform duration-200 ease-out motion-reduce:transition-none ${open ? '-rotate-90' : 'rotate-90'}`} />{open ? t('Réduire', 'Collapse') : t('Lire la suite', 'Read more')}</button>}
       {n && n.log.length > 0 && (
         <details className={`${DETAILS} text-xs`}>
-          <Summary>Journal ({n.log.length})</Summary>
+          <Summary>{t('Journal', 'Log')} ({n.log.length})</Summary>
           <ul className="mt-1 space-y-0.5">{n.log.map((l, k) => <li key={k}><span className="text-muted">{longDate(l.date)}</span> · {l.note}</li>)}</ul>
         </details>
       )}
@@ -89,28 +90,28 @@ export function Pistes({ instruments, positions, now, onEdit }: { instruments: P
     setAt(Math.round((el.scrollLeft / (el.scrollWidth - el.clientWidth)) * last) || 0);
   };
   return (
-    <Section title="Pistes" meta="liste de suivi, jamais détenue">
-      {watched.length === 0 ? <Empty>Aucune piste. Cochez « Liste de suivi » sur un instrument pour en suivre une.</Empty> : (
+    <Section title={t('Pistes', 'Leads')} meta={t('liste de suivi, jamais détenue', 'watchlist, never held')}>
+      {watched.length === 0 ? <Empty>{t('Aucune piste. Cochez « Liste de suivi » sur un instrument pour en suivre une.', 'No leads. Tick “Watchlist only” on an instrument to follow one.')}</Empty> : (
         <>
-        {active.length === 0 && <Empty>Aucune piste active.</Empty>}
+        {active.length === 0 && <Empty>{t('Aucune piste active.', 'No active leads.')}</Empty>}
         <ul ref={rail} onScroll={onScroll} className="flex snap-x snap-mandatory items-start gap-3 overflow-x-auto scroll-smooth [scrollbar-width:none] motion-reduce:scroll-auto">{/* items-start: a card opened by its reader must not stretch the others into empty boxes */}
           {active.map((i) => <PisteCard key={i.ticker} i={i} p={pos.get(i.ticker)} now={now} solo={last === 0} onEdit={onEdit} />)}
         </ul>
         {last > 0 && (
           <div className="mt-3 flex items-center justify-center gap-3 text-sm text-muted">
-            <button type="button" aria-label="Piste précédente" disabled={at <= 0} onClick={() => go(at - 1)} className={navBtn}><Icon name="chevronRight" size={14} className="rotate-180" /></button>
+            <button type="button" aria-label={t('Piste précédente', 'Previous lead')} disabled={at <= 0} onClick={() => go(at - 1)} className={navBtn}><Icon name="chevronRight" size={14} className="rotate-180" /></button>
             <span className="tabular-nums" aria-live="polite">{Math.min(at, last) + 1} / {active.length}</span>
-            <button type="button" aria-label="Piste suivante" disabled={at >= last} onClick={() => go(at + 1)} className={navBtn}><Icon name="chevronRight" size={14} /></button>
+            <button type="button" aria-label={t('Piste suivante', 'Next lead')} disabled={at >= last} onClick={() => go(at + 1)} className={navBtn}><Icon name="chevronRight" size={14} /></button>
           </div>
         )}
         {dropped.length > 0 && (
           <details className={`${DETAILS} mt-4 text-sm`}>
-            <Summary>Pistes retirées par l’audit ({dropped.length})</Summary>
+            <Summary>{t('Pistes retirées par l’audit', 'Leads dropped by the audit')} ({dropped.length})</Summary>
             <ul className="mt-2 divide-y divide-border">
               {dropped.map((i) => (
                 <li key={i.ticker} className="flex items-center justify-between gap-3 py-2">
                   <span><span className="font-mono text-xs font-medium">{i.ticker}</span> <span className="text-muted">{i.name}</span></span>
-                  <EditButton label={`Modifier l’instrument ${i.ticker}`} onClick={() => onEdit(i.ticker)} />
+                  <EditButton label={t(`Modifier l’instrument ${i.ticker}`, `Edit instrument ${i.ticker}`)} onClick={() => onEdit(i.ticker)} />
                 </li>
               ))}
             </ul>
@@ -128,21 +129,21 @@ export function Audit({ summary, now }: { summary: NonNullable<PfView['summary']
   const lead = /^\*\*(.+?)\*\*\s*(.*)$/.exec(first); // "**Titre.** détail"
   const title = lead?.[1] ?? first;
   const detail = lead?.[2] ?? '';
-  const calm = /aucune action|rien [àa] faire/i.test(title); // nothing to do today: same card, quieter
+  const calm = /aucune action|rien [àa] faire|no action|nothing to do/i.test(title); // nothing to do today: same card, quieter
   return (
     <Card className="relative overflow-hidden p-6 pl-7">
       <span aria-hidden className={`pointer-events-none absolute inset-y-0 left-0 w-1.5 ${calm ? 'bg-ok' : 'bg-accent'}`} />
       {!calm && <span aria-hidden className="pointer-events-none absolute inset-0 bg-linear-to-r from-accent/10 to-transparent to-60%" />}
       <div className="relative">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className={`flex items-center gap-1.5 text-xs font-semibold tracking-widest uppercase ${calm ? 'text-ok' : 'text-accent'}`}><Icon name={calm ? 'circleCheck' : 'flag'} size={14} />Prochaine meilleure action</h2>
-          <span className="text-sm text-muted">Audit du {longDate(summary.date)} · {agoText(daysBetween(summary.date, now))}</span>
+          <h2 className={`flex items-center gap-1.5 text-xs font-semibold tracking-widest uppercase ${calm ? 'text-ok' : 'text-accent'}`}><Icon name={calm ? 'circleCheck' : 'flag'} size={14} />{t('Prochaine meilleure action', 'Next best action')}</h2>
+          <span className="text-sm text-muted">{t('Audit du', 'Audit of')} {longDate(summary.date)} · {agoText(daysBetween(summary.date, now))}</span>
         </div>
         <p className="mt-2 text-2xl leading-snug font-medium">{renderInline(title, 't')}</p>
         {detail && <p className="mt-2 max-w-prose">{renderInline(detail, 'd')}</p>}
         {rest.length > 0 && (
           <details className={`${DETAILS} mt-4 text-sm`}>
-            <Summary>Reste du résumé ({rest.length})</Summary>
+            <Summary>{t('Reste du résumé', 'Rest of the summary')} ({rest.length})</Summary>
             <ul className="mt-2 space-y-1.5">{rest.map((l, k) => <li key={k}>{renderInline(l, `${k}-`)}</li>)}</ul>
           </details>
         )}
@@ -159,7 +160,7 @@ const RECENT = 10;
 export function Ledger({ txs, onEdit }: { txs: PfTx[]; onEdit: (t: PfTx) => void }) {
   const [all, setAll] = useState(false);
   const [ticker, setTicker] = useState('');
-  if (txs.length === 0) return <Section title="Transactions"><Empty>Aucune transaction. Enregistrez vos achats d’ouverture pour initialiser quantités et PRU.</Empty></Section>;
+  if (txs.length === 0) return <Section title={t('Transactions', 'Transactions')}><Empty>{t('Aucune transaction. Enregistrez vos achats d’ouverture pour initialiser quantités et PRU.', 'No transactions. Record your opening purchases to initialise quantities and avg. cost.')}</Empty></Section>;
   const tickers = [...new Set(txs.map((t) => t.ticker))].sort();
   const pick = tickers.includes(ticker) ? ticker : ''; // an edit may have removed the selected ticker
   const list = [...txs].reverse().filter((t) => !pick || t.ticker === pick);
@@ -167,12 +168,12 @@ export function Ledger({ txs, onEdit }: { txs: PfTx[]; onEdit: (t: PfTx) => void
   return (
     <Card className="p-6">
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="text-lg">Transactions</h2>
+        <h2 className="text-lg">{t('Transactions', 'Transactions')}</h2>
         <div className="flex items-center gap-3 text-sm text-muted">
-          <span>{txs.length} enregistrées · les plus récentes d’abord</span>
+          <span>{txs.length} {t('enregistrées · les plus récentes d’abord', 'recorded · most recent first')}</span>
           {tickers.length > 1 && (
-            <select aria-label="Filtrer par ticker" className="rounded-lg border border-border bg-surface px-2 py-1 text-xs text-fg" value={pick} onChange={(e) => setTicker(e.target.value)}>
-              <option value="">Tous les tickers</option>
+            <select aria-label={t('Filtrer par ticker', 'Filter by ticker')} className="rounded-lg border border-border bg-surface px-2 py-1 text-xs text-fg" value={pick} onChange={(e) => setTicker(e.target.value)}>
+              <option value="">{t('Tous les tickers', 'All tickers')}</option>
               {tickers.map((t) => <option key={t} value={t}>{t}</option>)}
             </select>
           )}
@@ -180,26 +181,26 @@ export function Ledger({ txs, onEdit }: { txs: PfTx[]; onEdit: (t: PfTx) => void
       </div>
       <div className="relative overflow-x-auto">
         <table className="w-full text-sm">
-          <thead><tr><th className={th}>n°</th><th className={th}>Date</th><th className={th}>Sens</th><th className={th}>Ticker</th><th className={`${th} text-right`}>Qté</th><th className={`${th} text-right`}>Prix unitaire</th><th className={`${th} text-right`}>Frais</th><th className={th}>Note</th><th><span className="sr-only">Actions</span></th></tr></thead>
+          <thead><tr><th className={th}>n°</th><th className={th}>{t('Date', 'Date')}</th><th className={th}>{t('Sens', 'Side')}</th><th className={th}>Ticker</th><th className={`${th} text-right`}>{t('Qté', 'Qty')}</th><th className={`${th} text-right`}>{t('Prix unitaire', 'Unit price')}</th><th className={`${th} text-right`}>{t('Frais', 'Fees')}</th><th className={th}>Note</th><th><span className="sr-only">Actions</span></th></tr></thead>
           <tbody className="divide-y divide-border">
-            {rows.map((t) => (
-              <tr key={t.id} className="transition-colors duration-150 hover:bg-surface-2/60">
-                <td className={`${td} text-xs text-muted`}>{t.id}</td>
-                <td className={`${td} font-mono text-xs`}>{t.at}</td>
-                <td className={`${td} text-xs font-medium ${t.side === 'buy' ? 'text-ok' : 'text-danger'}`}>{t.side === 'buy' ? 'ACHAT' : 'VENTE'}</td>
-                <td className={`${td} font-mono text-xs font-medium`}>{t.ticker}</td>
-                <td className={num}>{qty(t.quantity)}</td>
-                <td className={num}>{eur(t.unitPrice)}</td>
-                <td className={num}>{t.fees ? eur(t.fees) : '—'}</td>
-                <td className={`${td} text-muted`}>{t.internal && <span className="mr-1.5 rounded border border-border px-1 text-[11px]">interne</span>}{t.note}</td>
-                <td className={td}><EditButton label={`Modifier la transaction ${t.id}`} onClick={() => onEdit(t)} /></td>
+            {rows.map((tx) => (
+              <tr key={tx.id} className="transition-colors duration-150 hover:bg-surface-2/60">
+                <td className={`${td} text-xs text-muted`}>{tx.id}</td>
+                <td className={`${td} font-mono text-xs`}>{tx.at}</td>
+                <td className={`${td} text-xs font-medium ${tx.side === 'buy' ? 'text-ok' : 'text-danger'}`}>{tx.side === 'buy' ? t('ACHAT', 'BUY') : t('VENTE', 'SELL')}</td>
+                <td className={`${td} font-mono text-xs font-medium`}>{tx.ticker}</td>
+                <td className={num}>{qty(tx.quantity)}</td>
+                <td className={num}>{eur(tx.unitPrice)}</td>
+                <td className={num}>{tx.fees ? eur(tx.fees) : '—'}</td>
+                <td className={`${td} text-muted`}>{tx.internal && <span className="mr-1.5 rounded border border-border px-1 text-[11px]">{t('interne', 'internal')}</span>}{tx.note}</td>
+                <td className={td}><EditButton label={t(`Modifier la transaction ${tx.id}`, `Edit transaction ${tx.id}`)} onClick={() => onEdit(tx)} /></td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
       {list.length > RECENT && (
-        <button type="button" className={`${ghostBtn} mt-3 inline-flex items-center gap-1.5`} onClick={() => setAll((a) => !a)}><Icon name="chevronRight" size={14} className={`transition-transform duration-200 ease-out motion-reduce:transition-none ${all ? '-rotate-90' : 'rotate-90'}`} />{all ? 'Réduire' : `Afficher les ${list.length} transactions`}</button>
+        <button type="button" className={`${ghostBtn} mt-3 inline-flex items-center gap-1.5`} onClick={() => setAll((a) => !a)}><Icon name="chevronRight" size={14} className={`transition-transform duration-200 ease-out motion-reduce:transition-none ${all ? '-rotate-90' : 'rotate-90'}`} />{all ? t('Réduire', 'Collapse') : t(`Afficher les ${list.length} transactions`, `Show all ${list.length} transactions`)}</button>
       )}
     </Card>
   );

@@ -186,6 +186,10 @@ describe('summaryFromReport', () => {
     expect(summaryFromReport('1. Résumé exécutif\nRAS.\n2. Mes positions\nx')).toBe('RAS.');
     expect(summaryFromReport('no sections here')).toBe('');
   });
+
+  it('finds an English report\'s executive summary', () => {
+    expect(summaryFromReport('## 1. Executive summary\nHold.\n## 2. Positions\nx')).toBe('Hold.');
+  });
 });
 
 describe('auditPushBody', () => {

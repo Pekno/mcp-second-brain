@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CERT_SHA256 } from './shared/vault-tls.js';
+import { LANGS } from './lang.js';
 
 /**
  * Runner configuration — env-only, like the server (invariant #5: credentials never
@@ -97,6 +98,8 @@ const schema = z.object({
     .default(''),
   /** Vault folder the daily audit reports land in. */
   INVEST_VAULT_FOLDER: z.string().default('Finance/Investments'),
+  /** Language Claude writes summaries, briefings and audits in, and of the pushes (same key as the brain). */
+  APP_LANGUAGE: z.enum(LANGS).or(z.literal('')).default('').transform((v) => v || 'en'), // compose passes '' when unset
   /**
    * Deterministic Yahoo quote poller (job #4): minutes between fetches, 0 = disabled.
    * On by default — it is free (no Claude) and dormant while no instrument has a

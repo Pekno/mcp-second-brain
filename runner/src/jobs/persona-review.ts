@@ -8,6 +8,7 @@ import type { ClaudeAuth } from '../claude.js';
 import { openBrain } from '../brain-client.js';
 import { notify } from '../scheduler.js';
 import type { RunnerConfig } from '../config.js';
+import { languageName, type Lang } from '../lang.js';
 import { log } from '../log.js';
 import { norm } from '../learned.js';
 import { BOOKMARKS_TOPIC } from './instagram-bookmarks.js';
@@ -62,6 +63,7 @@ interface Described {
   routes_when?: string | null;
   persona?: string | null;
   layered_persona?: string | null;
+  effective_language?: Lang | null;
   sources?: { obsidian?: { folder?: string } };
 }
 
@@ -234,6 +236,7 @@ export async function reviewPersonas(deps: PersonaDeps): Promise<JobResult> {
           deps.rules.trim(),
           '',
           `Topic: ${d.label}${d.routes_when ? ` — ${d.routes_when}` : ''}`,
+          ...(d.effective_language ? [`Topic language: write the persona and the guide in ${languageName(d.effective_language)}, whatever the current persona's language.`] : []),
           `Topic folder (a new guide note is filed here): ${folder.replace(/\/+$/, '')}`,
           '',
           `<current_persona length="${persona.length}">`,

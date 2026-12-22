@@ -6,6 +6,7 @@ import { scaffoldTopic, unscaffoldTopic } from '../../brain/taxonomy/scaffold.js
 import { normalizeTag } from '../../brain/tags.js';
 import { PERSONA_MAX } from '../../brain/taxonomy/store.js';
 import { TOPIC_ICONS } from '../../brain/taxonomy/style.js';
+import { LANGS, type Lang } from '../../brain/lang.js';
 
 /** Canonicalize a tags patch, dropping empties; undefined stays undefined (no change on update). */
 function normTags(tags: string[] | undefined): string[] | undefined {
@@ -53,6 +54,7 @@ export const describeTopic: ToolFactory = (ctx: ServerContext): ToolDef => ({
         ...topic,
         effective_sensitivity: ctx.store.effectiveSensitivity(slug),
         layered_persona: ctx.store.layeredPersona(slug),
+        effective_language: ctx.store.effectiveLanguage(slug),
       });
     }),
 });
@@ -99,6 +101,7 @@ export const createTopic: ToolFactory = (ctx: ServerContext): ToolDef => ({
       icon: z
         .enum(TOPIC_ICONS)
         .describe('The icon that best depicts this topic in the UI. Its colour is assigned automatically: a main topic gets its own, a sub-topic a variant of its parent\'s'),
+      language: z.enum(LANGS).optional().describe('Language to answer in for this topic and its sub-topics; omit to inherit'),
     },
   },
   handler: (args) =>
@@ -112,6 +115,7 @@ export const createTopic: ToolFactory = (ctx: ServerContext): ToolDef => ({
         persona: args.persona as string | undefined,
         tags: normTags(args.tags as string[] | undefined),
         icon: args.icon as string,
+        language: args.language as Lang | undefined,
       });
       return ok(result);
     }),
@@ -122,7 +126,7 @@ export const updateTopic: ToolFactory = (ctx: ServerContext): ToolDef => ({
   config: {
     title: 'Update topic',
     description:
-      'Patch an existing topic (label, routes_when, sensitivity, sources, persona, tags, icon). Replacing an ' +
+      'Patch an existing topic (label, routes_when, sensitivity, sources, persona, tags, icon, language). Replacing an ' +
       'existing `persona` (max 1200 chars) requires `confirm: true`; the old text is kept in history. ' +
       'To LINK a source to this topic, set its `sources` slice — do NOT create a note for it. ' +
       'GitHub repos: `sources: { github: { repos: ["owner/repo", ...] } }`. ' +
@@ -139,6 +143,7 @@ export const updateTopic: ToolFactory = (ctx: ServerContext): ToolDef => ({
       persona: z.string().max(PERSONA_MAX).optional().describe('Replace the topic rules'),
       tags: z.array(z.string()).optional().describe('Replace the topic canonical tags'),
       icon: z.enum(TOPIC_ICONS).optional().describe('Replace the topic icon'),
+      language: z.enum(LANGS).optional().describe('Language to answer in for this topic and its sub-topics'),
       confirm: z.boolean().default(false).describe('Must be true to replace an existing persona'),
     },
   },
@@ -164,6 +169,7 @@ export const updateTopic: ToolFactory = (ctx: ServerContext): ToolDef => ({
           persona: args.persona as string | undefined,
           tags: normTags(args.tags as string[] | undefined),
           icon: args.icon as string | undefined,
+          language: args.language as Lang | undefined,
         },
         ctx.now(),
       );

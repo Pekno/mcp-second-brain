@@ -4,6 +4,7 @@ import { dirname } from 'node:path';
 import { z } from 'zod';
 import type { AdapterRegistry } from '../adapters/registry.js';
 import { TOPIC_ICONS, nextColor } from './style.js';
+import type { Lang } from '../lang.js';
 
 /** Topics table schema, inlined as a string so it ships in dist (tsc won't copy a .sql file). */
 const SCHEMA_SQL = `
@@ -17,6 +18,7 @@ CREATE TABLE IF NOT EXISTS topics (
   tags        TEXT NOT NULL DEFAULT '[]',
   icon        TEXT,
   color       TEXT,
+  language    TEXT,
   created_at  TEXT NOT NULL,
   updated_at  TEXT NOT NULL
 );
@@ -116,6 +118,8 @@ export interface Topic {
   icon: string | null;
   /** Main topics only: the colour slot the store assigned (TOPIC_COLORS). Sub-topics are null: see `topicColor`. */
   color: string | null;
+  /** Language agents answer in for this topic (and its sub-topics, unless they set their own); null = no rule. */
+  language: Lang | null;
   created_at: string;
   updated_at: string;
 }
@@ -136,6 +140,7 @@ export interface CreateTopicInput {
   persona?: string;
   tags?: string[];
   icon?: string;
+  language?: Lang;
 }
 
 export interface UpdateTopicPatch {
@@ -146,6 +151,7 @@ export interface UpdateTopicPatch {
   persona?: string;
   tags?: string[];
   icon?: string;
+  language?: Lang;
 }
 
 interface TopicRow {
@@ -158,6 +164,7 @@ interface TopicRow {
   tags: string;
   icon: string | null;
   color: string | null;
+  language: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -229,6 +236,7 @@ export class TopicStore {
     if (!have.has('tags')) this.db.exec("ALTER TABLE topics ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'");
     if (!have.has('icon')) this.db.exec('ALTER TABLE topics ADD COLUMN icon TEXT');
     if (!have.has('color')) this.db.exec('ALTER TABLE topics ADD COLUMN color TEXT');
+    if (!have.has('language')) this.db.exec('ALTER TABLE topics ADD COLUMN language TEXT');
   }
 
   /**
@@ -290,6 +298,7 @@ export class TopicStore {
       tags: JSON.parse(row.tags ?? '[]') as string[],
       icon: row.icon,
       color: row.color,
+      language: row.language === 'fr' || row.language === 'en' ? row.language : null,
       created_at: row.created_at,
       updated_at: row.updated_at,
     };
@@ -359,9 +368,21 @@ export class TopicStore {
    */
   layeredPersona(slug: string): string | null {
     const personas = this.lineageOf(slug).filter((t) => t.persona && t.persona.trim());
-    if (personas.length === 0) return null;
-    if (personas.length === 1) return personas[0]!.persona!.trim();
-    return personas.map((t) => `## ${t.label}\n${t.persona!.trim()}`).join('\n\n');
+    const lang = this.effectiveLanguage(slug);
+    // The language rule rides on the persona: it is what every agent already reads for a topic.
+    const rule = lang === 'en' ? 'Answer in English.' : lang === 'fr' ? 'Réponds en français.' : null;
+    const text =
+      personas.length === 0
+        ? null
+        : personas.length === 1
+          ? personas[0]!.persona!.trim()
+          : personas.map((t) => `## ${t.label}\n${t.persona!.trim()}`).join('\n\n');
+    return rule ? (text ? `${text}\n\n${rule}` : rule) : text;
+  }
+
+  /** A topic's language: its own, else its nearest ancestor's; null when none sets one. */
+  effectiveLanguage(slug: string): Lang | null {
+    return this.lineageOf(slug).reduce<Lang | null>((l, t) => t.language ?? l, null);
   }
 
   /** Insert a topic. `now` is injected for testability (no clock in the store). */
@@ -384,8 +405,8 @@ export class TopicStore {
     const used = (this.db.prepare('SELECT color FROM topics WHERE color IS NOT NULL').all() as { color: string }[]).map((r) => r.color);
     this.db
       .prepare(
-        `INSERT INTO topics (slug, label, routes_when, sensitivity, sources, persona, tags, icon, color, created_at, updated_at)
-         VALUES (@slug, @label, @routes_when, @sensitivity, @sources, @persona, @tags, @icon, @color, @created_at, @updated_at)`,
+        `INSERT INTO topics (slug, label, routes_when, sensitivity, sources, persona, tags, icon, color, language, created_at, updated_at)
+         VALUES (@slug, @label, @routes_when, @sensitivity, @sources, @persona, @tags, @icon, @color, @language, @created_at, @updated_at)`,
       )
       .run({
         slug: input.slug,
@@ -397,6 +418,7 @@ export class TopicStore {
         tags: JSON.stringify(input.tags ?? []),
         icon: input.icon ?? null,
         color: parent ? null : nextColor(used),
+        language: input.language ?? null,
         created_at: now,
         updated_at: now,
       });
@@ -427,7 +449,7 @@ export class TopicStore {
       this.db
         .prepare(
           `UPDATE topics SET label=@label, routes_when=@routes_when, sensitivity=@sensitivity,
-           sources=@sources, persona=@persona, tags=@tags, icon=@icon, updated_at=@updated_at WHERE slug=@slug`,
+           sources=@sources, persona=@persona, tags=@tags, icon=@icon, language=@language, updated_at=@updated_at WHERE slug=@slug`,
         )
         .run({
           slug,
@@ -438,6 +460,7 @@ export class TopicStore {
           persona: patch.persona ?? existing.persona,
           tags: JSON.stringify(patch.tags ?? existing.tags),
           icon: patch.icon ?? existing.icon,
+          language: patch.language ?? existing.language,
           updated_at: now,
         });
     })();

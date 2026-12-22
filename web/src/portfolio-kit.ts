@@ -1,15 +1,16 @@
 import { reloadForSignIn } from './api';
+import { LOCALE, t } from './i18n';
 
 export const P = '/ui/runner/portfolio';
 
-const fmtEur = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR' });
+const fmtEur = new Intl.NumberFormat(LOCALE, { style: 'currency', currency: 'EUR' });
 export const eur = (n: number) => fmtEur.format(n);
 // exceptZero looks at the rounded value: -0,3 € at 0 decimals prints "0 €", not "-0 €".
-const fmtSigned = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR', signDisplay: 'exceptZero' });
+const fmtSigned = new Intl.NumberFormat(LOCALE, { style: 'currency', currency: 'EUR', signDisplay: 'exceptZero' });
 export const signedEur = (n: number) => fmtSigned.format(n);
-const fmtQty = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 4 });
+const fmtQty = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 4 });
 export const qty = (n: number) => fmtQty.format(n);
-const fmtPct = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1, signDisplay: 'exceptZero' });
+const fmtPct = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 1, signDisplay: 'exceptZero' });
 export const pct = (n: number) => `${fmtPct.format(n)} %`;
 
 /** "1 234,56" / "1234.5" / "12,5" -> number; null when it is not a plain number. */
@@ -119,22 +120,22 @@ export const today = () => {
 export const plainNum = (n: number) => n.toFixed(10).replace(/\.?0+$/, '').replace('.', ',') || '0';
 
 // ---------------------------------------------------------------- display + derived figures (pure)
-const fmtEur0 = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
+const fmtEur0 = new Intl.NumberFormat(LOCALE, { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
 export const eur0 = (n: number) => fmtEur0.format(n);
-const fmtSigned0 = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0, signDisplay: 'exceptZero' });
+const fmtSigned0 = new Intl.NumberFormat(LOCALE, { style: 'currency', currency: 'EUR', maximumFractionDigits: 0, signDisplay: 'exceptZero' });
 export const signedEur0 = (n: number) => fmtSigned0.format(n);
-const fmt1 = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 });
+const fmt1 = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 1 });
 /** Axis label: 950 € · 1,5 k€ · 2 M€. */
 export const shortEur = (n: number) => (Math.abs(n) >= 1e6 ? `${fmt1.format(n / 1e6)} M€` : Math.abs(n) >= 1000 ? `${fmt1.format(n / 1000)} k€` : `${fmt1.format(n)} €`);
-const fmt1f = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const fmt1f = new Intl.NumberFormat(LOCALE, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 export const share = (n: number) => `${fmt1f.format(n)} %`;
 
 const ms = (iso: string) => Date.parse(`${iso}T00:00:00Z`);
 export const daysBetween = (from: string, to: string) => Math.round((ms(to) - ms(from)) / 86_400_000);
 export const shortDate = (iso: string, year = false) =>
-  new Date(ms(iso)).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', ...(year ? { year: 'numeric' } : {}), timeZone: 'UTC' });
-export const longDate = (iso: string) => new Date(ms(iso)).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
-export const agoText = (days: number) => (days <= 0 ? 'aujourd’hui' : days === 1 ? 'hier' : `il y a ${days} j`);
+  new Date(ms(iso)).toLocaleDateString(LOCALE, { day: 'numeric', month: 'short', ...(year ? { year: 'numeric' } : {}), timeZone: 'UTC' });
+export const longDate = (iso: string) => new Date(ms(iso)).toLocaleDateString(LOCALE, { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+export const agoText = (days: number) => (days <= 0 ? t('aujourd’hui', 'today') : days === 1 ? t('hier', 'yesterday') : t(`il y a ${days} j`, `${days} d ago`));
 
 /** 1/2/5 × 10ⁿ ticks inside [lo, hi]: the smallest such step that leaves at most `want` of them. */
 export function niceTicks(lo: number, hi: number, want = 4): number[] {

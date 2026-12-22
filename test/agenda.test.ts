@@ -326,12 +326,21 @@ describe('formatDigest', () => {
       item({ text: 'RDV dentiste', kind: 'task', title: 'Douleurs dents', uri: 'Sante/Dents.md' }),
       item({ text: 'v1.0', kind: 'milestone', title: 'r1: v1.0', uri: 'https://x/1', daysUntil: 4, date: '2026-07-10' }),
     ]);
-    expect(text).toContain('⏰ En retard :');
-    expect(text).toContain('• CT voiture [Car/CT.md] (J+3)');
-    expect(text).toContain("📅 Aujourd'hui :");
+    expect(text).toContain('⏰ Overdue:');
+    expect(text).toContain('• CT voiture [Car/CT.md] (D+3)');
+    expect(text).toContain('📅 Today:');
     expect(text).toContain('• RDV dentiste — Douleurs dents [Sante/Dents.md]');
-    expect(text).toContain('🔜 À venir :');
-    expect(text).toContain('• v1.0 — r1: v1.0 [https://x/1] (J-4, 2026-07-10)');
+    expect(text).toContain('🔜 Upcoming:');
+    expect(text).toContain('• v1.0 — r1: v1.0 [https://x/1] (D-4, 2026-07-10)');
+  });
+
+  it('renders in French when APP_LANGUAGE=fr', () => {
+    const text = formatDigest(
+      [item({ text: 'CT', uri: 'Car/CT.md', daysUntil: -2 }), item({ text: 'Appel', kind: 'remind', time: '09:00', uri: 'a.md' })],
+      'fr',
+    );
+    expect(text).toContain('⏰ En retard :\n• CT [Car/CT.md] (J+2)');
+    expect(text).toContain("📅 Aujourd'hui :\n• Appel à 09:00 (rappel) [a.md]");
   });
 
   it('returns empty string when there is nothing', () => {
@@ -369,7 +378,7 @@ describe('scheduler', () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]?.url).toBe('https://ntfy.example.com/brain');
     expect(calls[0]?.auth).toBe('Bearer tok');
-    expect(calls[0]?.title).toBe(`Agenda du ${TODAY}`);
+    expect(calls[0]?.title).toBe(`Agenda for ${TODAY}`);
     expect(calls[0]?.body).toContain('visible');
     expect(calls[0]?.body).not.toContain('hidden');
   });
@@ -393,12 +402,12 @@ describe('scheduler', () => {
 
     expect(calls).toHaveLength(2); // the digest + ONE delayed push (not past, not future-day items)
     const push = calls[1]!;
-    expect(push.title).toBe('Rappel');
-    expect(push.body).toContain('RDV dentiste à 23:59');
+    expect(push.title).toBe('Reminder');
+    expect(push.body).toContain('RDV dentiste at 23:59');
     const expected = new Date(NOW);
     expected.setHours(23, 59, 0, 0);
     expect(push.delay).toBe(String(Math.floor(expected.getTime() / 1000)));
-    expect(calls[0]?.body).toContain('à 23:59'); // digest line carries the time too
+    expect(calls[0]?.body).toContain('at 23:59'); // digest line carries the time too
   });
 
   it('sendDigest with DIGEST_SUMMARY=false sends no summary but keeps the timed reminders', async () => {
@@ -416,8 +425,8 @@ describe('scheduler', () => {
     };
 
     expect(await sendDigest(ctx, fetchImpl)).toBe(true);
-    expect(calls.map((c) => c.title)).toEqual(['Rappel']);
-    expect(calls[0]?.body).toContain('RDV dentiste à 23:59');
+    expect(calls.map((c) => c.title)).toEqual(['Reminder']);
+    expect(calls[0]?.body).toContain('RDV dentiste at 23:59');
   });
 
   it('sendDigest skips the POST entirely when nothing is due', async () => {
@@ -508,7 +517,7 @@ describe('agenda tools', () => {
     const res = await getAgenda(ctx).handler({});
     const out = res.structuredContent as { due_today: AgendaItem[] };
     expect(out.due_today[0]).toMatchObject({ kind: 'review', text: 'Plan' });
-    expect(formatDigest(out.due_today)).toContain('• Plan (à relire) [Sante/Plan.md]');
+    expect(formatDigest(out.due_today)).toContain('• Plan (to review) [Sante/Plan.md]');
   });
 
   it('get_agenda groups items and redacts secrets', async () => {
@@ -776,7 +785,7 @@ describe('calendar events in the agenda', () => {
   });
 
   it('formatDigest prints an event by its text alone', () => {
-    expect(formatDigest([ev({})])).toContain('• Dentiste à 14:30 [https://g/2]');
+    expect(formatDigest([ev({})])).toContain('• Dentiste at 14:30 [https://g/2]');
   });
 
   it('sendDigest sends no delayed push for a timed event', async () => {
@@ -789,7 +798,7 @@ describe('calendar events in the agenda', () => {
       return new Response('', { status: 200 });
     };
     expect(await sendDigest(ctx, fetchImpl)).toBe(true);
-    expect(titles).toEqual([`Agenda du ${TODAY}`]);
+    expect(titles).toEqual([`Agenda for ${TODAY}`]);
   });
 });
 
