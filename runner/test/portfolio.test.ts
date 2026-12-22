@@ -136,10 +136,10 @@ describe('positionViews', () => {
 
 describe('accounts', () => {
   /**
-   * Verbatim from the Insurer Retirement PER relevé de situation of 20/07/2026, US Equity Fund
-   * (IE00B4L5Y983): every operation since inception — versements, arbitrages, and the management
+   * Modelled on a real PER relevé de situation (quantities scaled, fund renamed): every operation
+   * since inception — versements, arbitrages, and the management
    * fees the provider takes as negative parts. This is the load-bearing check that a gestion-pilotée
-   * contract needs no special-casing: replaying it must reproduce the insurer's own stated figures.
+   * contract needs no special-casing: replaying it must reproduce the provider's own stated figures.
    */
   const USFUND: Array<[string, 'buy' | 'sell', number, number]> = [
     ['2026-01-02', 'buy', 5.47209, 116.5],
@@ -160,7 +160,7 @@ describe('accounts', () => {
     const db = await tmpDb();
     db.upsertAccount({ id: 'per', label: 'Insurer Retirement PER', kind: 'per', currency: 'EUR', managed: 1 });
     db.upsertAccount({ id: 'pea', label: 'PEA', kind: 'pea', currency: 'EUR', managed: 0 });
-    db.upsertInstrument({ ticker: 'USFUND', name: 'US Equity Fund', isin: 'IE00B4L5Y983', yahooSymbol: '0P0000TEST.F', bucket: 'US', role: '', watch: 0, account: 'per' });
+    db.upsertInstrument({ ticker: 'USFUND', name: 'US Equity Fund', isin: '', yahooSymbol: '0P0000TEST.F', bucket: 'US', role: '', watch: 0, account: 'per' });
     db.upsertInstrument({ ticker: 'PSP5', name: 'Amundi PEA S&P 500', isin: '', yahooSymbol: 'PSP5.PA', bucket: 'US', role: '', watch: 0, account: 'pea' });
     for (const [at, side, quantity, unitPrice] of USFUND) {
       db.addTransaction({ at, ticker: 'USFUND', side, quantity, unitPrice, fees: 0, note: '' });
@@ -185,9 +185,9 @@ describe('accounts', () => {
 
   it('prices an unquotable line off its last ledger operation, never over a fresher quote', async () => {
     const db = await seed();
-    // Private Equity Fund: unlisted private equity, absent from every market data source.
+    // An unlisted private equity fund, absent from every market data source.
     // Its only valuation is the valeur de part printed on the statement, which its operations carry.
-    db.upsertInstrument({ ticker: 'PEFUND', name: 'Private Equity Fund', isin: 'FR0000000002', yahooSymbol: '', bucket: 'PE', role: '', watch: 0, account: 'per' });
+    db.upsertInstrument({ ticker: 'PEFUND', name: 'Private Equity Fund', isin: '', yahooSymbol: '', bucket: 'PE', role: '', watch: 0, account: 'per' });
     db.addTransaction({ at: '2026-01-02', ticker: 'PEFUND', side: 'buy', quantity: 1.1085, unitPrice: 115.02, fees: 0, note: 'versement initial' });
     db.addTransaction({ at: '2026-06-19', ticker: 'PEFUND', side: 'sell', quantity: 0.01068, unitPrice: 116.21, fees: 0, note: 'frais' });
     db.addTransaction({ at: '2026-07-03', ticker: 'PEFUND', side: 'buy', quantity: 0.25455, unitPrice: 116.21, fees: 0, note: 'arbitrage' });
@@ -205,7 +205,7 @@ describe('accounts', () => {
 
   it('ignores a stored quote on a line that has no quote symbol', async () => {
     const db = await seed();
-    db.upsertInstrument({ ticker: 'PEFUND', name: 'Private Equity Fund', isin: 'FR0000000002', yahooSymbol: '', bucket: 'PE', role: '', watch: 0, account: 'per' });
+    db.upsertInstrument({ ticker: 'PEFUND', name: 'Private Equity Fund', isin: '', yahooSymbol: '', bucket: 'PE', role: '', watch: 0, account: 'per' });
     db.addTransaction({ at: '2026-12-11', ticker: 'PEFUND', side: 'buy', quantity: 1, unitPrice: 119.31, fees: 0, note: '' });
     // What the audit used to write back every day: July's price under a fresh date.
     db.upsertSnapshot({ date: '2026-12-17', ticker: 'PEFUND', price: 116.21, currency: 'EUR', source: 'yahoo' });
@@ -266,7 +266,7 @@ describe('accounts', () => {
     const db = await seed();
     const views = positionViews(db.instruments(), db.transactions(), db.snapshots());
     const per = accountViews(db.accounts(), views, db.transactions()).find((a) => a.id === 'per')!;
-    // Σ buys − Σ sells across the American Convictions lines of the relevé.
+    // Σ buys − Σ sells across the US Equity Fund lines of the relevé.
     const expected = USFUND.reduce((n, [, side, q, p]) => n + (side === 'buy' ? q * p : -q * p), 0);
     expect(per.invested).toBeCloseTo(expected, 5);
     expect(per.pnl).toBeCloseTo(5076.52 - expected, 1);

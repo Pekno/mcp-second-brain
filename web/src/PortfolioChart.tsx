@@ -42,7 +42,7 @@ export function ValueChart({ series: all, order = [] }: { series: PfSeries[]; or
     <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
       <div role="group" aria-label={t('Période', 'Period')} className="flex gap-1.5">
         {RANGES.map((r) => (
-          <button key={r} type="button" aria-pressed={range === r} className={chip(range === r)} onClick={() => { setRange(r); setHover(null); }}>{r}</button>
+          <button key={r} type="button" aria-pressed={range === r} className={chip(range === r)} onClick={() => { setRange(r); setHover(null); }}>{r === '1A' ? t('1A', '1Y') : r}</button>
         ))}
       </div>
       <button type="button" aria-pressed={byAccount} className={chip(byAccount)} onClick={() => { setByAccount((b) => !b); setHover(null); }}>{t('Par compte', 'By account')}</button>

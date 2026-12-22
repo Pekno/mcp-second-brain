@@ -17,4 +17,12 @@ describe('English UI', () => {
     expect(labels).toContain('Feed');
     expect(labels).toContain('Status');
   });
+
+  it('puts the runner\'s schedule wording in English', async () => {
+    document.documentElement.lang = 'en';
+    vi.resetModules();
+    const { scheduleText } = await import('./jobs/model');
+    expect(scheduleText('chaque jour à 07:00')).toBe('daily at 07:00');
+    expect(scheduleText('toutes les 240 min')).toBe('every 4 h');
+  });
 });

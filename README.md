@@ -8,8 +8,7 @@
 single, routed, privacy-gated knowledge base for AI agents.**
 
 [![Tests](https://github.com/Pekno/mcp-second-brain/actions/workflows/tests.yml/badge.svg)](https://github.com/Pekno/mcp-second-brain/actions/workflows/tests.yml)
-[![Docker images](https://github.com/Pekno/mcp-second-brain/actions/workflows/docker-publish.yml/badge.svg)](https://github.com/Pekno/mcp-second-brain/actions/workflows/docker-publish.yml)
-![Version](https://img.shields.io/badge/version-0.1.0-0e7490)
+[![Release](https://img.shields.io/github/v/release/Pekno/mcp-second-brain?sort=semver&color=0e7490)](https://github.com/Pekno/mcp-second-brain/releases)
 ![Tests](https://img.shields.io/badge/tests-1%2C000%2B-16a34a)
 
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)
@@ -20,6 +19,7 @@ single, routed, privacy-gated knowledge base for AI agents.**
 ![SQLite](https://img.shields.io/badge/SQLite-better--sqlite3-003B57?logo=sqlite&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker-multi--arch-2496ED?logo=docker&logoColor=white)
 ![OAuth 2.1](https://img.shields.io/badge/OAuth-2.1_%2B_OIDC-EB5424?logo=auth0&logoColor=white)
+![Languages](https://img.shields.io/badge/i18n-English_%7C_French-6d28d9)
 
 [Features](#features) · [Screenshots](#screenshots) · [Architecture](#architecture) · [Tools](#tool-surface) ·
 [Security](#security-enforced-in-code) · [Getting started](#getting-started) · [Docs](#documentation)
@@ -54,7 +54,7 @@ in server code** instead of trusting the model to behave. A `health` question ne
 | | |
 |---|---|
 | 🧭 **Routed search** | `search_knowledge` resolves a query to topics, fans out to every source in parallel and returns ranked, **cited** hits. A source that is down degrades the answer instead of failing it. |
-| 🌳 **Topic taxonomy** | Topics nest by slug path (`projects/side-app`). Sensitivity and personas are inherited down the lineage, computed at read time and never stored. The agent grows the taxonomy itself with `create_topic`. |
+| 🌳 **Topic taxonomy** | Topics nest by slug path (`projects/open-source`). Sensitivity and personas are inherited down the lineage, computed at read time and never stored. The agent grows the taxonomy itself with `create_topic`. |
 | 🎭 **Per-topic personas** | Each topic carries a few short rules ("be exact with figures, cite the invoice"), delivered in-band with every search result. Capped at 1,200 characters, versioned, confirm-gated. |
 | 🔌 **Pluggable adapters** | Sources implement **capabilities** (`Searchable`, `Writable`, `Taggable`, `Agendable`, …). Adding a source is one new file plus one `register()` line, with no migration and no routing change. |
 | 🗓️ **Agenda & daily digest** | Deadlines live in the notes (`due:`, `- [ ] … 📅 date`), GitHub milestones and Google Calendar. A factual morning digest and per-item reminders go out through ntfy. |
@@ -62,11 +62,12 @@ in server code** instead of trusting the model to behave. A `health` question ne
 | 👥 **People profiles** | `remember_about` keeps dated facts about people and pets in one note each, with aliases and sources. A runner job proposes new facts from the notes, each one checked word for word against its source. |
 | 📺 **Veille** | Instagram reels, a YouTube playlist and starred GitHub repos are transcribed (faster-whisper), summarized by Claude and filed as notes, then shown as a card wall in the web app. |
 | 📈 **Portfolio** | A ledger-backed investment tracker: accounts, positions, average cost, quotes with fallbacks, and a daily audit split into two Claude runs so that no run holds both web access and the portfolio. |
+| 🌍 **English and French** | One key, `APP_LANGUAGE`, sets the language of the web app, the digest and pushes, and everything the runner has Claude write. A topic can also set its own language, inherited by its sub-topics. |
 | 🔐 **Managed connections** | OAuth 2.1 resource server. One `mcp:access:<root>` scope pins a client to a subtree of topics: everything else simply does not exist for it, for reads and writes alike. |
 
 ## Screenshots
 
-All screenshots use the web app's built-in mock data (`web/dev/`); the interface is in French.
+All screenshots use the web app's built-in mock data (`web/dev/`), in English; `APP_LANGUAGE=fr` switches the app to French.
 
 <table>
   <tr>
@@ -220,7 +221,8 @@ Add `"TOPIC_SCOPE": "work"` to `env` for a client that should only see the `work
 ### Deploy (HTTP, Docker)
 
 The production setup runs the three images (`second-brain-mcp`, `second-brain-web`,
-`second-brain-runner`, published multi-arch to GHCR) behind a TLS reverse proxy and an OIDC provider.
+`second-brain-runner`, published multi-arch to GHCR by each release) behind a TLS reverse proxy and
+an OIDC provider.
 The full walkthrough, Portainer included, is in [`DEPLOY.md`](DEPLOY.md).
 
 ### Try the web app without a backend
@@ -243,6 +245,7 @@ cd web && npm install && npm run dev    # http://localhost:5173/ui/ — mock API
 | Runner | `RUNNER_URL` (portfolio adapter and the web app's Jobs screen) |
 | Digest | `NTFY_URL`, `NTFY_TOKEN`, `DIGEST_TIME` (default `07:30`), `DIGEST_SUMMARY` |
 | Memory | `MEMORY_SEARCH` (hybrid vault index, default off) |
+| Language | `APP_LANGUAGE` (`en` default, or `fr`; the same key for brain, runner and web) |
 | Scope & storage | `TOPIC_SCOPE` (stdio only), `DATA_DIR`, `VAULT_PRIVATE_PREFIX` |
 
 An adapter is built only when its required keys are present. The runner's own keys (Claude sign-in,
@@ -264,15 +267,17 @@ test/         brain test suites
 ## Testing & CI
 
 ```bash
-npm run typecheck && npm test           # brain   — 35 files, 453 tests
-cd runner && npm run typecheck && npm test   # runner — 31 files, 368 tests
+npm run typecheck && npm test           # brain   — 35 files, 455 tests
+cd runner && npm run typecheck && npm test   # runner — 32 files, 370 tests
 cd web && npm test                      # web     — build + app and server tests
 ```
 
 Every pull request runs typecheck and tests for all three packages
-([`tests.yml`](.github/workflows/tests.yml)). Merges to `main` and `v*` tags build and publish the
-multi-arch images to GHCR ([`docker-publish.yml`](.github/workflows/docker-publish.yml)). The runner's
-CI job runs in the runner image's own base with real ffmpeg.
+([`tests.yml`](.github/workflows/tests.yml)); the runner's job runs in the runner image's own base with
+real ffmpeg. Images are published only from a versioned release: the manual
+[`release.yml`](.github/workflows/release.yml) workflow raises the version (patch, minor or major),
+runs the tests, publishes the three multi-arch images as `:X.Y.Z`, `:X.Y`, `:X` and `:latest`, then
+tags the commit and writes the GitHub release.
 
 ## Documentation
 

@@ -225,6 +225,7 @@ OBSIDIAN_API_KEY=<key from the plugin>           # the key shown in the plugin's
 # DIGEST_TIME=07:30                                # container-local; compose sets TZ=Europe/Paris
 # DIGEST_SUMMARY=                                  # unset = off when BRIEFING_TIME is set (briefing replaces it)
 # MEMORY_SEARCH=true                               # keyword + semantic vault index (optional; default off)
+# APP_LANGUAGE=en                                  # en (default) or fr: web app, digest and pushes, what the runner writes
 ```
 
 **`MEMORY_SEARCH`** turns on the vault index: a keyword (SQLite FTS5) and semantic search of your notes

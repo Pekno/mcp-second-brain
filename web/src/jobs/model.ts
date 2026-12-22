@@ -34,6 +34,8 @@ export const untilText = (iso: string, now: number) => (Date.parse(iso) - now < 
 
 /** "toutes les 240 min" → "toutes les 4 h"; any other schedule text is the runner's own wording. */
 export function scheduleText(schedule: string): string {
+  const daily = /^chaque jour à (\d\d:\d\d)$/.exec(schedule);
+  if (daily) return t(schedule, `daily at ${daily[1]}`);
   const m = /^toutes les (\d+) min$/.exec(schedule);
   if (!m) return schedule;
   const n = Number(m[1]);
