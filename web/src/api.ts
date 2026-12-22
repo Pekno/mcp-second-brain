@@ -106,14 +106,17 @@ export interface VeillePage {
 export interface VeilleCounts {
   total: number;
   categories: Record<string, number>;
+  /** notes per origin (`instagram`, `youtube`, `github`) */
+  origins?: Record<string, number>;
   /** The topic each category is about: its cards wear that topic's colour (null/absent = none, slate) */
   topics?: Record<string, TopicLook | null>;
 }
 
-export const fetchVeille = (cursor: string | null, category: string | null) => {
+export const fetchVeille = (cursor: string | null, category: string | null, origin: string | null = null) => {
   const q = new URLSearchParams();
   if (cursor) q.set('cursor', cursor);
   if (category) q.set('category', category);
+  if (origin) q.set('origin', origin);
   return getJson<VeillePage>(`/ui/api/veille?${q}`);
 };
 

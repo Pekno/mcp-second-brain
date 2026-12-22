@@ -109,6 +109,23 @@ describe('veillePage', () => {
     expect(fin.cards.map((c) => c.title)).toEqual(['N5', 'N3', 'N1']);
   });
 
+  it('filters by where a note comes from, read off its source URL, and counts each origin', async () => {
+    const { ctx } = setup({
+      [`${FOLDER}/2026-12-05_yt.md`]: reel({ title: 'YT', code: 'yt-a', source: 'https://www.youtube.com/watch?v=a', category: 'home' }),
+      [`${FOLDER}/2026-12-04_gh.md`]: reel({ title: 'GH', code: 'g', source: 'https://github.com/o/r' }),
+      [`${FOLDER}/2026-12-03_ig.md`]: reel({ title: 'IG', code: 'i', source: 'https://www.instagram.com/reel/i/' }),
+      [`${FOLDER}/2026-12-02_fake.md`]: reel({ title: 'Fake', code: 'f', source: 'https://notyoutube.com/watch?v=a' }),
+      [`${FOLDER}/2026-12-01_none.md`]: reel({ title: 'None', code: 'n', source: 'javascript:alert(1)' }),
+    });
+    const titles = async (args: Parameters<typeof veillePage>[1]) => (await veillePage(ctx, args)).cards.map((c) => c.title);
+    expect(await titles({ origin: 'youtube' })).toEqual(['YT']);
+    expect(await titles({ origin: 'github' })).toEqual(['GH']);
+    expect(await titles({ origin: 'instagram' })).toEqual(['IG', 'Fake', 'None']); // anything else is a reel
+    expect(await titles({ origin: 'youtube', category: 'finance' })).toEqual([]); // both filters apply
+    expect(await titles({ origin: 'nope' })).toHaveLength(5); // an unknown value filters nothing
+    expect((await veilleCounts(ctx)).origins).toEqual({ instagram: 3, youtube: 1, github: 1 });
+  });
+
   it('concurrent cold counts share one read pass; a scoped key is cached apart', async () => {
     const { ctx, base, vault } = setup({
       [`${FOLDER}/2026-12-02_a.md`]: reel({ source: 'https://i/a' }),

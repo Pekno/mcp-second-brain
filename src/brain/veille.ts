@@ -31,6 +31,21 @@ export const TAG_CATEGORY: Record<string, VeilleCategory> = {
   dev: 'dev-tools', tools: 'dev-tools', git: 'dev-tools', vscode: 'dev-tools', cli: 'dev-tools', github: 'dev-tools',
 };
 
+/** Where a note comes from. All three are `type: reel`: only the `source` URL tells them apart. */
+export const VEILLE_ORIGINS = ['instagram', 'youtube', 'github'] as const;
+export type VeilleOrigin = (typeof VEILLE_ORIGINS)[number];
+
+/** Read off the card's source URL, as the web screen does for its link label (`ORIGINS` in web/src/screens/Veille.tsx): anything else is a reel. */
+function originOf(card: Pick<VeilleCard, 'source'>): VeilleOrigin {
+  let host = '';
+  try {
+    host = new URL(card.source ?? '').hostname;
+  } catch {
+    /* no usable URL: a reel */
+  }
+  return /(^|\.)youtube\.com$/.test(host) ? 'youtube' : /(^|\.)github\.com$/.test(host) ? 'github' : 'instagram';
+}
+
 export interface VeilleCard {
   path: string;
   title: string;
@@ -67,6 +82,7 @@ const READ_BUDGET = 120;
 const CONCURRENCY = 6;
 
 const isCategory = (v: unknown): v is VeilleCategory => (VEILLE_CATEGORIES as readonly string[]).includes(v as string);
+const isOrigin = (v: unknown): v is VeilleOrigin => (VEILLE_ORIGINS as readonly string[]).includes(v as string);
 
 const bullets = (section: string | null): string[] =>
   (section ?? '')
@@ -169,13 +185,14 @@ async function readAll(read: Readable, paths: string[]): Promise<(Parsed | null)
 
 export async function veillePage(
   ctx: ServerContext,
-  args: { cursor?: string; category?: string; limit?: number } = {},
+  args: { cursor?: string; category?: string; origin?: string; limit?: number } = {},
 ): Promise<VeillePage> {
   const listing = await listFiles(ctx);
   if (!listing) return { cards: [], nextCursor: null };
   const { read, paths } = listing;
   const limit = Math.min(Math.max(Math.trunc(args.limit ?? DEFAULT_LIMIT) || DEFAULT_LIMIT, 1), MAX_LIMIT);
   const category = isCategory(args.category) ? args.category : undefined;
+  const origin = isOrigin(args.origin) ? args.origin : undefined;
   const cursor = args.cursor;
   let i = cursor ? paths.findIndex((p) => nameOf(p) < cursor) : 0;
   if (i < 0) i = paths.length;
@@ -194,6 +211,7 @@ export async function veillePage(
       if (!parsed || seen.has(parsed.key)) continue;
       seen.add(parsed.key);
       if (category && parsed.category !== category) continue;
+      if (origin && originOf(parsed) !== origin) continue;
       const { key: _key, ...card } = parsed;
       cards.push(card);
     }
@@ -205,6 +223,7 @@ export async function veillePage(
 export interface VeilleCounts {
   total: number;
   categories: Record<string, number>;
+  origins: Record<string, number>;
   /** The topic each category is about (CATEGORY_TOPIC), so its cards wear that topic's colour; null = none in view */
   topics: Record<string, TopicLook | null>;
 }
@@ -238,6 +257,7 @@ async function countAll(ctx: ServerContext): Promise<VeilleCounts> {
   const counts: VeilleCounts = {
     total: 0,
     categories: Object.fromEntries(VEILLE_CATEGORIES.map((c) => [c, 0])),
+    origins: Object.fromEntries(VEILLE_ORIGINS.map((o) => [o, 0])),
     topics: Object.fromEntries(VEILLE_CATEGORIES.map((c) => {
       const slug = CATEGORY_TOPIC[c];
       return [c, (slug && ctx.store.look(slug)) || null];
@@ -251,6 +271,7 @@ async function countAll(ctx: ServerContext): Promise<VeilleCounts> {
       seen.add(p.key);
       counts.total++;
       counts.categories[p.category]!++;
+      counts.origins[originOf(p)]!++;
     }
   }
   return counts;
