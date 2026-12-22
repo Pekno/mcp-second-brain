@@ -286,6 +286,7 @@ async function handle(
           await veillePage(uiCtx, {
             cursor: url.searchParams.get('cursor') ?? undefined,
             category: url.searchParams.get('category') ?? undefined,
+            origin: url.searchParams.get('origin') ?? undefined,
             limit: Number(url.searchParams.get('limit')) || undefined,
           }),
         );

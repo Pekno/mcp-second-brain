@@ -79,6 +79,27 @@ describe('veille screen', () => {
     expect(urls.filter((u) => u.includes('/ui/api/veille?'))).toHaveLength(2);
   });
 
+  it('filters by source: a chip asks the brain for that origin, with the category; pressing it again lifts the filter', async () => {
+    const urls: string[] = [];
+    vi.stubGlobal('fetch', async (url: string) => {
+      urls.push(url);
+      const counts = { total: 3, categories: { 'dev-tools': 3 }, origins: { instagram: 2, youtube: 1, github: 0 } };
+      return new Response(JSON.stringify(url.includes('/counts') ? counts : { cards: [card()], nextCursor: null }));
+    });
+    render(<VeilleScreen />);
+    const yt = await screen.findByRole('button', { name: 'YouTube · 1' });
+    expect(screen.getByRole('button', { name: 'Instagram · 2' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /GitHub/ })).toBeNull(); // nothing from there: no chip
+    fireEvent.click(yt);
+    await waitFor(() => expect(urls.at(-1)).toContain('origin=youtube'));
+    expect(yt.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: 'Outils dev · 3' }));
+    await waitFor(() => expect(urls.at(-1)).toMatch(/category=dev-tools&origin=youtube/));
+    fireEvent.click(yt);
+    await waitFor(() => expect(urls.at(-1)).toMatch(/category=dev-tools$/));
+    expect(yt.getAttribute('aria-pressed')).toBe('false');
+  });
+
   it('requests the video only when the detail opens, and never links a javascript: source', async () => {
     stub([card({ source: 'javascript:alert(1)', ideas: ['lien [x](javascript:alert(1)) et <script>y</script>'] })]);
     const { container } = render(<VeilleScreen />);

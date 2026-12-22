@@ -33,6 +33,7 @@ function emit(level: Level, msg: string, extra?: Record<string, unknown>): void 
   const kept = runLines.getStore();
   if (!kept) return;
   const detail = Object.entries(extra ?? {})
+    .filter(([, v]) => v !== undefined) // as JSON.stringify does above: a job without a message has no `message=`
     .map(([k, v]) => `${k}=${typeof v === 'string' ? v : JSON.stringify(v)}`)
     .join(' · ')
     .slice(0, DETAIL_MAX);

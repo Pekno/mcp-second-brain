@@ -39,17 +39,19 @@ function useTint() {
   return (c: VeilleCategory) => ({ '--c': categoryColor(topics, c) }) as CSSProperties;
 }
 
-/** Where a card comes from, read off its source URL; anything else is a reel. */
+/** Where a card comes from, read off its source URL; anything else is a reel. The keys are the brain's `origin` filter values. */
 const ORIGINS = [
-  { host: /(^|\.)youtube\.com$/, open: 'Ouvrir sur YouTube', repo: false, youtube: true },
-  { host: /(^|\.)github\.com$/, open: 'Ouvrir sur GitHub', repo: true, youtube: false },
-];
+  { key: 'github', label: 'GitHub', icon: 'github', host: /(^|\.)github\.com$/, open: 'Ouvrir sur GitHub' },
+  { key: 'youtube', label: 'YouTube', icon: 'youtube', host: /(^|\.)youtube\.com$/, open: 'Ouvrir sur YouTube' },
+  { key: 'instagram', label: 'Instagram', icon: 'instagram', host: /^/, open: 'Ouvrir le reel' },
+] as const;
+type Origin = (typeof ORIGINS)[number]['key'];
 function origin(card: VeilleCard) {
   const url = card.source ? new URL(safeHttpUrl(card.source) ?? 'about:blank') : null;
-  const found = ORIGINS.find((o) => o.host.test(url?.hostname ?? ''));
-  const id = (found?.youtube && url?.searchParams.get('v')) || '';
+  const found = ORIGINS.find((o) => o.host.test(url?.hostname ?? ''))!; // the last one takes any host
+  const id = (found.key === 'youtube' && url?.searchParams.get('v')) || '';
   // youtubeId: the video of a watch URL, when it can be played in place
-  return { open: found?.open ?? 'Ouvrir le reel', repo: found?.repo ?? false, youtubeId: /^[\w-]{11}$/.test(id) ? id : null };
+  return { key: found.key, open: found.open, repo: found.key === 'github', youtubeId: /^[\w-]{11}$/.test(id) ? id : null };
 }
 
 /** The one outside address the app frames (`frame-src` in the web server's CSP): YouTube's no-cookie player. */
@@ -293,10 +295,10 @@ function Detail({ card, layoutId, onClose, actions, notice, locked }: { card: Ve
 }
 
 /** A filtered page can come back empty with more to read (the server's read budget ran out): keep paging until cards appear or the end. */
-async function pageWithCards(cursor: string | null, category: string | null, live: () => boolean = () => true): Promise<VeillePage> {
-  let page = await fetchVeille(cursor, category);
-  // Capped, and abandoned once the caller is superseded (category switch / unmount).
-  for (let i = 0; i < 10 && live() && page.cards.length === 0 && page.nextCursor; i++) page = await fetchVeille(page.nextCursor, category);
+async function pageWithCards(cursor: string | null, category: string | null, from: Origin | null, live: () => boolean = () => true): Promise<VeillePage> {
+  let page = await fetchVeille(cursor, category, from);
+  // Capped, and abandoned once the caller is superseded (filter switch / unmount).
+  for (let i = 0; i < 10 && live() && page.cards.length === 0 && page.nextCursor; i++) page = await fetchVeille(page.nextCursor, category, from);
   return page;
 }
 
@@ -314,6 +316,7 @@ export function VeilleScreen({ canTrash = false, canReingest = false }: { canTra
   const [actionError, setActionError] = useState<string | null>(null);
   const [started, setStarted] = useState(false); // a re-import was accepted for the open card
   const [category, setCategory] = useState<VeilleCategory | null>(null);
+  const [from, setFrom] = useState<Origin | null>(null); // the source filter
   const [cards, setCards] = useState<VeilleCard[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -321,7 +324,7 @@ export function VeilleScreen({ canTrash = false, canReingest = false }: { canTra
   const [selected, setSelected] = useState<string | null>(null);
   const [seen, setSeen] = useState(loadSeen);
   const opened = useRef(false);
-  const epoch = useRef(0); // bumps on every category change/unmount: older requests are abandoned
+  const epoch = useRef(0); // bumps on every filter change/unmount: older requests are abandoned
 
   // A new filter restarts the list; a response for a stale filter is dropped.
   useEffect(() => {
@@ -329,7 +332,7 @@ export function VeilleScreen({ canTrash = false, canReingest = false }: { canTra
     epoch.current++;
     setLoading(true);
     setError(null);
-    (trashView ? fetchVeilleTrash() : pageWithCards(null, category, () => live)).then(
+    (trashView ? fetchVeilleTrash() : pageWithCards(null, category, from, () => live)).then(
       (p) => {
         if (!live) return;
         setCards(p.cards);
@@ -342,14 +345,14 @@ export function VeilleScreen({ canTrash = false, canReingest = false }: { canTra
       live = false;
       epoch.current++;
     };
-  }, [category, trashView]);
+  }, [category, from, trashView]);
 
   const more = useCallback(() => {
     if (!cursor || loading) return;
     setLoading(true);
     const mine = epoch.current;
     const live = () => epoch.current === mine;
-    pageWithCards(cursor, category, live).then(
+    pageWithCards(cursor, category, from, live).then(
       (p) => {
         if (!live()) return;
         setCards((c) => [...c, ...p.cards]);
@@ -358,7 +361,7 @@ export function VeilleScreen({ canTrash = false, canReingest = false }: { canTra
       },
       (e: Error) => live() && (setError(e.message), setLoading(false)),
     );
-  }, [cursor, loading, category]);
+  }, [cursor, loading, category, from]);
 
   const open = (card: VeilleCard) => {
     setSelected(card.path);
@@ -388,7 +391,13 @@ export function VeilleScreen({ canTrash = false, canReingest = false }: { canTra
       setSelected(null);
       setConfirming(null);
       const d = kind === 'trash' ? -1 : 1;
-      setCounts((c) => c && { ...c, total: c.total + d, categories: { ...c.categories, [card.category]: (c.categories[card.category] ?? 0) + d } });
+      const o = origin(card).key;
+      setCounts((c) => c && {
+        ...c,
+        total: c.total + d,
+        categories: { ...c.categories, [card.category]: (c.categories[card.category] ?? 0) + d },
+        origins: c.origins && { ...c.origins, [o]: (c.origins[o] ?? 0) + d },
+      });
     } catch (e) {
       setConfirming(null);
       setActionError(e instanceof ActionError || e instanceof Error ? e.message : 'Échec');
@@ -432,21 +441,24 @@ export function VeilleScreen({ canTrash = false, canReingest = false }: { canTra
     return () => io.disconnect();
   }, [more, hasIO, cursor]);
   const cats = VEILLE_CATEGORIES.filter((c) => !counts || (counts.categories[c] ?? 0) > 0);
+  // The chosen one stays even at zero (its last card was just trashed): it is the way to lift the filter.
+  const origins = ORIGINS.filter((o) => !counts?.origins || (counts.origins[o.key] ?? 0) > 0 || from === o.key);
+  const chip = (on: boolean) =>
+    `btn inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-sm ${on ? 'border-accent bg-accent text-accent-fg' : 'border-border bg-surface text-fg hover:border-accent'}`;
 
   return (
     <CategoryTopics.Provider value={counts?.topics}>
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <Title text={trashView ? 'La' : 'Votre'} accent={trashView ? 'corbeille' : 'veille'} />
+        <div className="flex flex-col gap-2">
         <div className="flex flex-wrap gap-2" role="group" aria-label="Filtrer par catégorie">
           {canTrash && (
             <button
               type="button"
               aria-pressed={trashView}
-              onClick={() => (setCategory(null), setSelected(null), setTrashView((t) => !t))}
-              className={`btn inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-sm ${
-                trashView ? 'border-accent bg-accent text-accent-fg' : 'border-border bg-surface text-fg hover:border-accent'
-              }`}
+              onClick={() => (setCategory(null), setFrom(null), setSelected(null), setTrashView((t) => !t))}
+              className={chip(trashView)}
             >
               <Icon name="trash" size={14} />
               Corbeille
@@ -458,14 +470,26 @@ export function VeilleScreen({ canTrash = false, canReingest = false }: { canTra
               type="button"
               aria-pressed={category === c}
               onClick={() => setCategory(c)}
-              className={`btn inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-sm ${
-                category === c ? 'border-accent bg-accent text-accent-fg' : 'border-border bg-surface text-fg hover:border-accent'
-              }`}
+              className={chip(category === c)}
             >
               {c && <TopicChip icon={counts?.topics?.[c]?.icon} color={categoryColor(counts?.topics, c)} size={18} />}
               {chipLabel(c)}
             </button>
           ))}
+        </div>
+        {/* One source alone is nothing to choose from. Pressing the chosen one again lifts the filter.
+            shortcut: each chip counts the whole veille, not what the other filter leaves; have the brain count per pair if empty combinations get in the way. */}
+        {!trashView && (origins.length > 1 || from) && (
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Filtrer par source">
+            {origins.map((o) => (
+              <button key={o.key} type="button" aria-pressed={from === o.key} onClick={() => setFrom(from === o.key ? null : o.key)} className={chip(from === o.key)}>
+                <Icon name={o.icon} size={14} />
+                {o.label}
+                {counts?.origins && ` · ${counts.origins[o.key] ?? 0}`}
+              </button>
+            ))}
+          </div>
+        )}
         </div>
       </div>
       {error && (
