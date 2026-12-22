@@ -15,3 +15,5 @@ coverage/
 web/node_modules/
 web/dist/
 web/dist-server/
+
+promo/
