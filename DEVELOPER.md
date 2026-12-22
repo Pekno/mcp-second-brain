@@ -294,6 +294,7 @@ src/
     logging.ts        stderr JSON logger (never logs secrets)
     agenda.ts         agenda collector (fan-out over Agendable) + factual digest formatting
     scheduler.ts      daily ntfy digest timer + delayed per-item pushes (no-op without NTFY_URL)
+    lang.ts           APP_LANGUAGE (en | fr): picks the digest, push and status wording
     tags.ts           normalizeTag / tagMatches (copied into runner/src/shared)
     vault-tls.ts      optional pin of the vault's self-signed certificate (copied into the runner)
     people.ts         profiles of people and pets: remember_about, alias matching, dated facts
@@ -324,7 +325,7 @@ src/
     ui.ts · media.ts  graph/agenda/health views · reel media cache + range server
 (web/ — separate package and container: React app + Node server (sign-in, session, forwarding, action gate))
 (runner/ — separate package and container: scheduled Claude jobs; see runner/README.md)
-test/                 35 spec files, 453 tests
+test/                 35 spec files, 455 tests
 docker/               docker-compose.yml (brain-mcp + brain-web + brain-runner; bring your own Obsidian)
 ```
 
@@ -353,5 +354,5 @@ transport, Google Calendar and runner adapters, the portfolio tools, people prof
 [`test/architecture.test.ts`](test/architecture.test.ts), which fails if `src/brain/` imports the
 MCP SDK, `http`, `src/mcp/` or `src/web/`.
 
-The runner (`cd runner && npm test`, 31 files) and the web package (`cd web && npm test`: build,
+The runner (`cd runner && npm test`, 32 files) and the web package (`cd web && npm test`: build,
 app tests, then the server's tests) have their own suites; CI runs all three on every pull request.

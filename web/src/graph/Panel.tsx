@@ -59,7 +59,7 @@ function AgendaList({ items, model, onSelect }: { items: AgendaItem[]; model: Gr
         const slug = it.domain[0];
         const target = slug && model.topicSlug[slug] ? model.topicSlug[slug] : null;
         const label = ['due', 'remind', 'review', 'event'].includes(it.kind) ? it.text : `${it.text} — ${it.title}`;
-        const when = (it.daysUntil < 0 ? `J+${-it.daysUntil}` : it.daysUntil === 0 ? t('aujourd’hui', 'today') : t(`dans ${it.daysUntil} j`, `in ${it.daysUntil} d`)) + (it.time ? ` · ${it.time}` : '');
+        const when = (it.daysUntil < 0 ? t(`J+${-it.daysUntil}`, `${-it.daysUntil} d late`) : it.daysUntil === 0 ? t('aujourd’hui', 'today') : t(`dans ${it.daysUntil} j`, `in ${it.daysUntil} d`)) + (it.time ? ` · ${it.time}` : '');
         const external = model.byId[`adapter:${it.source}`]?.external ?? true;
         return (
           <li key={`${it.uri}${i}`} className="flex items-start gap-2 py-2 text-sm">
