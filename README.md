@@ -26,12 +26,9 @@ single, routed, privacy-gated knowledge base for AI agents.**
 
 <br />
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/graph-dark.png" />
-  <img src="docs/screenshots/graph.png" alt="The taxonomy graph: topics, their sources and sensitivity, next to the agenda" width="100%" />
-</picture>
+<img src="docs/screenshots/promo.gif" alt="Second Brain MCP in 21 seconds: five sources behind one server, a routed and cited search, the security gates refusing a private path, redacting a token and keeping a high-sensitivity topic local, then the web app's graph, agenda and portfolio" width="100%" />
 
-<sub>The web app's taxonomy graph (shown with mock data). It follows your GitHub light or dark theme.</sub>
+<sub>Routed search, gates in code and the web app (mock data).</sub>
 
 </div>
 
