@@ -20,21 +20,32 @@ flowchart TB
         Routing["Routing engine<br/><code>src/brain/routing/</code> — topic → sources, parallel fan-out, merge"]
         Store["Taxonomy store<br/><code>src/brain/taxonomy/</code> — SQLite, generic <code>sources</code> map"]
         Conv["Conventions<br/><code>src/brain/conventions.ts</code> — frontmatter on every write"]
-        Sec["Security<br/><code>src/brain/security.ts</code> — path guard · secret scan · sensitivity gate"]
+        Sec["Gates<br/><code>src/brain/gates.ts</code> — path guard · secret scan · sensitivity gate · scope"]
+        Core["Core<br/><code>src/brain/core.ts</code> — one function per operation"]
+        Mem["Memory index<br/><code>src/brain/memory/</code> — keyword + local embeddings (opt-in)"]
         Registry["Adapter registry<br/><code>src/brain/adapters/</code> — capability-based, pluggable"]
 
-        Tools --> Routing & Store
-        Tools --> Conv & Sec
+        Tools --> Core
+        Core --> Routing & Store
+        Core --> Conv & Sec
         Routing --> Registry
         Registry --> Obs["ObsidianAdapter"]
         Registry --> Paper["PaperlessAdapter"]
         Registry --> GH["GitHubAdapter"]
+        Registry --> Imm["ImmichAdapter"]
+        Registry --> Cal["GcalAdapter"]
+        Registry --> Run["RunnerAdapter"]
+        Obs -.-> Mem
     end
 
     Agent -- "MCP (stdio | http)" --> Tools
+    Web["brain-web<br/>(browser UI)"] -- "bearer /ui/api" --> Core
     Obs --> ORest["Local REST API"] --> Node["Headless Obsidian<br/>(LiveSync)"] --> Couch[("CouchDB")]
     Paper --> PRest["Paperless REST"]
     GH --> GHApi["api.github.com"]
+    Imm --> ImmApi["Immich API"]
+    Cal --> CalApi["Google Calendar API"]
+    Run --> Runner["brain-runner<br/>/portfolio.json"]
 ```
 
 A `ServerContext` ([`src/brain/context.ts`](src/brain/context.ts)) bundles `{ config, registry, store, now }`
@@ -85,11 +96,11 @@ concrete adapter exists. Three mechanisms make that true.
 ### 1. Capabilities are interfaces an adapter opts into
 
 An adapter is just an object with a stable `id` that implements whichever capability interfaces it
-supports — `Searchable`, `Readable`, `Writable`, `Taggable`, `Relatable`, `Agendable`
-([`src/brain/adapters/types.ts`](src/brain/adapters/types.ts)). These form three write tiers: **gather**
+supports — `Searchable`, `Readable`, `Writable`, `Taggable`, `Relatable`, `Agendable`, `Schedulable`
+([`src/brain/adapters/types.ts`](src/brain/adapters/types.ts)). These form four write tiers: **gather**
 (`Searchable`/`Readable`/`Relatable`/`Agendable` — all read-only), **tag-write** (`Taggable` =
-`ensureTag` + additive `tagResource`), and
-**full write** (`Writable`, vault only) — an adapter's allowed mutations are exactly the capabilities
+`ensureTag` + additive `tagResource`), **event-create** (`Schedulable` = `createEvent`, add-only,
+Google Calendar), and **full write** (`Writable`, vault only) — an adapter's allowed mutations are exactly the capabilities
 it implements. Each capability is a narrow interface, and the only way the rest of the code inspects
 an adapter is through **structural guards**, never `instanceof` or an `id` check:
 
@@ -189,19 +200,45 @@ classDiagram
         <<interface>>
         +ensureTag(name) tagResource(ref, tags)
     }
+    class Relatable {
+        <<interface>>
+        +relations(ref)
+    }
+    class Agendable {
+        <<interface>>
+        +agenda(scopes)
+    }
+    class Schedulable {
+        <<interface>>
+        +createEvent(route, event)
+    }
 
     Adapter <|-- Searchable
     Adapter <|-- Readable
     Adapter <|-- Writable
     Adapter <|-- Taggable
+    Adapter <|-- Relatable
+    Adapter <|-- Agendable
+    Adapter <|-- Schedulable
 
     ObsidianAdapter ..|> Readable
     ObsidianAdapter ..|> Writable
     ObsidianAdapter ..|> Searchable
     ObsidianAdapter ..|> Taggable
+    ObsidianAdapter ..|> Relatable
+    ObsidianAdapter ..|> Agendable
     PaperlessAdapter ..|> Searchable
     PaperlessAdapter ..|> Taggable
+    PaperlessAdapter ..|> Relatable
+    ImmichAdapter ..|> Searchable
+    ImmichAdapter ..|> Taggable
+    ImmichAdapter ..|> Relatable
     GitHubAdapter ..|> Searchable
+    GitHubAdapter ..|> Agendable
+    GcalAdapter ..|> Searchable
+    GcalAdapter ..|> Agendable
+    GcalAdapter ..|> Schedulable
+    RunnerAdapter ..|> Searchable
 
     class AdapterRegistry {
         +register(a)
@@ -257,13 +294,22 @@ src/
     logging.ts        stderr JSON logger (never logs secrets)
     agenda.ts         agenda collector (fan-out over Agendable) + factual digest formatting
     scheduler.ts      daily ntfy digest timer + delayed per-item pushes (no-op without NTFY_URL)
+    tags.ts           normalizeTag / tagMatches (copied into runner/src/shared)
+    vault-tls.ts      optional pin of the vault's self-signed certificate (copied into the runner)
+    people.ts         profiles of people and pets: remember_about, alias matching, dated facts
+    veille.ts         veille cards, source filter, trash / restore
+    lint.ts           vault health report (stale notes, broken links, weekly digest line)
+    status.ts · service-log.ts   the Status view: source health, recent failures per source
+    memory/           MEMORY_SEARCH: chunking, local embedder, SQLite index, RRF fusion, nightly reconcile
     adapters/
       types.ts        capability interfaces + structural guards   <- the generic contract
       registry.ts     AdapterRegistry
-      obsidian.ts     Readable + Writable + Searchable + Taggable + Relatable + Agendable
-      paperless.ts    Searchable + Taggable (gather + tag-write)
+      obsidian.ts     Readable + Writable + Searchable + Taggable + Relatable + Agendable + MediaReadable
+      paperless.ts    Searchable + Taggable + TagListable + Relatable (gather + tag-write)
       github.ts       Searchable + Agendable (open milestones with due_on)
       immich.ts       Searchable + Taggable + TagListable + Relatable
+      gcal.ts         Searchable + Agendable + Schedulable (create-only events)
+      runner.ts       Searchable over the runner's portfolio (external = false)
     taxonomy/
       store.ts        SQLite CRUD + column migration; slug-path hierarchy (effective sensitivity / layered persona); validates sources per adapter (schema inlined)
       scaffold.ts     create_topic side effects: persona fallback, tag fan-out (transactional, rollback)
@@ -273,11 +319,12 @@ src/
   mcp/                what agents connect to
     server.ts         registry wiring, tool registration, instructions render
     prompts.ts        invocable prompts
-    tools/            notes.ts · topics.ts · search.ts · resources.ts · agenda.ts · types.ts (ToolDef + ok/fail/guard)
+    tools/            notes.ts · topics.ts · search.ts · resources.ts · agenda.ts · portfolio.ts · types.ts (ToolDef + ok/fail/guard)
   web/                the brain's browser-facing data API (bearer-only; the web container calls it)
     ui.ts · media.ts  graph/agenda/health views · reel media cache + range server
 (web/ — separate package and container: React app + Node server (sign-in, session, forwarding, action gate))
-test/                 18 specs, 189 tests
+(runner/ — separate package and container: scheduled Claude jobs; see runner/README.md)
+test/                 35 spec files, 453 tests
 docker/               docker-compose.yml (brain-mcp + brain-web + brain-runner; bring your own Obsidian)
 ```
 
@@ -300,4 +347,11 @@ drill-down), the agenda tier (extraction conventions, collector gates — `_Priv
 high-sensitivity scope exclusion, topic lineage narrowing — digest formatting, ntfy scheduler, and
 the three agenda tools), and managed connections (scoped store view with full-store sensitivity
 lineage, scoped registry, route/tag/folder containment, `topic_scope` claim and `?scope=` end-to-end
-over http — [`test/scope.test.ts`](test/scope.test.ts)).
+over http — [`test/scope.test.ts`](test/scope.test.ts)). Also: the OAuth resource server and http
+transport, Google Calendar and runner adapters, the portfolio tools, people profiles
+(`remember_about`), the veille view and trash, vault lint, the memory index, tag normalization, and
+[`test/architecture.test.ts`](test/architecture.test.ts), which fails if `src/brain/` imports the
+MCP SDK, `http`, `src/mcp/` or `src/web/`.
+
+The runner (`cd runner && npm test`, 31 files) and the web package (`cd web && npm test`: build,
+app tests, then the server's tests) have their own suites; CI runs all three on every pull request.
