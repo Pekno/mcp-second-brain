@@ -2,7 +2,7 @@ name: Tests
 
 # Typecheck + tests of the three packages (brain, runner, web). Runs on every pull request, so a
 # failure shows before merging, and by hand (workflow_dispatch) on any branch; docker-publish.yml calls
-# it (workflow_call) before building the images on main and on tags. Branch pushes without a PR are not
+# it (workflow_call) before building the images of a release (release.yml). Branch pushes without a PR are not
 # tested, so a branch with a PR does not run twice (private repo: Actions minutes are counted).
 
 on:

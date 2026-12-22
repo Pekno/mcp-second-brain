@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { action } from './api';
+import { t } from './i18n';
 import { Confirm } from './runner-kit';
 import { P, eur, parseNum, plainNum, readJson, today, type PfAccount, type PfInstrument, type PfPosition, type PfTx } from './portfolio-kit';
 
@@ -58,7 +59,7 @@ export function AccountForm({ editing, onDone, onCancel }: { editing: PfAccount 
   }, [editing]); // eslint-disable-line react-hooks/exhaustive-deps
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!id.trim() || !label.trim()) return w.setError('Identifiant et libellé requis.');
+    if (!id.trim() || !label.trim()) return w.setError(t('Identifiant et libellé requis.', 'ID and label required.'));
     if (await w.run(`${P}/account`, { id: id.trim(), label: label.trim(), kind: kind.trim(), currency: currency.trim().toUpperCase() || 'EUR', managed })) {
       setId('');
       setLabel('');
@@ -69,22 +70,22 @@ export function AccountForm({ editing, onDone, onCancel }: { editing: PfAccount 
     }
   };
   return (
-    <form onSubmit={submit} className="space-y-3" aria-label="Compte">
-      <h3 className="font-medium">{editing ? `Modifier le compte ${editing.label}` : 'Ajouter ou modifier un compte'}</h3>
+    <form onSubmit={submit} className="space-y-3" aria-label={t('Compte', 'Account')}>
+      <h3 className="font-medium">{editing ? t(`Modifier le compte ${editing.label}`, `Edit account ${editing.label}`) : t('Ajouter ou modifier un compte', 'Add or edit an account')}</h3>
       <div className="grid gap-3 sm:grid-cols-4">
-        <Field label="Identifiant"><input className={`${input} font-mono`} value={id} readOnly={!!editing} onChange={(e) => setId(e.target.value)} placeholder="per-insurer" /></Field>
-        <Field label="Libellé"><input className={input} value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Insurer Retirement PER" /></Field>
-        <Field label="Type"><input className={input} value={kind} onChange={(e) => setKind(e.target.value)} placeholder="pea, cto, av, per…" /></Field>
-        <Field label="Devise"><input className={input} value={currency} maxLength={8} onChange={(e) => setCurrency(e.target.value)} /></Field>
+        <Field label={t('Identifiant', 'ID')}><input className={`${input} font-mono`} value={id} readOnly={!!editing} onChange={(e) => setId(e.target.value)} placeholder="per-insurer" /></Field>
+        <Field label={t('Libellé', 'Label')}><input className={input} value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Insurer Retirement PER" /></Field>
+        <Field label={t('Type', 'Type')}><input className={input} value={kind} onChange={(e) => setKind(e.target.value)} placeholder="pea, cto, av, per…" /></Field>
+        <Field label={t('Devise', 'Currency')}><input className={input} value={currency} maxLength={8} onChange={(e) => setCurrency(e.target.value)} /></Field>
       </div>
       <label className="flex items-center gap-2 text-sm">
         <input type="checkbox" checked={managed} onChange={(e) => setManaged(e.target.checked)} />
-        Gestion pilotée (l’audit ne proposera pas d’arbitrages ligne par ligne que vous ne pouvez pas exécuter)
+        {t('Gestion pilotée (l’audit ne proposera pas d’arbitrages ligne par ligne que vous ne pouvez pas exécuter)', 'Managed account (the audit will not suggest position-by-position trades you cannot execute)')}
       </label>
       <Err message={w.error} />
       <div className="flex gap-2">
-        <button type="submit" disabled={w.busy} className={btn}>Enregistrer le compte</button>
-        {editing && <button type="button" onClick={onCancel} className={ghost}>Annuler</button>}
+        <button type="submit" disabled={w.busy} className={btn}>{t('Enregistrer le compte', 'Save account')}</button>
+        {editing && <button type="button" onClick={onCancel} className={ghost}>{t('Annuler', 'Cancel')}</button>}
       </div>
     </form>
   );
@@ -131,7 +132,7 @@ export function TxForm({ instruments, accounts, editing, onDone, onCancel }: { i
           auto.current = num(r.price!);
           return auto.current;
         });
-        setHint(`clôture du ${r.asOf ?? at}${r.source === 'snapshot' ? ' · relevé local' : ''}`);
+        setHint(t(`clôture du ${r.asOf ?? at}${r.source === 'snapshot' ? ' · relevé local' : ''}`, `close on ${r.asOf ?? at}${r.source === 'snapshot' ? ' · local reading' : ''}`));
       },
       () => live && setHint(''),
     );
@@ -159,11 +160,11 @@ export function TxForm({ instruments, accounts, editing, onDone, onCancel }: { i
     const q = parseNum(quantity);
     const p = parseNum(price);
     const f = fees.trim() ? parseNum(fees) : 0;
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(at)) return w.setError('Date invalide.');
-    if (!ticker) return w.setError('Choisissez un instrument.');
-    if (q === null || q <= 0) return w.setError('Quantité invalide (nombre positif).');
-    if (p === null || p < 0) return w.setError('Prix unitaire invalide.');
-    if (f === null || f < 0) return w.setError('Frais invalides.');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(at)) return w.setError(t('Date invalide.', 'Invalid date.'));
+    if (!ticker) return w.setError(t('Choisissez un instrument.', 'Choose an instrument.'));
+    if (q === null || q <= 0) return w.setError(t('Quantité invalide (nombre positif).', 'Invalid quantity (positive number).'));
+    if (p === null || p < 0) return w.setError(t('Prix unitaire invalide.', 'Invalid unit price.'));
+    if (f === null || f < 0) return w.setError(t('Frais invalides.', 'Invalid fees.'));
     const body = { at, ticker, side, quantity: q, unitPrice: p, fees: f, note, internal };
     w.setError(null);
     if (editing) setPending(body); // editing the ledger needs an explicit yes (invariant #4)
@@ -173,47 +174,48 @@ export function TxForm({ instruments, accounts, editing, onDone, onCancel }: { i
   const opt = (i: PfInstrument) => <option key={i.ticker} value={i.ticker}>{i.ticker} — {i.name}</option>;
   const loose = instruments.filter((i) => !accounts.some((a) => a.id === (i.account ?? '')));
   return (
-    <form onSubmit={submit} className="space-y-3" aria-label="Transaction">
-      <h3 className="font-medium">{editing ? `Modifier la transaction n° ${editing.id}` : 'Enregistrer une transaction'}</h3>
+    <form onSubmit={submit} className="space-y-3" aria-label={t('Transaction', 'Transaction')}>
+      <h3 className="font-medium">{editing ? t(`Modifier la transaction n° ${editing.id}`, `Edit transaction #${editing.id}`) : t('Enregistrer une transaction', 'Record a transaction')}</h3>
       <div className="grid gap-3 sm:grid-cols-3">
-        <Field label="Date"><input type="date" className={input} value={at} onChange={(e) => setAt(e.target.value)} /></Field>
-        <Field label="Instrument">
+        <Field label={t('Date', 'Date')}><input type="date" className={input} value={at} onChange={(e) => setAt(e.target.value)} /></Field>
+        <Field label={t('Instrument', 'Instrument')}>
           <select className={input} value={ticker} onChange={(e) => setTicker(e.target.value)}>
-            <option value="">— choisir —</option>
+            <option value="">{t('— choisir —', '— choose —')}</option>
             {accounts.map((a) => {
               const lines = instruments.filter((i) => (i.account ?? '') === a.id);
               return lines.length ? <optgroup key={a.id} label={a.label}>{lines.map(opt)}</optgroup> : null;
             })}
-            {loose.length > 0 && <optgroup label="Sans compte">{loose.map(opt)}</optgroup>}
+            {loose.length > 0 && <optgroup label={t('Sans compte', 'No account')}>{loose.map(opt)}</optgroup>}
           </select>
         </Field>
-        <Field label="Sens">
+        <Field label={t('Sens', 'Side')}>
           <select className={input} value={side} onChange={(e) => setSide(e.target.value as 'buy' | 'sell')}>
-            <option value="buy">Achat</option>
-            <option value="sell">Vente</option>
+            <option value="buy">{t('Achat', 'Buy')}</option>
+            <option value="sell">{t('Vente', 'Sell')}</option>
           </select>
         </Field>
-        <Field label="Quantité"><input inputMode="decimal" className={input} value={quantity} onChange={(e) => setQuantity(e.target.value)} placeholder="10" /></Field>
+        <Field label={t('Quantité', 'Quantity')}><input inputMode="decimal" className={input} value={quantity} onChange={(e) => setQuantity(e.target.value)} placeholder="10" /></Field>
         <div>
-          <Field label="Prix unitaire (€)"><input inputMode="decimal" className={input} value={price} onChange={(e) => setPrice(e.target.value)} placeholder="auto" /></Field>
+          <Field label={t('Prix unitaire (€)', 'Unit price (€)')}><input inputMode="decimal" className={input} value={price} onChange={(e) => setPrice(e.target.value)} placeholder={t('auto', 'auto')} /></Field>
           {hint && <span className="text-[11px] text-muted">{hint}</span>}
         </div>
-        <Field label="Frais (€)"><input inputMode="decimal" className={input} value={fees} onChange={(e) => setFees(e.target.value)} placeholder="0" /></Field>
+        <Field label={t('Frais (€)', 'Fees (€)')}><input inputMode="decimal" className={input} value={fees} onChange={(e) => setFees(e.target.value)} placeholder="0" /></Field>
       </div>
-      <Field label="Note (facultatif)"><input className={input} value={note} onChange={(e) => setNote(e.target.value)} placeholder="ex : renforcement mensuel" /></Field>
+      <Field label={t('Note (facultatif)', 'Note (optional)')}><input className={input} value={note} onChange={(e) => setNote(e.target.value)} placeholder={t('ex : renforcement mensuel', 'e.g. monthly top-up')} /></Field>
       <label className="flex items-center gap-2 text-sm">
         <input type="checkbox" checked={internal} onChange={(e) => setInternal(e.target.checked)} />
-        Opération interne (frais de gestion, coupon réinvesti, arbitrage) : ne compte pas dans le versé net
+        {t('Opération interne (frais de gestion, coupon réinvesti, arbitrage) : ne compte pas dans le versé net', 'Internal operation (management fee, reinvested coupon, switch): does not count in net contributions')}
       </label>
       <Err message={w.error} />
       <div className="flex gap-2">
-        <button type="submit" disabled={w.busy} className={btn}>{editing ? 'Enregistrer la modification' : 'Ajouter la transaction'}</button>
-        {editing && <button type="button" onClick={reset} className={ghost}>Annuler la modification</button>}
+        <button type="submit" disabled={w.busy} className={btn}>{editing ? t('Enregistrer la modification', 'Save changes') : t('Ajouter la transaction', 'Add transaction')}</button>
+        {editing && <button type="button" onClick={reset} className={ghost}>{t('Annuler la modification', 'Cancel edit')}</button>}
       </div>
       {pending && editing && (
-        <Confirm title={`Modifier la transaction n° ${editing.id} ?`} confirmLabel="Modifier" onCancel={() => setPending(null)} onConfirm={() => void send(pending)}>
-          Cette ligne du registre sera réécrite ({editing.at} {editing.ticker}, {editing.side === 'buy' ? 'achat' : 'vente'}) : quantités, PRU, investi et historique de valeur seront recalculés.
-          Nouveau montant : {pending.side === 'buy' ? 'achat' : 'vente'} de {eur(Number(pending.quantity) * Number(pending.unitPrice) + Number(pending.fees))} (quantité × prix unitaire + {eur(Number(pending.fees))} de frais).
+        <Confirm title={t(`Modifier la transaction n° ${editing.id} ?`, `Edit transaction #${editing.id}?`)} confirmLabel={t('Modifier', 'Edit')} onCancel={() => setPending(null)} onConfirm={() => void send(pending)}>
+          {t(`Cette ligne du registre sera réécrite (${editing.at} ${editing.ticker}, ${editing.side === 'buy' ? 'achat' : 'vente'}) : quantités, PRU, investi et historique de valeur seront recalculés.`, `This ledger row will be rewritten (${editing.at} ${editing.ticker}, ${editing.side === 'buy' ? 'buy' : 'sell'}): quantities, avg. cost, invested and value history will be recalculated.`)}
+          {' '}
+          {t(`Nouveau montant : ${pending.side === 'buy' ? 'achat' : 'vente'} de ${eur(Number(pending.quantity) * Number(pending.unitPrice) + Number(pending.fees))} (quantité × prix unitaire + ${eur(Number(pending.fees))} de frais).`, `New amount: ${pending.side === 'buy' ? 'buy' : 'sell'} of ${eur(Number(pending.quantity) * Number(pending.unitPrice) + Number(pending.fees))} (quantity × unit price + ${eur(Number(pending.fees))} fees).`)}
         </Confirm>
       )}
     </form>
@@ -305,13 +307,13 @@ export function InstrumentForm({ instruments, accounts, positions, editing, onDo
   };
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    const t = ticker.trim();
-    if (!t) return w.setError('Cherchez d’abord l’ISIN (ou ouvrez la saisie manuelle).');
+    const tk = ticker.trim();
+    if (!tk) return w.setError(t('Cherchez d’abord l’ISIN (ou ouvrez la saisie manuelle).', 'Look up the ISIN first (or open manual entry).'));
     // A blank TEXT field means "leave as is" (the runner keeps stored values for omitted keys);
     // account and watch are always sent: their empty/false is an explicit choice.
-    const body: Record<string, unknown> = { ticker: t, yahooSymbol: yahoo.trim(), name: name.trim(), isin: isin.trim().toUpperCase(), bucket, role, watch, account };
+    const body: Record<string, unknown> = { ticker: tk, yahooSymbol: yahoo.trim(), name: name.trim(), isin: isin.trim().toUpperCase(), bucket, role, watch, account };
     for (const k of ['yahooSymbol', 'name', 'isin', 'bucket', 'role']) if (!body[k]) delete body[k];
-    const prev = positions.find((p) => p.ticker === t.toUpperCase())?.watch_note;
+    const prev = positions.find((p) => p.ticker === tk.toUpperCase())?.watch_note;
     if (watch && (thesis || entry || reviewBy || prev)) {
       // The runner replaces the note wholesale: carry over what this form does not edit.
       body.watchNote = {
@@ -330,17 +332,17 @@ export function InstrumentForm({ instruments, accounts, positions, editing, onDo
 
   const buckets = [...new Set(instruments.map((i) => i.bucket).filter(Boolean))];
   return (
-    <form onSubmit={submit} className="space-y-3" aria-label="Instrument">
-      <h3 className="font-medium">{editing ? `Modifier l’instrument ${editing}` : 'Ajouter ou modifier un instrument'}</h3>
-      {editing && <p className="text-xs text-muted">Les champs laissés vides gardent leur valeur actuelle.</p>}
+    <form onSubmit={submit} className="space-y-3" aria-label={t('Instrument', 'Instrument')}>
+      <h3 className="font-medium">{editing ? t(`Modifier l’instrument ${editing}`, `Edit instrument ${editing}`) : t('Ajouter ou modifier un instrument', 'Add or edit an instrument')}</h3>
+      {editing && <p className="text-xs text-muted">{t('Les champs laissés vides gardent leur valeur actuelle.', 'Empty fields keep their current value.')}</p>}
       <div className="flex items-end gap-2">
         <Field label="ISIN" className="flex-1"><input className={`${input} font-mono`} value={isin} onChange={(e) => setIsin(e.target.value)} placeholder="FR0011871128" /></Field>
-        <button type="button" onClick={() => void lookup()} disabled={looking || !isin.trim()} className={ghost}>{looking ? 'Recherche…' : 'Chercher'}</button>
+        <button type="button" onClick={() => void lookup()} disabled={looking || !isin.trim()} className={ghost}>{looking ? t('Recherche…', 'Searching…') : t('Chercher', 'Search')}</button>
       </div>
       {matches.length > 0 && (
         <div className="space-y-2 rounded-lg border border-border bg-surface-2 p-3 text-sm">
           {matches.length > 1 && (
-            <Field label="Cotation (Paris d’abord)">
+            <Field label={t('Cotation (Paris d’abord)', 'Listing (Paris first)')}>
               <select className={input} value={chosen} onChange={(e) => pick(Number(e.target.value))}>
                 {matches.map((m, i) => <option key={m.symbol} value={i}>{m.symbol} · {m.name} · {m.exchange}</option>)}
               </select>
@@ -350,41 +352,41 @@ export function InstrumentForm({ instruments, accounts, positions, editing, onDo
         </div>
       )}
       <div className="grid gap-3 sm:grid-cols-3">
-        <Field label="Compte">
+        <Field label={t('Compte', 'Account')}>
           <select className={input} value={account} onChange={(e) => setAccount(e.target.value)}>
-            <option value="">— non affecté —</option>
+            <option value="">{t('— non affecté —', '— unassigned —')}</option>
             {accounts.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
           </select>
         </Field>
-        <Field label="Groupe (facultatif)">
-          <input className={input} list="pf-buckets" value={bucket} onChange={(e) => setBucket(e.target.value)} placeholder="US, Europe, Tech…" />
+        <Field label={t('Groupe (facultatif)', 'Group (optional)')}>
+          <input className={input} list="pf-buckets" value={bucket} onChange={(e) => setBucket(e.target.value)} placeholder={t('US, Europe, Tech…', 'US, Europe, Tech…')} />
           <datalist id="pf-buckets">{buckets.map((b) => <option key={b} value={b} />)}</datalist>
         </Field>
-        <Field label="Rôle (facultatif)"><input className={input} value={role} onChange={(e) => setRole(e.target.value)} placeholder="cœur, satellite…" /></Field>
+        <Field label={t('Rôle (facultatif)', 'Role (optional)')}><input className={input} value={role} onChange={(e) => setRole(e.target.value)} placeholder={t('cœur, satellite…', 'core, satellite…')} /></Field>
       </div>
       <label className="flex items-center gap-2 text-sm">
         <input type="checkbox" checked={watch} onChange={(e) => setWatch(e.target.checked)} />
-        Liste de suivi uniquement (une « piste » : jamais détenue, toujours auditée)
+        {t('Liste de suivi uniquement (une « piste » : jamais détenue, toujours auditée)', 'Watchlist only (a “lead”: never held, always audited)')}
       </label>
       {watch && (
         <div className="grid gap-3 sm:grid-cols-3">
-          <Field label="Thèse"><input className={input} value={thesis} onChange={(e) => setThesis(e.target.value)} /></Field>
-          <Field label="Condition d’entrée"><input className={input} value={entry} onChange={(e) => setEntry(e.target.value)} /></Field>
-          <Field label="L’audit tranche avant le"><input type="date" className={input} value={reviewBy} onChange={(e) => setReviewBy(e.target.value)} /></Field>
+          <Field label={t('Thèse', 'Thesis')}><input className={input} value={thesis} onChange={(e) => setThesis(e.target.value)} /></Field>
+          <Field label={t('Condition d’entrée', 'Entry condition')}><input className={input} value={entry} onChange={(e) => setEntry(e.target.value)} /></Field>
+          <Field label={t('L’audit tranche avant le', 'The audit decides by')}><input type="date" className={input} value={reviewBy} onChange={(e) => setReviewBy(e.target.value)} /></Field>
         </div>
       )}
       <details open={manualOpen} onToggle={(e) => setManualOpen((e.currentTarget as HTMLDetailsElement).open)} className="text-sm">
-        <summary className="cursor-pointer text-muted hover:text-fg">Saisie manuelle (si la recherche est indisponible)</summary>
+        <summary className="cursor-pointer text-muted hover:text-fg">{t('Saisie manuelle (si la recherche est indisponible)', 'Manual entry (if search is unavailable)')}</summary>
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
           <Field label="Ticker"><input className={input} value={ticker} onChange={(e) => setTicker(e.target.value)} placeholder="PSP5" /></Field>
-          <Field label="Symbole Yahoo"><input className={input} value={yahoo} onChange={(e) => setYahoo(e.target.value)} placeholder="PSP5.PA" /></Field>
-          <Field label="Nom" className="sm:col-span-2"><input className={input} value={name} onChange={(e) => setName(e.target.value)} placeholder="Amundi PEA S&P 500 UCITS ETF Acc" /></Field>
+          <Field label={t('Symbole Yahoo', 'Yahoo symbol')}><input className={input} value={yahoo} onChange={(e) => setYahoo(e.target.value)} placeholder="PSP5.PA" /></Field>
+          <Field label={t('Nom', 'Name')} className="sm:col-span-2"><input className={input} value={name} onChange={(e) => setName(e.target.value)} placeholder="Amundi PEA S&P 500 UCITS ETF Acc" /></Field>
         </div>
       </details>
       <Err message={w.error} />
       <div className="flex gap-2">
-        <button type="submit" disabled={w.busy} className={btn}>Enregistrer l’instrument</button>
-        {editing && <button type="button" onClick={clear} className={ghost}>Annuler</button>}
+        <button type="submit" disabled={w.busy} className={btn}>{t('Enregistrer l’instrument', 'Save instrument')}</button>
+        {editing && <button type="button" onClick={clear} className={ghost}>{t('Annuler', 'Cancel')}</button>}
       </div>
     </form>
   );
@@ -404,17 +406,17 @@ export function SettingsForm({ settings, onDone }: { settings: { profile: unknow
     try {
       JSON.parse(text);
     } catch {
-      return w.setError('Le JSON est invalide.');
+      return w.setError(t('Le JSON est invalide.', 'The JSON is invalid.'));
     }
     await w.run(`${P}/settings`, { settings: text });
   };
   return (
-    <form onSubmit={submit} className="space-y-3" aria-label="Réglages">
-      <p className="text-sm text-muted">Lu par l’audit quotidien : <code>profile</code> (objectif, stratégie, allocation…), <code>reddit_subs</code>, <code>news_rss</code>.</p>
-      <textarea aria-label="Réglages (JSON)" className={`${input} h-64 font-mono text-xs`} spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} />
+    <form onSubmit={submit} className="space-y-3" aria-label={t('Réglages', 'Settings')}>
+      <p className="text-sm text-muted">{t('Lu par l’audit quotidien', 'Read by the daily audit')} : <code>profile</code> ({t('objectif, stratégie, allocation…', 'goal, strategy, allocation…')}), <code>reddit_subs</code>, <code>news_rss</code>.</p>
+      <textarea aria-label={t('Réglages (JSON)', 'Settings (JSON)')} className={`${input} h-64 font-mono text-xs`} spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} />
       <Err message={w.error} />
-      {saved && !w.error && <p role="status" className="text-sm text-ok">Réglages enregistrés.</p>}
-      <button type="submit" disabled={w.busy} className={btn}>Enregistrer les réglages</button>
+      {saved && !w.error && <p role="status" className="text-sm text-ok">{t('Réglages enregistrés.', 'Settings saved.')}</p>}
+      <button type="submit" disabled={w.busy} className={btn}>{t('Enregistrer les réglages', 'Save settings')}</button>
     </form>
   );
 }

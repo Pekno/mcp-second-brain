@@ -6,7 +6,8 @@ notes in the vault, written through the brain's `create_note` (in the topic's fo
 mp4 in `media/`, embedded and playable in Obsidian); a YouTube playlist and starred GitHub
 repositories feed the same folder ("Other veille sources" below). Job #2: **daily briefing** (below).
 Job #3: **investment audit** — the [claude-pea](https://github.com/Pekno/claude-pea) daily
-portfolio audit moved in-house, reports delivered to the vault, ledger on `/portfolio`.
+portfolio audit moved in-house, reports delivered to the vault, ledger on `/portfolio`. Plus manual
+**vault curation jobs** (personas, learned notes, people profiles, veille links): see below.
 
 ## The boundary (read this before adding jobs)
 
@@ -263,7 +264,21 @@ summary picks some. What was edited by hand in the note's body is lost. The job 
 through the brain and refuses one that is not `type: reel` or whose `source` no import wrote. A
 failed note shows in the job's run and is not retried: press the button again.
 
-## Adding a source
+## Vault curation jobs (manual: dry run, then apply)
+
+Four jobs tidy what the vault already holds. Each is a pair: the dry run calls Claude and writes its
+proposals to a folder under `STATE_DIR` (readable in the web app: Jobs ▸ Brouillons); the `-apply`
+job never calls Claude, it writes the stored proposal through the brain's tools, and only once you
+have read it. All of them read through the brain, skip `high` topics entirely, and check every
+quote, length and link in code before anything is proposed.
+
+| Dry run → apply | What it does |
+|---|---|
+| `persona-review` → `persona-review-apply` | Rewrites topic personas that are over 1,200 characters or unreviewed for 180 days into short rules (never longer than before), moves reference facts to a guide note, and lists sentences the notes show to be out of date. |
+| `memory-consolidate` → `memory-consolidate-apply` | Writes a topic's `<Label> — learned.md` note (`source: memory`) from its notes, each piece of evidence quoted and checked against the note it cites. A hand edit to a learned note is kept. |
+| `people-ingest` → `people-ingest-apply` | Proposes dated facts for the profiles of the `people` topic from the notes of the other topics, each with a quote checked word for word. Claude decides who is who from the context; someone with no profile becomes a candidate, and a candidate with a checked fact is proposed as a new profile. |
+| `veille-link` → `veille-link-apply` | Gives older veille notes their related topics (`domain`), as new imports get them, skipping a note whose `domain` changed since the dry run. |
+
 
 The job framework is generic (`src/jobs/types.ts`: id + cadence + `run()`), and `src/veille.ts`
 holds what every veille import shares (prompt format, summary check, `create_note`, the run loop):

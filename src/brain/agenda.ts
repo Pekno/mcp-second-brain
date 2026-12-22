@@ -8,6 +8,7 @@ import { isSafeVaultPath } from './security.js';
 import { externalBlocked, isHigh } from './gates.js';
 import { vaultPathInScope, vaultNoteLinked } from './routing/scope.js';
 import { log } from './logging.js';
+import { pick, type Lang } from './lang.js';
 import { recordServiceEvent, safeDetail } from './service-log.js';
 
 /**
@@ -116,22 +117,23 @@ export async function collectAgenda(
 }
 
 /** Factual plain-text digest (no LLM) — overdue / today / upcoming, each item citing its source. */
-export function formatDigest(items: AgendaItem[]): string {
+export function formatDigest(items: AgendaItem[], lang: Lang = 'en'): string {
   if (items.length === 0) return '';
+  const say = (fr: string, en: string) => pick(lang, fr, en);
   const line = (i: AgendaItem): string => {
     const label = i.kind === 'due' || i.kind === 'remind' || i.kind === 'review' || i.kind === 'event' ? i.text : `${i.text} — ${i.title}`;
-    return `• ${label}${i.time ? ` à ${i.time}` : ''}${i.kind === 'remind' ? ' (rappel)' : i.kind === 'review' ? ' (à relire)' : ''} [${i.uri}]`;
+    return `• ${label}${i.time ? ` ${say('à', 'at')} ${i.time}` : ''}${i.kind === 'remind' ? say(' (rappel)', ' (reminder)') : i.kind === 'review' ? say(' (à relire)', ' (to review)') : ''} [${i.uri}]`;
   };
   const overdue = items.filter((i) => i.daysUntil < 0);
   const today = items.filter((i) => i.daysUntil === 0);
   const upcoming = items.filter((i) => i.daysUntil > 0);
   const sections: string[] = [];
   if (overdue.length > 0)
-    sections.push(`⏰ En retard :\n${overdue.map((i) => `${line(i)} (J+${-i.daysUntil})`).join('\n')}`);
-  if (today.length > 0) sections.push(`📅 Aujourd'hui :\n${today.map(line).join('\n')}`);
+    sections.push(`⏰ ${say('En retard :', 'Overdue:')}\n${overdue.map((i) => `${line(i)} (${say('J+', 'D+')}${-i.daysUntil})`).join('\n')}`);
+  if (today.length > 0) sections.push(`📅 ${say("Aujourd'hui :", 'Today:')}\n${today.map(line).join('\n')}`);
   if (upcoming.length > 0)
     sections.push(
-      `🔜 À venir :\n${upcoming.map((i) => `${line(i)} (J-${i.daysUntil}, ${i.date})`).join('\n')}`,
+      `🔜 ${say('À venir :', 'Upcoming:')}\n${upcoming.map((i) => `${line(i)} (${say('J-', 'D-')}${i.daysUntil}, ${i.date})`).join('\n')}`,
     );
   return sections.join('\n\n');
 }

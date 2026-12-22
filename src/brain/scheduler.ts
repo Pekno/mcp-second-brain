@@ -4,6 +4,7 @@ import { redact } from './gates.js';
 import { vaultHealth } from './core.js';
 import { lintDeltaLine, type LintCounts } from './lint.js';
 import { log } from './logging.js';
+import { pick } from './lang.js';
 import { reconcileIndex, type ReconcileReport } from './memory/sync.js';
 
 /**
@@ -71,11 +72,11 @@ export async function sendDigest(
     ? { Authorization: `Bearer ${ctx.config.NTFY_TOKEN}` }
     : {};
   if (ctx.config.DIGEST_SUMMARY) {
-    const body = redact([formatDigest(sendable), lint.line].filter(Boolean).join('\n\n'));
+    const body = redact([formatDigest(sendable, ctx.config.APP_LANGUAGE), lint.line].filter(Boolean).join('\n\n'));
     const res = await fetchImpl(ctx.config.NTFY_URL!, {
       method: 'POST',
       // Header values are ASCII-safe here (title has no accents; emoji stay in the body).
-      headers: { ...auth, Title: `Agenda du ${today}`, Tags: 'brain,calendar' },
+      headers: { ...auth, Title: `${pick(ctx.config.APP_LANGUAGE, 'Agenda du', 'Agenda for')} ${today}`, Tags: 'brain,calendar' },
       body,
     });
     if (!res.ok) throw new Error(`ntfy POST failed (${res.status})`);
@@ -97,11 +98,11 @@ export async function sendDigest(
         method: 'POST',
         headers: {
           ...auth,
-          Title: 'Rappel',
+          Title: pick(ctx.config.APP_LANGUAGE, 'Rappel', 'Reminder'),
           Tags: 'brain,alarm_clock',
           Delay: String(Math.floor(at.getTime() / 1000)),
         },
-        body: redact(`⏰ ${item.text} à ${item.time} [${item.uri}]`),
+        body: redact(`⏰ ${item.text} ${pick(ctx.config.APP_LANGUAGE, 'à', 'at')} ${item.time} [${item.uri}]`),
       });
       if (!push.ok) throw new Error(`HTTP ${push.status}`);
     } catch (e) {
@@ -152,14 +153,15 @@ export async function sendDriftAlert(
     return false;
   }
   if (!ctx.config.NTFY_URL || (report.failed === 0 && !report.stopped)) return false;
+  const say = (fr: string, en: string) => pick(ctx.config.APP_LANGUAGE, fr, en);
   const body =
-    `Index du vault: ${report.stopped ? `arrêt (${report.stopped}${report.held ? `, ${report.held} suppressions retenues` : ''})` : 'terminé'}` +
-    ` — ${report.vault} notes, ${report.documents} indexées, +${report.added} ~${report.replaced} →${report.moved} -${report.removed}, ${report.failed} en échec`;
+    `${say('Index du vault', 'Vault index')}: ${report.stopped ? `${say('arrêt', 'stopped')} (${report.stopped}${report.held ? `, ${report.held} ${say('suppressions retenues', 'deletions held')}` : ''})` : say('terminé', 'done')}` +
+    ` — ${report.vault} notes, ${report.documents} ${say('indexées', 'indexed')}, +${report.added} ~${report.replaced} →${report.moved} -${report.removed}, ${report.failed} ${say('en échec', 'failed')}`;
   const res = await fetchImpl(ctx.config.NTFY_URL, {
     method: 'POST',
     headers: {
       ...(ctx.config.NTFY_TOKEN ? { Authorization: `Bearer ${ctx.config.NTFY_TOKEN}` } : {}),
-      Title: 'Index memoire',
+      Title: pick(ctx.config.APP_LANGUAGE, 'Index memoire', 'Memory index'),
       Tags: 'brain,warning',
     },
     body: redact(body),

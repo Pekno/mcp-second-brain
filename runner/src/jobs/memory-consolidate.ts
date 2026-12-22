@@ -9,6 +9,7 @@ import type { ClaudeAuth } from '../claude.js';
 import { BrainToolError, openBrain } from '../brain-client.js';
 import { notify } from '../scheduler.js';
 import type { RunnerConfig } from '../config.js';
+import { languageName, pick, type Lang } from '../lang.js';
 import { log } from '../log.js';
 import {
   applyOps,
@@ -134,7 +135,7 @@ export const sourceDate = (p: string, front: Record<string, unknown>): string | 
 
 const fm = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {});
 
-function buildPrompt(label: string, routes: string | null, learned: Learned, items: Item[]): string {
+function buildPrompt(label: string, routes: string | null, learned: Learned, items: Item[], lang?: Lang | null): string {
   const current = learned.observations.length
     ? learned.observations.map((o) => `- ${o.id} (proof ${proofOf(o)}): ${o.text}`).join('\n')
     : '(none yet)';
@@ -159,7 +160,7 @@ Answer with ONE JSON object and nothing else: {"ops":[...]} with at most ${MAX_O
 {"op":"contradict","id":"O1","evidence":[...]}
 Keep only lessons that should change future behaviour: a preference, a rule, a method, a pitfall. Skip one-off facts, the current state of a single operation or object, figures from a single transaction, and anything that will be false once the situation moves on.
 If a candidate overlaps a current observation, use "reinforce" (or "refine" if the wording should change) instead of "create". Within one answer never emit two "create" operations that share a quote or say substantially the same thing: merge them into one "create" with several evidence entries.
-Rules: a quote is copied EXACTLY from one item (single line, at most 300 characters, no double quote character); "path" is that item's path; use only ids listed above; an empty "ops" is a fine answer. Write observation text in the language of the material, one short sentence each.`;
+Rules: a quote is copied EXACTLY from one item (single line, at most 300 characters, no double quote character); "path" is that item's path; use only ids listed above; an empty "ops" is a fine answer. Write observation text in ${lang ? languageName(lang) : 'the language of the material'}, one short sentence each.`;
 }
 
 const line = (t: string, c: ApplyResult['counts']): string =>
@@ -195,7 +196,7 @@ export async function consolidate(deps: ConsolidateDeps): Promise<JobResult> {
   for (const t of topics) {
     if (t.sensitivity === 'high' || !t.sources.includes('obsidian')) continue;
     try {
-      const desc = await brain.call<{ sources?: { obsidian?: { folder?: string } } }>('describe_topic', { slug: t.slug });
+      const desc = await brain.call<{ sources?: { obsidian?: { folder?: string } }; effective_language?: Lang | null }>('describe_topic', { slug: t.slug });
       const folder = desc.sources?.obsidian?.folder;
       if (!folder) {
         warnings.push(`${t.slug}: no obsidian folder, skipped`);
@@ -256,7 +257,7 @@ export async function consolidate(deps: ConsolidateDeps): Promise<JobResult> {
         }
         deferred += pending.length - fresh.length;
         if (!deps.claude) throw new Error('the dry run needs a Claude function');
-        const answer = await deps.claude(buildPrompt(t.label, t.routes_when, learned, fresh));
+        const answer = await deps.claude(buildPrompt(t.label, t.routes_when, learned, fresh, desc.effective_language));
         const parsed = opsSchema.safeParse(firstJsonObject(answer));
         if (!parsed.success) {
           warnings.push(`${t.slug}: Claude's answer was not valid operations JSON, skipped`);
@@ -402,7 +403,7 @@ export function memoryConsolidateJobs(cfg: RunnerConfig, auth: ClaudeAuth, fetch
         today: new Date().toISOString().slice(0, 10),
         apply,
         push: (body) =>
-          notify({ url: cfg.NTFY_URL, token: cfg.NTFY_TOKEN }, 'Mémoire consolidée', body, fetch, 'brain,memo'),
+          notify({ url: cfg.NTFY_URL, token: cfg.NTFY_TOKEN }, pick(cfg.APP_LANGUAGE, 'Mémoire consolidée', 'Memory consolidated'), body, fetch, 'brain,memo'),
       });
     },
   });

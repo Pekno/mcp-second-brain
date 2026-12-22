@@ -4,6 +4,7 @@ import { Link } from './router';
 import { Logo } from './Logo';
 import { useTheme } from './theme';
 import { action } from './api';
+import { t } from './i18n';
 
 const icon = (d: string) => (
   <svg viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -36,11 +37,11 @@ interface Item {
 
 export function railItems(runner: boolean, status = false): Item[] {
   const items: Item[] = [
-    { id: 'veille', label: 'Veille', icon: ICONS.veille, to: '/' },
+    { id: 'veille', label: t('Veille', 'Feed'), icon: ICONS.veille, to: '/' },
     { id: 'agenda', label: 'Agenda', icon: ICONS.agenda, to: '/agenda' },
     { id: 'graph', label: 'Graph', icon: ICONS.graph, to: '/graph' },
   ];
-  if (status) items.push({ id: 'status', label: 'Statut', icon: ICONS.status, to: '/status' });
+  if (status) items.push({ id: 'status', label: t('Statut', 'Status'), icon: ICONS.status, to: '/status' });
   if (runner) {
     items.push({ id: 'jobs', label: 'Jobs', icon: ICONS.jobs, to: '/jobs' });
     items.push({ id: 'portfolio', label: 'Portfolio', icon: ICONS.portfolio, to: '/portfolio' });
@@ -55,7 +56,7 @@ function ThemeToggle() {
     <button
       type="button"
       onClick={toggle}
-      aria-label={dark ? 'Passer au thème clair' : 'Passer au thème sombre'}
+      aria-label={dark ? t('Passer au thème clair', 'Switch to light theme') : t('Passer au thème sombre', 'Switch to dark theme')}
       className="mt-2 grid h-11 w-11 place-items-center rounded-full text-muted transition-colors hover:text-fg"
     >
       <svg viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -75,7 +76,7 @@ function SignOut() {
     <button
       type="button"
       onClick={() => void action('/ui/logout').then(() => window.location.replace('/ui/signed-out'), () => undefined)}
-      aria-label="Se déconnecter"
+      aria-label={t('Se déconnecter', 'Sign out')}
       className="grid h-11 w-11 place-items-center rounded-full text-muted transition-colors hover:text-fg"
     >
       {icon('M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9')}
@@ -88,7 +89,7 @@ export function Rail({ route, runner, status = false }: { route: string; runner:
   const items = railItems(runner, status);
   return (
     <motion.nav
-      aria-label="Navigation"
+      aria-label={t('Navigation', 'Navigation')}
       className="fixed top-4 left-4 z-20 flex w-16 flex-col items-center gap-2 rounded-full border border-border bg-surface px-2 py-4 text-muted shadow-card"
     >
       <Logo size={LOGO_SIZE} className="mb-3 text-accent" />

@@ -22,7 +22,7 @@ function makeCtx(): ServerContext {
   const store = new TopicStore(':memory:', registry);
   store.createTopic({ slug: 'finance', label: 'Finance', sources: { runner: {}, paperless: { tags: ['f'] } } }, 'now');
   store.createTopic({ slug: 'house', label: 'House', sources: {} }, 'now');
-  return { registry, store, now: () => 'now' } as unknown as ServerContext;
+  return { registry, store, now: () => 'now', config: { APP_LANGUAGE: 'fr' } } as unknown as ServerContext;
 }
 
 describe('source-specific tools are registered only when their adapter is present', () => {

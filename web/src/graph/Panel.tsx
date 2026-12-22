@@ -4,16 +4,17 @@ import { Icon } from '../icons';
 import { TopicChip } from '../topic';
 import { Loading } from '../Loading';
 import { COLORS, hueCss, parentSlug, type GraphModel, type SimNode } from './engine';
+import { t } from '../i18n';
 
 // Presentation copy for the known adapters. UI-only: the brain stays source-agnostic, an unknown id gets a generic label.
 const ADAPTER_META: Record<string, { label: string; unit: string; desc: string }> = {
-  obsidian: { label: 'Obsidian', unit: 'notes', desc: 'Vos notes, lues et écrites via la Local REST API. La seule source en écriture; les conventions sont appliquées à chaque écriture.' },
-  paperless: { label: 'Paperless', unit: 'documents', desc: 'Documents, en lecture et pose de tags. Bloqué pour les sujets à sensibilité haute.' },
-  github: { label: 'GitHub', unit: 'éléments', desc: 'Dépôts et jalons, en lecture. Bloqué pour les sujets à sensibilité haute.' },
-  immich: { label: 'Immich', unit: 'photos', desc: 'Photos, en lecture et pose de tags. Bloqué pour les sujets à sensibilité haute.' },
-  runner: { label: 'Portefeuille', unit: 'lignes', desc: 'Portefeuille du runner, en lecture; service interne au même stack.' },
+  obsidian: { label: 'Obsidian', unit: 'notes', desc: t('Vos notes, lues et écrites via la Local REST API. La seule source en écriture; les conventions sont appliquées à chaque écriture.', 'Your notes, read and written through the Local REST API. The only writable source; conventions are applied on every write.') },
+  paperless: { label: 'Paperless', unit: 'documents', desc: t('Documents, en lecture et pose de tags. Bloqué pour les sujets à sensibilité haute.', 'Documents, read and tag-write. Blocked for high-sensitivity topics.') },
+  github: { label: 'GitHub', unit: t('éléments', 'items'), desc: t('Dépôts et jalons, en lecture. Bloqué pour les sujets à sensibilité haute.', 'Repositories and milestones, read-only. Blocked for high-sensitivity topics.') },
+  immich: { label: 'Immich', unit: 'photos', desc: t('Photos, en lecture et pose de tags. Bloqué pour les sujets à sensibilité haute.', 'Photos, read and tag-write. Blocked for high-sensitivity topics.') },
+  runner: { label: t('Portefeuille', 'Portfolio'), unit: t('lignes', 'lines'), desc: t('Portefeuille du runner, en lecture; service interne au même stack.', 'The runner’s portfolio, read-only; internal service in the same stack.') },
 };
-const ameta = (id: string) => ADAPTER_META[id] ?? { label: id.charAt(0).toUpperCase() + id.slice(1), unit: 'éléments', desc: 'Lecture via son API.' };
+const ameta = (id: string) => ADAPTER_META[id] ?? { label: id.charAt(0).toUpperCase() + id.slice(1), unit: t('éléments', 'items'), desc: t('Lecture via son API.', 'Read through its API.') };
 
 /** An agenda item belongs to a topic, or to any of its descendants (mirrors the brain's lineage narrowing). */
 export function agendaItemsFor(items: AgendaItem[], slug: string | null): AgendaItem[] {
@@ -40,7 +41,7 @@ function Uri({ uri, children, className = '' }: { uri: string; children?: ReactN
   );
 }
 
-const HighMark = () => <Icon name="lock" size={12} className="ml-1 text-danger" title="sensibilité haute" />;
+const HighMark = () => <Icon name="lock" size={12} className="ml-1 text-danger" title={t('sensibilité haute', 'high sensitivity')} />;
 
 function Pill({ node, onSelect }: { node: SimNode; onSelect: (id: string) => void }) {
   return (
@@ -58,7 +59,7 @@ function AgendaList({ items, model, onSelect }: { items: AgendaItem[]; model: Gr
         const slug = it.domain[0];
         const target = slug && model.topicSlug[slug] ? model.topicSlug[slug] : null;
         const label = ['due', 'remind', 'review', 'event'].includes(it.kind) ? it.text : `${it.text} — ${it.title}`;
-        const when = (it.daysUntil < 0 ? `J+${-it.daysUntil}` : it.daysUntil === 0 ? 'aujourd’hui' : `dans ${it.daysUntil} j`) + (it.time ? ` · ${it.time}` : '');
+        const when = (it.daysUntil < 0 ? `J+${-it.daysUntil}` : it.daysUntil === 0 ? t('aujourd’hui', 'today') : t(`dans ${it.daysUntil} j`, `in ${it.daysUntil} d`)) + (it.time ? ` · ${it.time}` : '');
         const external = model.byId[`adapter:${it.source}`]?.external ?? true;
         return (
           <li key={`${it.uri}${i}`} className="flex items-start gap-2 py-2 text-sm">
@@ -93,7 +94,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 export function SourceCard({ s, model }: { s: TopicSourceResult; model: GraphModel }) {
   const md = ameta(s.adapterId);
   const external = model.byId[`adapter:${s.adapterId}`]?.external ?? true;
-  const meta = !s.available ? 'non configuré' : s.gated ? <>bloqué<HighMark /></> : s.warning ? 'indisponible' : `${s.count ?? 0}${s.capped ? '+' : ''} ${md.unit}`;
+  const meta = !s.available ? t('non configuré', 'not configured') : s.gated ? <>{t('bloqué', 'blocked')}<HighMark /></> : s.warning ? t('indisponible', 'unavailable') : `${s.count ?? 0}${s.capped ? '+' : ''} ${md.unit}`;
   return (
     <div className={`${box} mb-3 overflow-hidden`}>
       <div className="flex items-center gap-2 border-b border-border px-3 py-2.5">
@@ -115,7 +116,7 @@ export function SourceCard({ s, model }: { s: TopicSourceResult; model: GraphMod
       )}
       {!s.warning && s.available && !s.gated && !(s.items && s.items.length > 0) && (
         <p className="px-3 py-2 text-xs text-muted">
-          Aucun résultat{s.filter && Object.keys(s.filter as object).length ? ` (filtre : ${JSON.stringify(s.filter)})` : ''}.
+          {t('Aucun résultat', 'No results')}{s.filter && Object.keys(s.filter as object).length ? t(` (filtre : ${JSON.stringify(s.filter)})`, ` (filter: ${JSON.stringify(s.filter)})`) : ''}.
         </p>
       )}
     </div>
@@ -148,31 +149,31 @@ const badge = (cls: string, text: string) => <span className={`mt-3 inline-block
 
 export function TopicPanel({ node, model, agenda, onSelect }: { node: SimNode; model: GraphModel; agenda: AgendaItem[]; onSelect: (id: string) => void }) {
   const { data, error } = useApi<TopicResources | { error: string }>(withScope(`/ui/api/topic/${encodeURIComponent(node.slug)}`));
-  const t = data && !('error' in data) ? data : null;
+  const res = data && !('error' in data) ? data : null;
   const subs = model.nodes.filter((x) => x.type === 'topic' && x.sub && parentSlug(x.slug) === node.slug);
   const ag = agendaItemsFor(agenda, node.slug);
   return (
     <div>
       <Head kicker={node.slug} title={node.label} node={node} />
-      {node.high ? badge('bg-danger/15 text-danger', 'sensibilité haute · local uniquement') : badge('bg-accent/15 text-accent', 'normal')}
+      {node.high ? badge('bg-danger/15 text-danger', t('sensibilité haute · local uniquement', 'high sensitivity · local only')) : badge('bg-accent/15 text-accent', t('normal', 'normal'))}
       {!data && !error && <Loading className="mt-5" />}
       {(error || (data && 'error' in data)) && <p role="alert" className="mt-5 text-sm">{error ?? (data as { error: string }).error}</p>}
-      {t && (
+      {res && (
         <>
-          {t.persona && (
+          {res.persona && (
             <Section title="Persona">
-              <p className="border-l-4 border-accent pl-3 text-sm italic leading-relaxed">{t.persona}</p>
+              <p className="border-l-4 border-accent pl-3 text-sm italic leading-relaxed">{res.persona}</p>
             </Section>
           )}
-          {t.routes_when && (
-            <Section title="Routé quand">
-              <p className="text-sm text-muted">{t.routes_when}</p>
+          {res.routes_when && (
+            <Section title={t('Routé quand', 'Routed when')}>
+              <p className="text-sm text-muted">{res.routes_when}</p>
             </Section>
           )}
-          {t.tags.length > 0 && (
-            <Section title="Tags canoniques">
+          {res.tags.length > 0 && (
+            <Section title={t('Tags canoniques', 'Canonical tags')}>
               <div className="flex flex-wrap gap-1.5">
-                {t.tags.map((g) => (
+                {res.tags.map((g) => (
                   <button key={g} type="button" onClick={() => onSelect(`tag:${g}`)} className="btn rounded-full bg-surface-2 px-2.5 py-0.5 text-xs font-medium hover:bg-accent/20">
                     #{g}
                   </button>
@@ -186,12 +187,12 @@ export function TopicPanel({ node, model, agenda, onSelect }: { node: SimNode; m
             </Section>
           )}
           <Section title="Sources">
-            {t.sources.map((s) => (
+            {res.sources.map((s) => (
               <SourceCard key={s.adapterId} s={s} model={model} />
             ))}
           </Section>
           {subs.length > 0 && (
-            <Section title="Sous-sujets">
+            <Section title={t('Sous-sujets', 'Sub-topics')}>
               <div className="flex flex-col gap-1.5">
                 {subs.map((s) => (
                   <button key={s.id} type="button" onClick={() => onSelect(s.id)} className={`${box} btn group flex items-center gap-2 px-3 py-2 text-left hover:border-accent/50 hover:text-accent`}>
@@ -226,10 +227,10 @@ function AdapterPanel({ node, model, onSelect }: { node: SimNode; model: GraphMo
   const md = ameta(node.adId);
   return (
     <div>
-      <Head kicker="source" title={md.label} node={node} />
-      {node.external ? badge('bg-warn/15 text-warn', 'externe · lecture, bloquée pour les sujets sensibles') : badge('bg-ok/15 text-ok', 'locale')}
+      <Head kicker={t('source', 'source')} title={md.label} node={node} />
+      {node.external ? badge('bg-warn/15 text-warn', t('externe · lecture, bloquée pour les sujets sensibles', 'external · read-only, blocked for sensitive topics')) : badge('bg-ok/15 text-ok', t('locale', 'local'))}
       <p className="mt-4 text-sm leading-relaxed text-muted">{md.desc}</p>
-      <Section title={`Routée par ${node.count} sujet(s)`}>
+      <Section title={t(`Routée par ${node.count} sujet(s)`, `Routed by ${node.count} topic(s)`)}>
         <Neighbours ids={model.edges.filter((e) => e.kind === 'source' && e.to === node.id).map((e) => e.from)} model={model} onSelect={onSelect} />
       </Section>
     </div>
@@ -239,9 +240,9 @@ function AdapterPanel({ node, model, onSelect }: { node: SimNode; model: GraphMo
 function TagPanel({ node, model, onSelect }: { node: SimNode; model: GraphModel; onSelect: (id: string) => void }) {
   return (
     <div>
-      <Head kicker="tag canonique" title={node.label} />
-      <p className="mt-4 text-sm leading-relaxed text-muted">Projeté dans chaque plateforme connectée (frontmatter Obsidian, tags Paperless) et posé sur chaque note écrite sous ces sujets.</p>
-      <Section title={`Porté par ${node.count} sujet(s)`}>
+      <Head kicker={t('tag canonique', 'canonical tag')} title={node.label} />
+      <p className="mt-4 text-sm leading-relaxed text-muted">{t('Projeté dans chaque plateforme connectée (frontmatter Obsidian, tags Paperless) et posé sur chaque note écrite sous ces sujets.', 'Projected onto every connected platform (Obsidian frontmatter, Paperless tags) and set on every note written under these topics.')}</p>
+      <Section title={t(`Porté par ${node.count} sujet(s)`, `Carried by ${node.count} topic(s)`)}>
         <Neighbours ids={model.edges.filter((e) => e.kind === 'tag' && e.to === node.id).map((e) => e.from)} model={model} onSelect={onSelect} />
       </Section>
     </div>
@@ -251,28 +252,28 @@ function TagPanel({ node, model, onSelect }: { node: SimNode; model: GraphModel;
 export function EmptyPanel({ agenda, agendaError, model, onSelect }: { agenda: AgendaView | null; agendaError?: string | null; model: GraphModel; onSelect: (id: string) => void }) {
   const groups: Array<[string, AgendaItem[]]> = agenda
     ? [
-        ['En retard', agenda.items.filter((i) => i.daysUntil < 0)],
-        ['Aujourd’hui', agenda.items.filter((i) => i.daysUntil === 0)],
-        ['À venir', agenda.items.filter((i) => i.daysUntil > 0)],
+        [t('En retard', 'Overdue'), agenda.items.filter((i) => i.daysUntil < 0)],
+        [t('Aujourd’hui', 'Today'), agenda.items.filter((i) => i.daysUntil === 0)],
+        [t('À venir', 'Upcoming'), agenda.items.filter((i) => i.daysUntil > 0)],
       ]
     : [];
   return (
     <div>
-      <h2 className="text-2xl font-semibold">À suivre</h2>
-      {agendaError && <p role="alert" className="mt-3 text-sm">Agenda indisponible ({agendaError}).</p>}
-      {!agenda && !agendaError && <Loading className="mt-3" label="Chargement de l’agenda…" />}
-      {agenda && <p className={`${label} mt-2`}>Agenda · {agenda.horizonDays} prochains jours</p>}
+      <h2 className="text-2xl font-semibold">{t('À suivre', 'Coming up')}</h2>
+      {agendaError && <p role="alert" className="mt-3 text-sm">{t(`Agenda indisponible (${agendaError}).`, `Agenda unavailable (${agendaError}).`)}</p>}
+      {!agenda && !agendaError && <Loading className="mt-3" label={t('Chargement de l’agenda…', 'Loading the agenda…')} />}
+      {agenda && <p className={`${label} mt-2`}>Agenda · {t(`${agenda.horizonDays} prochains jours`, `next ${agenda.horizonDays} days`)}</p>}
       {groups.filter(([, v]) => v.length).map(([title, v]) => (
         <Section key={title} title={`${title} · ${v.length}`}>
           <AgendaList items={v} model={model} onSelect={onSelect} />
         </Section>
       ))}
-      {agenda && agenda.items.length === 0 && <p className="mt-3 text-sm text-muted">Rien de prévu.</p>}
+      {agenda && agenda.items.length === 0 && <p className="mt-3 text-sm text-muted">{t('Rien de prévu.', 'Nothing planned.')}</p>}
       {agenda?.warnings.map((w) => (
         <p key={w} className="mt-3 flex items-center gap-1.5 text-xs text-muted"><Icon name="alert" size={12} className="text-warn" />{w}</p>
       ))}
       <p className="mt-6 border-t border-border pt-3 text-sm text-muted">
-        Cliquez sur un nœud pour l’ouvrir. Un sujet révèle sa persona, son routage, ses tags, ses sous-sujets et les fichiers de chaque source.
+        {t('Cliquez sur un nœud pour l’ouvrir. Un sujet révèle sa persona, son routage, ses tags, ses sous-sujets et les fichiers de chaque source.', 'Click a node to open it. A topic reveals its persona, routing, tags, sub-topics and the files of each source.')}
       </p>
     </div>
   );

@@ -1,14 +1,15 @@
 import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
 import type { RunnerStatus } from './api';
+import { LOCALE, t } from './i18n';
 import { Icon, type IconName } from './icons';
 
 // Formatting and small widgets shared by the Status and Jobs screens.
-export const nf = new Intl.NumberFormat('fr-FR');
+export const nf = new Intl.NumberFormat(LOCALE);
 export const usd = (n: number) => `$${n.toFixed(2)}`;
 export const tokensText = (n: number) => (n >= 1_000_000 ? `${(n / 1e6).toFixed(1)} M` : n >= 10_000 ? `${Math.round(n / 1000)} k` : nf.format(n));
 export const minutes = (ms: number) => (ms < 60_000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60_000)} min`);
 export const when = (iso: string | null) =>
-  iso ? new Date(iso).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—';
+  iso ? new Date(iso).toLocaleString(LOCALE, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—';
 
 export type Tone = 'ok' | 'warn' | 'danger' | 'idle';
 const DOT: Record<Tone, string> = { ok: 'bg-ok', warn: 'bg-warn', danger: 'bg-danger', idle: 'bg-muted' };
@@ -26,22 +27,22 @@ export function Dot({ tone, label, live = false }: { tone: Tone; label: string; 
 }
 
 export function claudeTone(c: RunnerStatus['claude']): { tone: Tone; text: string } {
-  if (!c.signedIn) return { tone: 'danger', text: 'Non connecté' };
-  if (c.expired) return { tone: 'warn', text: c.hasRefresh ? 'Jeton expiré, renouvellement au prochain run' : 'Jeton expiré, reconnexion nécessaire' };
-  if (!c.hasRefresh && c.daysLeft !== null && c.daysLeft <= 14) return { tone: 'warn', text: `Expire dans ${c.daysLeft} j` };
-  return { tone: 'ok', text: c.hasRefresh ? 'Connecté (renouvellement automatique)' : 'Connecté' };
+  if (!c.signedIn) return { tone: 'danger', text: t('Non connecté', 'Not signed in') };
+  if (c.expired) return { tone: 'warn', text: c.hasRefresh ? t('Jeton expiré, renouvellement au prochain run', 'Token expired, renewal at the next run') : t('Jeton expiré, reconnexion nécessaire', 'Token expired, sign-in required') };
+  if (!c.hasRefresh && c.daysLeft !== null && c.daysLeft <= 14) return { tone: 'warn', text: t(`Expire dans ${c.daysLeft} j`, `Expires in ${c.daysLeft} d`) };
+  return { tone: 'ok', text: c.hasRefresh ? t('Connecté (renouvellement automatique)', 'Signed in (automatic renewal)') : t('Connecté', 'Signed in') };
 }
 
 export function igState(ig: RunnerStatus['instagram']): { tone: Tone; text: string } {
-  if (ig.ok) return { tone: 'ok', text: `Session valide${ig.username ? ` (@${ig.username})` : ''}` };
-  if (ig.checkedAt) return { tone: 'danger', text: `Déconnecté (vérifié ${when(ig.checkedAt)})` };
-  return { tone: 'idle', text: 'Non vérifié' };
+  if (ig.ok) return { tone: 'ok', text: t(`Session valide${ig.username ? ` (@${ig.username})` : ''}`, `Valid session${ig.username ? ` (@${ig.username})` : ''}`) };
+  if (ig.checkedAt) return { tone: 'danger', text: t(`Déconnecté (vérifié ${when(ig.checkedAt)})`, `Signed out (checked ${when(ig.checkedAt)})`) };
+  return { tone: 'idle', text: t('Non vérifié', 'Not checked') };
 }
 
 export function jobState(j: RunnerStatus['jobs'][number]): { tone: Tone; text: string } {
-  if (j.running) return { tone: 'warn', text: 'en cours' };
-  if (j.lastResult && !j.lastResult.ok) return { tone: 'danger', text: j.consecutiveFailures > 1 ? `erreur ×${j.consecutiveFailures}` : 'erreur' };
-  if (!j.lastResult) return { tone: 'idle', text: 'jamais lancé' };
+  if (j.running) return { tone: 'warn', text: t('en cours', 'running') };
+  if (j.lastResult && !j.lastResult.ok) return { tone: 'danger', text: j.consecutiveFailures > 1 ? t(`erreur ×${j.consecutiveFailures}`, `error ×${j.consecutiveFailures}`) : t('erreur', 'error') };
+  if (!j.lastResult) return { tone: 'idle', text: t('jamais lancé', 'never run') };
   return { tone: 'ok', text: 'ok' };
 }
 
@@ -55,12 +56,12 @@ export const TONE: Record<Tone, { frame: string; mark: IconName; markCls: string
 
 /** The connector glyph in a tone-coloured frame, with the state mark on its corner (shape, not colour alone). */
 export function ToneBadge({ glyph, tone, small = false, lift = false }: { glyph: IconName; tone: Tone; small?: boolean; lift?: boolean }) {
-  const t = TONE[tone];
+  const tn = TONE[tone];
   return (
-    <span className={`relative flex ${small ? 'size-12' : 'size-14'} shrink-0 items-center justify-center rounded-2xl border ${t.frame} ${lift ? 'transition-transform duration-200 ease-out group-hover:-translate-y-0.5 motion-reduce:transition-none motion-reduce:group-hover:translate-y-0' : ''}`}>
+    <span className={`relative flex ${small ? 'size-12' : 'size-14'} shrink-0 items-center justify-center rounded-2xl border ${tn.frame} ${lift ? 'transition-transform duration-200 ease-out group-hover:-translate-y-0.5 motion-reduce:transition-none motion-reduce:group-hover:translate-y-0' : ''}`}>
       <Icon name={glyph} size={small ? 22 : 26} />
       <span key={tone} className="pop-in absolute -right-1.5 -bottom-1.5 flex size-5 items-center justify-center rounded-full bg-surface">
-        <Icon name={t.mark} size={18} className={t.markCls} />
+        <Icon name={tn.mark} size={18} className={tn.markCls} />
       </span>
     </span>
   );
@@ -119,7 +120,7 @@ export function Confirm({ title, children, confirmLabel, onConfirm, onCancel }: 
         <h2 className="text-lg">{title}</h2>
         <div className="text-sm text-muted">{children}</div>
         <div className="flex justify-end gap-2">
-          <button type="button" ref={cancelRef} onClick={onCancel} className="btn rounded-full border border-border px-4 py-1.5 text-sm hover:text-accent">Annuler</button>
+          <button type="button" ref={cancelRef} onClick={onCancel} className="btn rounded-full border border-border px-4 py-1.5 text-sm hover:text-accent">{t('Annuler', 'Cancel')}</button>
           <button type="button" onClick={onConfirm} className="btn rounded-full bg-accent px-4 py-1.5 text-sm text-accent-fg hover:brightness-110">{confirmLabel}</button>
         </div>
       </div>

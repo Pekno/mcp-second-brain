@@ -12,6 +12,7 @@ import { cutFrames } from './still.js';
 import type { Exec } from './transcribe.js';
 import type { VaultClient } from './vault.js';
 import type { RunnerConfig } from './config.js';
+import { languageName, type Lang } from './lang.js';
 import type { JobItem, JobResult } from './jobs/types.js';
 
 /**
@@ -59,8 +60,12 @@ export function fillSummaryPrompt(
 const readPrompt = async (name: string): Promise<string> => (await fs.readFile(path.resolve('prompts', name), 'utf8')).replace(/\r\n/g, '\n');
 
 /** A source's own head (what the item is, its text) followed by the output format all sources share. */
-export async function loadSummaryPrompt(head: string): Promise<string> {
-  return `${(await readPrompt(head)).trimEnd()}\n\n${await readPrompt('summarize-format.md')}`;
+export async function loadSummaryPrompt(head: string, lang: Lang = 'en'): Promise<string> {
+  return (
+    `${(await readPrompt(head)).trimEnd()}\n\n${await readPrompt('summarize-format.md')}`.trimEnd() +
+    // The headings, category word, slugs and tags are parsed by code (note.ts): only the prose follows the language.
+    `\n\nWrite the description and the bullets in ${languageName(lang)}. Keep the section headings, the category word, the slugs and the #tags exactly as specified above.\n`
+  );
 }
 
 /**

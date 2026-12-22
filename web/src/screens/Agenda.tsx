@@ -4,19 +4,20 @@ import { Icon, type IconName } from '../icons';
 import { Loading } from '../Loading';
 import { TopicChip, lookCss, type TopicLook } from '../topic';
 import { Card, RollingNumber, Stagger, Title } from '../motion-kit';
+import { LOCALE, t } from '../i18n';
 
 const KIND: Record<AgendaItem['kind'], { label: string; icon: IconName; cls: string }> = {
-  due: { label: 'échéance', icon: 'calendarClock', cls: 'text-danger' },
-  remind: { label: 'rappel', icon: 'bell', cls: 'text-accent' },
-  task: { label: 'tâche', icon: 'listTodo', cls: 'text-muted' },
-  review: { label: 'revue', icon: 'eye', cls: 'text-accent-2' },
-  milestone: { label: 'jalon', icon: 'flag', cls: 'text-warn' },
-  event: { label: 'rendez-vous', icon: 'calendar', cls: 'text-accent' },
+  due: { label: t('échéance', 'due'), icon: 'calendarClock', cls: 'text-danger' },
+  remind: { label: t('rappel', 'reminder'), icon: 'bell', cls: 'text-accent' },
+  task: { label: t('tâche', 'task'), icon: 'listTodo', cls: 'text-muted' },
+  review: { label: t('revue', 'review'), icon: 'eye', cls: 'text-accent-2' },
+  milestone: { label: t('jalon', 'milestone'), icon: 'flag', cls: 'text-warn' },
+  event: { label: t('rendez-vous', 'appointment'), icon: 'calendar', cls: 'text-accent' },
 };
 
 // Dates are calendar days (YYYY-MM-DD): do the arithmetic at noon UTC so no time zone or DST shifts the day.
 const at = (iso: string) => new Date(`${iso}T12:00:00Z`);
-const fmt = (iso: string, o: Intl.DateTimeFormatOptions) => at(iso).toLocaleDateString('fr-FR', { timeZone: 'UTC', ...o });
+const fmt = (iso: string, o: Intl.DateTimeFormatOptions) => at(iso).toLocaleDateString(LOCALE, { timeZone: 'UTC', ...o });
 export function addDays(iso: string, n: number): string {
   const d = at(iso);
   d.setUTCDate(d.getUTCDate() + n);
@@ -24,10 +25,10 @@ export function addDays(iso: string, n: number): string {
 }
 
 export function relDays(n: number): string {
-  if (n === 0) return 'aujourd’hui';
-  if (n === 1) return 'demain';
-  if (n === -1) return 'hier';
-  return n > 0 ? `dans ${n} jours` : `il y a ${-n} jours`;
+  if (n === 0) return t('aujourd’hui', 'today');
+  if (n === 1) return t('demain', 'tomorrow');
+  if (n === -1) return t('hier', 'yesterday');
+  return n > 0 ? t(`dans ${n} jours`, `in ${n} days`) : t(`il y a ${-n} jours`, `${-n} days ago`);
 }
 
 export function groupByDay(items: AgendaItem[]): Array<[string, AgendaItem[]]> {
@@ -112,12 +113,12 @@ function WeekStrip({ data, overdue }: { data: AgendaView; overdue: number }) {
   const byDay = new Map(groupByDay(data.items));
   const days = Array.from({ length: data.horizonDays + 1 }, (_, i) => addDays(data.today, i));
   return (
-    <nav aria-label="Semaine" className="flex gap-2 overflow-x-auto pb-1">
+    <nav aria-label={t('Semaine', 'Week')} className="flex gap-2 overflow-x-auto pb-1">
       {overdue > 0 && (
-        <button type="button" onClick={() => jump('agenda-overdue')} className="agenda-day agenda-day-late" aria-label={`${overdue} en retard`}>
+        <button type="button" onClick={() => jump('agenda-overdue')} className="agenda-day agenda-day-late" aria-label={t(`${overdue} en retard`, `${overdue} overdue`)}>
           <Icon name="alert" size={16} />
           <span className="text-2xl font-light tabular-nums">{overdue}</span>
-          <span className="text-[11px] font-medium uppercase tracking-wider">retard</span>
+          <span className="text-[11px] font-medium uppercase tracking-wider">{t('retard', 'overdue')}</span>
         </button>
       )}
       {days.map((d, i) => {
@@ -128,7 +129,7 @@ function WeekStrip({ data, overdue }: { data: AgendaView; overdue: number }) {
             type="button"
             disabled={!its.length}
             onClick={() => jump(`agenda-${d}`)}
-            aria-label={`${fmt(d, { weekday: 'long', day: 'numeric' })} : ${its.length} élément${its.length > 1 ? 's' : ''}`}
+            aria-label={t(`${fmt(d, { weekday: 'long', day: 'numeric' })} : ${its.length} élément${its.length > 1 ? 's' : ''}`, `${fmt(d, { weekday: 'long', day: 'numeric' })}: ${its.length} item${its.length > 1 ? 's' : ''}`)}
             aria-current={i === 0 ? 'date' : undefined}
             className={`agenda-day ${i === 0 ? 'agenda-day-today' : ''}`}
           >
@@ -156,18 +157,18 @@ function Today({ data, items }: { data: AgendaView; items: AgendaItem[] }) {
     <Card className="agenda-today p-6 md:p-8">
       <div id={`agenda-${data.today}`} className="flex scroll-mt-6 flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-accent">Aujourd’hui</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-accent">{t('Aujourd’hui', 'Today')}</p>
           <h2 className="mt-1 font-serif text-4xl first-letter:uppercase md:text-5xl">{fmt(data.today, { weekday: 'long', day: 'numeric', month: 'long' })}</h2>
         </div>
         <div className="text-right">
           <RollingNumber value={items.length} className="big-number" />
-          <p className="text-xs text-muted">élément{items.length > 1 ? 's' : ''} aujourd’hui</p>
+          <p className="text-xs text-muted">{t(`élément${items.length > 1 ? 's' : ''} aujourd’hui`, `item${items.length > 1 ? 's' : ''} today`)}</p>
         </div>
       </div>
-      {!items.length && <p className="mt-6 font-serif text-2xl italic text-muted">Journée libre.</p>}
+      {!items.length && <p className="mt-6 font-serif text-2xl italic text-muted">{t('Journée libre.', 'Nothing planned today.')}</p>}
       {allDay.length > 0 && (
         <div className="mt-6">
-          <p className="mb-3 text-xs font-medium uppercase tracking-wider text-muted">Dans la journée</p>
+          <p className="mb-3 text-xs font-medium uppercase tracking-wider text-muted">{t('Dans la journée', 'During the day')}</p>
           <List items={allDay} topics={data.topics} size="lg" />
         </div>
       )}
@@ -185,7 +186,7 @@ function Today({ data, items }: { data: AgendaView; items: AgendaItem[] }) {
 
 function NowLine({ now }: { now: string }) {
   return (
-    <li aria-label={`maintenant, ${now}`} className="flex items-center gap-3 py-2">
+    <li aria-label={t(`maintenant, ${now}`, `now, ${now}`)} className="flex items-center gap-3 py-2">
       <span className="w-12 text-right text-xs font-semibold tabular-nums text-accent">{now}</span>
       <span aria-hidden className="size-2 rounded-full bg-accent shadow-[0_0_0_4px_color-mix(in_oklab,var(--color-accent)_25%,transparent)]" />
       <span aria-hidden className="h-px flex-1 bg-accent/60" />
@@ -214,8 +215,8 @@ export function AgendaScreen() {
   const later = data ? days.filter(([d]) => d > addDays(data.today, 1)) : [];
   return (
     <div className="space-y-6">
-      <Title text="Votre" accent="agenda" />
-      {error && <p role="alert">Agenda indisponible ({error}).</p>}
+      <Title text={t('Votre', 'Your')} accent="agenda" />
+      {error && <p role="alert">{t(`Agenda indisponible (${error}).`, `Agenda unavailable (${error}).`)}</p>}
       {!data && !error && <Loading />}
       {data && (
         <Stagger className="space-y-5">
@@ -229,7 +230,7 @@ export function AgendaScreen() {
             <Card className="agenda-late p-6">
               <h2 id="agenda-overdue" className="mb-4 flex scroll-mt-6 items-center gap-2 text-lg font-medium text-danger">
                 <Icon name="alert" size={18} />
-                En retard
+                {t('En retard', 'Overdue')}
                 <span className="ml-1 rounded-full bg-danger/15 px-2 text-sm tabular-nums">{overdue.length}</span>
               </h2>
               <List items={overdue} topics={data.topics} size="lg" notes={(it) => `${relDays(it.daysUntil)} · ${fmt(it.date, { day: 'numeric', month: 'short' })}`} />
@@ -239,7 +240,7 @@ export function AgendaScreen() {
           {tomorrow && (
             <Card className="p-6">
               <h2 id={`agenda-${tomorrow[0]}`} className="mb-4 flex scroll-mt-6 items-baseline gap-3">
-                <span className="font-serif text-3xl italic">Demain</span>
+                <span className="font-serif text-3xl italic">{t('Demain', 'Tomorrow')}</span>
                 <span className="text-sm text-muted first-letter:uppercase">{fmt(tomorrow[0], { weekday: 'long', day: 'numeric', month: 'long' })}</span>
               </h2>
               <List items={tomorrow[1]} topics={data.topics} size="md" />
@@ -247,7 +248,7 @@ export function AgendaScreen() {
           )}
           {later.length > 0 && (
             <Card className="p-6">
-              <h2 className="mb-2 text-xs font-semibold uppercase tracking-[0.2em] text-muted">Les prochains jours</h2>
+              <h2 className="mb-2 text-xs font-semibold uppercase tracking-[0.2em] text-muted">{t('Les prochains jours', 'Coming days')}</h2>
               {later.map(([date, items]) => (
                 <section key={date} id={`agenda-${date}`} aria-label={fmt(date, { weekday: 'long', day: 'numeric', month: 'long' })} className="grid scroll-mt-6 grid-cols-[4.5rem_1fr] gap-4 border-t border-border py-4 first-of-type:border-t-0">
                   <div className="text-center">
@@ -260,7 +261,7 @@ export function AgendaScreen() {
               ))}
             </Card>
           )}
-          {data.items.length === 0 && <Card className="p-6 text-muted">Rien de prévu sur {data.horizonDays} jours.</Card>}
+          {data.items.length === 0 && <Card className="p-6 text-muted">{t(`Rien de prévu sur ${data.horizonDays} jours.`, `Nothing planned over ${data.horizonDays} days.`)}</Card>}
         </Stagger>
       )}
     </div>

@@ -24,6 +24,7 @@ import { PEOPLE_TOPIC } from '../brain/people.js';
 import { MemoryIndex } from '../brain/memory/index.js';
 import { TransformersEmbedder } from '../brain/memory/embedder.js';
 import { reconcileIndex, bindMemoryContext } from '../brain/memory/sync.js';
+import { languageName } from '../brain/lang.js';
 
 /** All tool factories the server exposes. Milestones append here. */
 export const TOOL_FACTORIES: ToolFactory[] = [
@@ -130,6 +131,7 @@ export function renderInstructions(ctx: ServerContext): string {
     '',
     'Before answering a topic-scoped request, follow the topic rules (`persona`) returned by',
     '`search_knowledge` or `describe_topic`.',
+    `Answer in ${languageName(ctx.config.APP_LANGUAGE)} unless the topic rules say otherwise.`,
     '',
     'Topics and when to route to them:',
     '',
@@ -171,7 +173,8 @@ function argSummary(args: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
-export const SERVER_VERSION = '0.1.0';
+// Stamped into the image by the release build (Dockerfile ARG APP_VERSION); `dev` elsewhere.
+export const SERVER_VERSION = process.env.APP_VERSION ?? 'dev';
 
 export function createServer(ctx: ServerContext): McpServer {
   const server = new McpServer(

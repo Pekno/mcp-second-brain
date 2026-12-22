@@ -3,6 +3,7 @@ import { safeHttpUrl, type RunnerRun } from '../api';
 import { Icon } from '../icons';
 import { Card } from '../motion-kit';
 import { Dot, jobState, when } from '../runner-kit';
+import { t } from '../i18n';
 import { DryFolderViewer, dryDirOf, dryRef, useOpenDry } from './DryRuns';
 import { costLine, dryWarning, failing, jobMeta, relTime, scheduleText, type Job, type Spend } from './model';
 
@@ -33,18 +34,18 @@ export function At({ iso, now }: { iso: string | null; now: number }) {
 function RunButton({ job, title, busy, label, onRun, onLog }: { job: Job; title: string; busy: boolean; label: string; onRun: () => void; onLog: () => void }) {
   return (
     <span className="inline-flex shrink-0 items-center gap-2">
-      <button type="button" onClick={onLog} aria-label={`Voir le journal (${title})`} title="Journal" className="btn grid h-8 w-8 place-items-center rounded-full border border-border text-muted hover:text-accent">
+      <button type="button" onClick={onLog} aria-label={t(`Voir le journal (${title})`, `View log (${title})`)} title={t('Journal', 'Log')} className="btn grid h-8 w-8 place-items-center rounded-full border border-border text-muted hover:text-accent">
         <Icon name="scrollText" size={15} />
       </button>
       <button
         type="button"
         onClick={onRun}
         disabled={job.running || busy}
-        aria-label={`${job.running ? 'En cours…' : label} : ${title}`}
+        aria-label={`${job.running ? t('En cours…', 'Running…') : label}${t(' : ', ': ')}${title}`}
         className="btn inline-flex shrink-0 items-center gap-1.5 rounded-full bg-accent px-4 py-1.5 text-sm text-accent-fg"
       >
-        {job.running ? <Icon name="loader" size={14} className="animate-spin motion-reduce:animate-none" /> : <Icon name={label === 'Appliquer' ? 'check' : 'play'} size={14} />}
-        {job.running ? 'En cours…' : label}
+        {job.running ? <Icon name="loader" size={14} className="animate-spin motion-reduce:animate-none" /> : <Icon name={label === t('Appliquer', 'Apply') ? 'check' : 'play'} size={14} />}
+        {job.running ? t('En cours…', 'Running…') : label}
       </button>
     </span>
   );
@@ -56,7 +57,7 @@ const Activity = ({ job }: { job: Job }) => (job.running && job.activity ? <p cl
 /** Announces a run starting or ending to screen readers; always mounted so the change is spoken. */
 function Live({ jobs }: { jobs: Job[] }) {
   const on = jobs.filter((j) => j.running).map((j) => jobMeta(j).title);
-  return <p aria-live="polite" className="sr-only">{on.length ? `${on.join(', ')} : en cours` : ''}</p>;
+  return <p aria-live="polite" className="sr-only">{on.length ? t(`${on.join(', ')} : en cours`, `${on.join(', ')}: running`) : ''}</p>;
 }
 
 const RUNNING = 'border-accent/60! shadow-[0_0_28px_-10px_var(--color-accent)]';
@@ -79,7 +80,7 @@ export function JobCard({ job, spend, ...p }: CardProps & { job: Job; spend: Spe
             <Icon name={bad ? 'alert' : meta.icon} size={18} />
           </span>
           <h3 className="min-w-0 flex-1 font-medium">{meta.title}</h3>
-          <RunButton job={job} title={meta.title} busy={p.busy === job.id} label="Lancer" onRun={() => p.onRun(job.id)} onLog={() => p.onLog(job.id)} />
+          <RunButton job={job} title={meta.title} busy={p.busy === job.id} label={t('Lancer', 'Run')} onRun={() => p.onRun(job.id)} onLog={() => p.onLog(job.id)} />
         </div>
         <div>
           {meta.text && <p className="text-sm text-muted">{meta.text}</p>}
@@ -87,14 +88,14 @@ export function JobCard({ job, spend, ...p }: CardProps & { job: Job; spend: Spe
         </div>
         <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
           <Dot tone={st.tone} label={st.text} live={job.running} />
-          <span className="text-sm text-muted">{job.manual ? 'Manuel' : scheduleText(job.schedule)}</span>
+          <span className="text-sm text-muted">{job.manual ? t('Manuel', 'Manual') : scheduleText(job.schedule)}</span>
         </div>
         <Activity job={job} />
         {bad && job.lastResult?.message && <p className="text-sm break-words text-danger">{job.lastResult.message}</p>}
         <Err message={p.error?.id === job.id ? p.error.message : null} />
         <dl className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-2">
-          <div><dt className="text-xs text-muted">Dernier passage</dt><dd><At iso={job.lastRunAt} now={p.now} /></dd></div>
-          {!job.manual && <div><dt className="text-xs text-muted">Prochain</dt><dd><At iso={job.nextRunAt} now={p.now} /></dd></div>}
+          <div><dt className="text-xs text-muted">{t('Dernier passage', 'Last run')}</dt><dd><At iso={job.lastRunAt} now={p.now} /></dd></div>
+          {!job.manual && <div><dt className="text-xs text-muted">{t('Prochain', 'Next')}</dt><dd><At iso={job.nextRunAt} now={p.now} /></dd></div>}
         </dl>
         {cost && <p className="text-xs text-muted">{cost}</p>}
         <Live jobs={[job]} />
@@ -110,7 +111,7 @@ function Step({ n, title, done = false, last = false, children }: { n: number; t
         <span aria-hidden className={`grid h-6 w-6 place-items-center rounded-full border text-xs ${done ? 'border-ok text-ok' : 'border-fg/25'}`}>
           {done ? <Icon name="check" size={14} /> : n}
         </span>
-        <h4 className="font-medium"><span className="sr-only">Étape {n} :</span> {title}{done && <> <span className="sr-only">(terminée)</span></>}</h4>
+        <h4 className="font-medium"><span className="sr-only">{t(`Étape ${n} :`, `Step ${n}:`)}</span> {title}{done && <> <span className="sr-only">{t('(terminée)', '(done)')}</span></>}</h4>
       </div>
       {children}
     </li>
@@ -123,7 +124,7 @@ const Result = ({ job, now }: { job: Job; now: number }) => {
     <>
       <Dot tone={st.tone} label={st.text} live={job.running} />
       <Activity job={job} />
-      <p><span className="text-xs text-muted">Dernier passage · </span><At iso={job.lastRunAt} now={now} /></p>
+      <p><span className="text-xs text-muted">{t('Dernier passage · ', 'Last run · ')}</span><At iso={job.lastRunAt} now={now} /></p>
       {job.lastResult?.message && <p className={`text-xs break-words ${failing(job) ? 'text-danger' : 'text-muted'}`}>{job.lastResult.message}</p>}
     </>
   );
@@ -160,22 +161,22 @@ export function PairCard({ dry, apply, dryRun, ...p }: CardProps & { dry: Job; a
           </p>
         )}
         <ol className="grid gap-3 md:grid-cols-3">
-          <Step n={1} title="Essai à blanc" done={dryDone}>
+          <Step n={1} title={t('Essai à blanc', 'Dry run')} done={dryDone}>
             <Result job={dry} now={p.now} />
             {dryRun && dryRun.notes.length > 0 && <NoteList notes={dryRun.notes} />}
-            {extra > 0 && <p className="text-xs text-muted">+{extra} autres</p>}
+            {extra > 0 && <p className="text-xs text-muted">{t(`+${extra} autres`, `+${extra} more`)}</p>}
             <Err message={p.error?.id === dry.id ? p.error.message : null} />
-            <div className="mt-auto pt-1"><RunButton job={dry} title={meta.title} busy={p.busy === dry.id} label="Lancer l’essai" onRun={() => p.onRun(dry.id)} onLog={() => p.onLog(dry.id)} /></div>
+            <div className="mt-auto pt-1"><RunButton job={dry} title={meta.title} busy={p.busy === dry.id} label={t('Lancer l’essai', 'Run the dry run')} onRun={() => p.onRun(dry.id)} onLog={() => p.onLog(dry.id)} /></div>
           </Step>
-          <Step n={2} title="Relire">
-            <p className="text-muted">Relisez les propositions de l’essai avant d’appliquer.</p>
-            {dir && <div className="mt-auto pt-1"><button type="button" onClick={() => setReading(true)} className="btn inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border px-4 py-1.5 text-sm hover:text-accent"><Icon name="eye" size={14} />Lire les propositions</button></div>}
+          <Step n={2} title={t('Relire', 'Review')}>
+            <p className="text-muted">{t('Relisez les propositions de l’essai avant d’appliquer.', 'Review the dry run’s proposals before applying.')}</p>
+            {dir && <div className="mt-auto pt-1"><button type="button" onClick={() => setReading(true)} className="btn inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border px-4 py-1.5 text-sm hover:text-accent"><Icon name="eye" size={14} />{t('Lire les propositions', 'Read the proposals')}</button></div>}
             {reading && dir && <DryFolderViewer dir={dir} onClose={() => setReading(false)} />}
           </Step>
-          <Step n={3} title="Appliquer" done={applyDone} last>
+          <Step n={3} title={t('Appliquer', 'Apply')} done={applyDone} last>
             <div id={`job-${apply.id}`} className="scroll-mt-8 space-y-2"><Result job={apply} now={p.now} /></div>
             <Err message={p.error?.id === apply.id ? p.error.message : null} />
-            <div className="mt-auto pt-1"><RunButton job={apply} title={meta.title} busy={p.busy === apply.id} label="Appliquer" onRun={() => p.onRun(apply.id)} onLog={() => p.onLog(apply.id)} /></div>
+            <div className="mt-auto pt-1"><RunButton job={apply} title={meta.title} busy={p.busy === apply.id} label={t('Appliquer', 'Apply')} onRun={() => p.onRun(apply.id)} onLog={() => p.onLog(apply.id)} /></div>
           </Step>
         </ol>
         <Live jobs={[dry, apply]} />

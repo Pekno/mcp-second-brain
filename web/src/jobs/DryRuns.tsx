@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { getJson, type RunnerRun } from '../api';
 import { renderInline } from '../inline-md';
+import { t } from '../i18n';
 import { Loading } from '../Loading';
 import { Card } from '../motion-kit';
 import { Dialog, when } from '../runner-kit';
@@ -8,10 +9,10 @@ import type { Job } from './model';
 
 /** Folders the runner lets us read (its own allowlist), with the job each one belongs to. */
 const DIRS: Record<string, string> = {
-  'persona-review-dry': 'Revue des personas',
-  'consolidate-dry': 'Consolidation de la mémoire',
-  'veille-link-dry': 'Liens de veille',
-  'people-ingest-dry': 'Profils des proches',
+  'persona-review-dry': t('Revue des personas', 'Persona review'),
+  'consolidate-dry': t('Consolidation de la mémoire', 'Memory consolidation'),
+  'veille-link-dry': t('Liens de veille', 'Feed links'),
+  'people-ingest-dry': t('Profils des proches', 'Profiles of close ones'),
 };
 export interface DryRef { dir: string; name: string }
 interface DryList { dirs: Array<{ dir: string; files: Array<{ name: string; size: number; mtime: string }> }> }
@@ -52,12 +53,12 @@ function DryFileBody({ file }: { file: DryRef }) {
     getJson<DryFile>(url(file)).then((d) => live && setDoc(d), (e: Error) => live && setError(e.message));
     return () => { live = false; };
   }, [file.dir, file.name]);
-  if (error) return <p role="alert">Lecture impossible ({error}).</p>;
+  if (error) return <p role="alert">{t(`Lecture impossible (${error}).`, `Cannot read (${error}).`)}</p>;
   if (!doc) return <Loading />;
   return (
     <>
       <Markdown text={doc.text} />
-      {doc.truncated && <p className="mt-3 text-xs text-muted">Fichier tronqué : seul le début est affiché.</p>}
+      {doc.truncated && <p className="mt-3 text-xs text-muted">{t('Fichier tronqué : seul le début est affiché.', 'File truncated: only the beginning is shown.')}</p>}
     </>
   );
 }
@@ -69,14 +70,14 @@ export function ViewerHead({ title, sub, onClose }: { title: string; sub: ReactN
         <h2 className="text-lg">{title}</h2>
         <p className="text-xs text-muted break-all">{sub}</p>
       </div>
-      <button type="button" onClick={onClose} className="btn rounded-full border border-border px-3 py-1 text-sm hover:text-accent">Fermer</button>
+      <button type="button" onClick={onClose} className="btn rounded-full border border-border px-3 py-1 text-sm hover:text-accent">{t('Fermer', 'Close')}</button>
     </div>
   );
 }
 
 export function DryViewer({ file, onClose }: { file: DryRef; onClose: () => void }) {
   return (
-    <Dialog title={`${DIRS[file.dir] ?? file.dir} : ${file.name}`} onClose={onClose} className="max-w-3xl">
+    <Dialog title={t(`${DIRS[file.dir] ?? file.dir} : ${file.name}`, `${DIRS[file.dir] ?? file.dir}: ${file.name}`)} onClose={onClose} className="max-w-3xl">
       <ViewerHead title={DIRS[file.dir] ?? file.dir} sub={file.name} onClose={onClose} />
       <DryFileBody file={file} />
     </Dialog>
@@ -109,14 +110,14 @@ export function DryFolderViewer({ dir, onClose }: { dir: string; onClose: () => 
   }, [dir]);
   const current = files?.find((f) => f.name === name);
   return (
-    <Dialog title={`${DIRS[dir] ?? dir} : propositions`} onClose={onClose} className="max-w-3xl">
-      <ViewerHead title={`${DIRS[dir] ?? dir} : propositions`} sub={current ? `${current.name} · ${when(current.mtime)}` : ''} onClose={onClose} />
-      {error ? <p role="alert">Propositions indisponibles ({error}).</p> : !files ? <Loading /> : files.length === 0 || !name ? (
-        <p className="text-sm text-muted">Aucune proposition : lancez d’abord l’essai à blanc.</p>
+    <Dialog title={t(`${DIRS[dir] ?? dir} : propositions`, `${DIRS[dir] ?? dir}: proposals`)} onClose={onClose} className="max-w-3xl">
+      <ViewerHead title={t(`${DIRS[dir] ?? dir} : propositions`, `${DIRS[dir] ?? dir}: proposals`)} sub={current ? `${current.name} · ${when(current.mtime)}` : ''} onClose={onClose} />
+      {error ? <p role="alert">{t(`Propositions indisponibles (${error}).`, `Proposals unavailable (${error}).`)}</p> : !files ? <Loading /> : files.length === 0 || !name ? (
+        <p className="text-sm text-muted">{t('Aucune proposition : lancez d’abord l’essai à blanc.', 'No proposals: run the dry run first.')}</p>
       ) : (
         <>
           {files.length > 1 && (
-            <div className="mb-4 flex flex-wrap gap-1.5" role="group" aria-label="Fichiers">
+            <div className="mb-4 flex flex-wrap gap-1.5" role="group" aria-label={t('Fichiers', 'Files')}>
               {files.map((f) => (
                 <button key={f.name} type="button" aria-pressed={f.name === name} onClick={() => setName(f.name)}
                   className={`btn rounded-full border px-3 py-1 text-xs ${f.name === name ? 'border-accent text-accent' : 'border-border text-muted hover:text-accent'}`}>
@@ -145,9 +146,9 @@ export function DryRunsCard({ jobs, version }: { jobs: Job[]; version: RunnerRun
   const groups = (list?.dirs ?? []).filter((d) => d.files.length > 0);
   return (
     <Card className="p-6">
-      <h2 className="mb-3 text-lg">Brouillons</h2>
-      {error ? <p role="alert">Brouillons indisponibles ({error}).</p> : !list ? <Loading /> : groups.length === 0 ? (
-        <p className="text-sm text-muted">Aucun brouillon : lancez un essai à blanc.</p>
+      <h2 className="mb-3 text-lg">{t('Brouillons', 'Drafts')}</h2>
+      {error ? <p role="alert">{t(`Brouillons indisponibles (${error}).`, `Drafts unavailable (${error}).`)}</p> : !list ? <Loading /> : groups.length === 0 ? (
+        <p className="text-sm text-muted">{t('Aucun brouillon : lancez un essai à blanc.', 'No drafts: run a dry run.')}</p>
       ) : (
         <div className="space-y-4">
           {groups.map((g) => (

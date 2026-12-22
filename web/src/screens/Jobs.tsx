@@ -9,6 +9,7 @@ import { LogViewer } from '../jobs/Log';
 import { dryWarning, jobMeta, latestRun, sections, type Item } from '../jobs/model';
 import { DryRunsCard, DryViewer, OpenDryContext, type DryRef } from '../jobs/DryRuns';
 import { RunsCard } from '../jobs/Runs';
+import { t } from '../i18n';
 import { ClaudeDialog, ClaudeTile, InstagramDialog, InstagramTile } from './RunnerAccounts';
 
 const RUNNER = '/ui/runner';
@@ -138,7 +139,7 @@ export function JobsScreen({ me = null, meFailed = false, pollMs = 3000, clock =
       await action(`${RUNNER}/jobs/${encodeURIComponent(id)}/run`);
     } catch (e) {
       // 409 answers {started:false}: the runner refused (already running).
-      setJobError({ id, message: e instanceof ActionError && e.status === 409 ? 'Ce job est déjà en cours.' : (e as Error).message });
+      setJobError({ id, message: e instanceof ActionError && e.status === 409 ? t('Ce job est déjà en cours.', 'This job is already running.') : (e as Error).message });
     } finally {
       await refresh(); // first: clearing `starting` on the old status would flash the card back to idle
       setStarting(null);
@@ -156,27 +157,27 @@ export function JobsScreen({ me = null, meFailed = false, pollMs = 3000, clock =
 
   if (me && !wanted) return (
     <div className="space-y-6">
-      <Title text="Jobs du" accent="runner" />
-      <p role="alert">Le runner n’est pas disponible pour cette session.</p>
+      <Title text={t('Jobs du', 'Runner')} accent={t('runner', 'jobs')} />
+      <p role="alert">{t('Le runner n’est pas disponible pour cette session.', 'The runner is not available for this session.')}</p>
     </div>
   );
   return (
     <OpenDryContext.Provider value={setViewing}>
     <div className="space-y-6">
-      <Title text="Jobs du" accent="runner" />
-      {meFailed && <p role="alert">Runner indisponible.</p>}
-      {error && !status && <p role="alert">Runner indisponible ({error}).</p>}
+      <Title text={t('Jobs du', 'Runner')} accent={t('runner', 'jobs')} />
+      {meFailed && <p role="alert">{t('Runner indisponible.', 'Runner unavailable.')}</p>}
+      {error && !status && <p role="alert">{t(`Runner indisponible (${error}).`, `Runner unavailable (${error}).`)}</p>}
       {!status && !error && !meFailed && <Loading />}
       {status && (
         <Stagger className="space-y-6">
           <KpiRow status={status} now={now} />
           <Todo status={status} onJob={(id) => jump(`job-${id}`)} onAccount={(w) => setOpenAcct(w)} />
-          <Section title="Planifiés" items={jobs.planned} status={status} runs={runs} {...cardProps} />
-          <Section title="Manuels" items={jobs.manual} status={status} runs={runs} {...cardProps} />
+          <Section title={t('Planifiés', 'Scheduled')} items={jobs.planned} status={status} runs={runs} {...cardProps} />
+          <Section title={t('Manuels', 'Manual')} items={jobs.manual} status={status} runs={runs} {...cardProps} />
           <DryRunsCard jobs={status.jobs} version={runs} />
           <RunsCard runs={runs} jobs={status.jobs} now={now} />
           <section className="space-y-3">
-            <h2 className="text-lg">Comptes</h2>
+            <h2 className="text-lg">{t('Comptes', 'Accounts')}</h2>
             <div className="pop-in flex flex-wrap gap-4">
               <ClaudeTile claude={status.claude} onOpen={() => setOpenAcct('claude')} />
               <InstagramTile ig={status.instagram} onOpen={() => setOpenAcct('instagram')} />
@@ -189,9 +190,9 @@ export function JobsScreen({ me = null, meFailed = false, pollMs = 3000, clock =
       {viewing && <DryViewer file={viewing} onClose={() => setViewing(null)} />}
       {logJob && <LogViewer job={logJob} pollMs={pollMs} onClose={() => setLogId(null)} />}
       {confirmId && (
-        <Confirm title={`Lancer ${confirmTitle} ?`} confirmLabel="Lancer" onCancel={() => setConfirmId(null)} onConfirm={() => void run(confirmId)}>
-          Ce job écrit dans le coffre les propositions issues de l’essai à blanc que vous avez relu. Les notes concernées seront créées ou modifiées.
-          {confirmWarn && <p className="mt-2 text-fg">Attention : {confirmWarn}</p>}
+        <Confirm title={t(`Lancer ${confirmTitle} ?`, `Run ${confirmTitle}?`)} confirmLabel={t('Lancer', 'Run')} onCancel={() => setConfirmId(null)} onConfirm={() => void run(confirmId)}>
+          {t('Ce job écrit dans le coffre les propositions issues de l’essai à blanc que vous avez relu. Les notes concernées seront créées ou modifiées.', 'This job writes to the vault the proposals from the dry run you reviewed. The notes concerned will be created or modified.')}
+          {confirmWarn && <p className="mt-2 text-fg">{t('Attention : ', 'Warning: ')}{confirmWarn}</p>}
         </Confirm>
       )}
     </div>

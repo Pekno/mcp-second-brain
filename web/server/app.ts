@@ -36,9 +36,9 @@ function sendJson(res: ServerResponse, status: number, payload: unknown): void {
   res.end(JSON.stringify(payload));
 }
 
-const SIGNED_OUT_HTML =
-  '<!doctype html><html lang="fr"><meta charset="utf-8"><title>Second Brain</title>' +
-  '<p style="font-family:system-ui;padding:2rem">Vous êtes déconnecté. <a href="/ui">Se reconnecter</a>.</p>';
+const SIGNED_OUT_HTML = (lang: 'fr' | 'en'): string =>
+  `<!doctype html><html lang="${lang}"><meta charset="utf-8"><title>Second Brain</title>` +
+  `<p style="font-family:system-ui;padding:2rem">${lang === 'fr' ? 'Vous êtes déconnecté. <a href="/ui">Se reconnecter</a>.' : 'You are signed out. <a href="/ui">Sign in again</a>.'}</p>`;
 
 const DENIED_HTML =
   '<!doctype html><meta charset="utf-8"><title>Second Brain</title>' +
@@ -272,7 +272,7 @@ export function createApp(cfg: WebConfig, deps: AppDeps = {}): http.RequestListe
     }
     if (method === 'GET' && path === '/ui/signed-out') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
-      return void res.end(SIGNED_OUT_HTML);
+      return void res.end(SIGNED_OUT_HTML(cfg.lang));
     }
 
     if (path.startsWith('/ui/api/') || raw.startsWith('/ui/media/')) return handleBrainRoute(req, res, url, session);
@@ -288,7 +288,8 @@ export function createApp(cfg: WebConfig, deps: AppDeps = {}): http.RequestListe
       }
       const index = await readIndex(cfg.webDist);
       res.writeHead(index ? 200 : 503, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', ...APP_HEADERS });
-      return void res.end(index ?? WEB_NOT_BUILT_HTML);
+      // The app reads its language from <html lang> (i18n.ts): no inline script, the CSP forbids one. cfg.lang is an enum.
+      return void res.end(index ? index.toString('utf8').replace(/<html lang="[a-z]+">/, `<html lang="${cfg.lang}">`) : WEB_NOT_BUILT_HTML);
     }
     return notFound(res);
   }

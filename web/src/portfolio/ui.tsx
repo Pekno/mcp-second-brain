@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { motion, useReducedMotion, type Variants } from 'motion/react';
 import { Icon } from '../icons';
+import { t } from '../i18n';
 import { Card } from '../motion-kit';
 import { pct, signedEur } from '../portfolio-kit';
 
@@ -8,7 +9,7 @@ export const ghostBtn = 'btn rounded-full border border-border px-4 py-1.5 text-
 
 export const EditButton = ({ label, onClick }: { label: string; onClick: () => void }) => (
   <button type="button" aria-label={label} onClick={onClick} className="btn inline-flex items-center gap-1 rounded-full border border-border px-2.5 py-0.5 text-xs hover:border-accent hover:text-accent">
-    <Icon name="pencil" size={12} />Modifier
+    <Icon name="pencil" size={12} />{t('Modifier', 'Edit')}
   </button>
 );
 

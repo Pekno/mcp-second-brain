@@ -58,6 +58,7 @@ services:
       # below) is set — timed reminders still go out. DIGEST_SUMMARY=true/false overrides that.
       DIGEST_SUMMARY: ${DIGEST_SUMMARY:-}
       BRIEFING_TIME: ${BRIEFING_TIME:-}
+      APP_LANGUAGE: ${APP_LANGUAGE:-}
       # Keyword + semantic index of the vault (DATA_DIR/memory.db, local model shipped in the image).
       # Off by default. First start fills it in the background; a nightly reconcile (03:30) keeps it in step.
       MEMORY_SEARCH: ${MEMORY_SEARCH:-}
@@ -89,6 +90,7 @@ services:
       BRAIN_URL: ${BRAIN_URL:-http://brain-mcp:8765} # in-stack address, never the public one
       RUNNER_URL: ${RUNNER_URL:-http://brain-runner:8766} # empty = no /ui/runner and no JOBS tab
       WEB_PORT: "8780"
+      APP_LANGUAGE: ${APP_LANGUAGE:-} # en (default) or fr: the app's language, as for the summaries
       LOG_LEVEL: ${LOG_LEVEL:-info}
       TZ: ${TZ:-Europe/Paris}
     ports:
@@ -141,6 +143,7 @@ services:
       # setting in-stack (the runner defaults to this same value); the bearer is the only key.
       # Jobs #1 (reels) and #3 (audit) write their notes through the brain, so they require it too.
       BRIEFING_TIME: ${BRIEFING_TIME:-}
+      APP_LANGUAGE: ${APP_LANGUAGE:-}
       BRAIN_MCP_URL: ${BRAIN_MCP_URL:-http://brain-mcp:8765/mcp}
       # Preferred: client_credentials — a fresh token per run, so nothing expires between runs.
       BRAIN_MCP_CLIENT_ID: ${BRAIN_MCP_CLIENT_ID:-}

@@ -40,7 +40,7 @@ describe('tool definitions are frozen', () => {
   it('server instructions', () => {
     const store = new TopicStore(':memory:', registry);
     store.createTopic({ slug: 'house', label: 'House', routes_when: 'nas homelab' }, 'now');
-    const ctx = { registry, store, now: () => 'now' } as unknown as ServerContext;
+    const ctx = { registry, store, now: () => 'now', config: { APP_LANGUAGE: 'fr' } } as unknown as ServerContext;
     expect(renderInstructions(ctx)).toMatchSnapshot();
   });
 });

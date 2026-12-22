@@ -136,14 +136,14 @@ export function youtubeBookmarksJob(
     keyOf: (source) => /^https:\/\/www\.youtube\.com\/watch\?v=([\w-]{11})$/.exec(source)?.[1],
     async redo(id, veille) {
       await fs.mkdir(stagingDir, { recursive: true });
-      return digest(id, veille, await loadSummaryPrompt('summarize.md'));
+      return digest(id, veille, await loadSummaryPrompt('summarize.md', cfg.APP_LANGUAGE));
     },
     description: `YouTube playlist → Obsidian notes · every ${cfg.INTERVAL_MINUTES % 60 === 0 ? `${cfg.INTERVAL_MINUTES / 60}h` : `${cfg.INTERVAL_MINUTES}min`}`,
     intervalMinutes: cfg.INTERVAL_MINUTES,
     jitterMinutes: cfg.JITTER_MINUTES,
     async run(): Promise<JobResult> {
       const veille = await openVeille(cfg, vault, auth, fetchImpl, 'video');
-      const template = await loadSummaryPrompt('summarize.md');
+      const template = await loadSummaryPrompt('summarize.md', cfg.APP_LANGUAGE);
       await fs.mkdir(stagingDir, { recursive: true });
       const pending = new Set(await loadJson<string[]>(pendingFile, []));
       // A failed listing throws on purpose: without the index, a run could only guess.
